@@ -369,6 +369,7 @@ class ReviewPanel(QWidget):
         grid.addLayout(weights, 2, 0, 1, 9)
         hint = QLabel(SETTINGS_HINT)
         hint.setWordWrap(True)
+        self.settings_hint = hint  # 剪輯器收進偵測設定的提示（E-9o）
         grid.addWidget(hint, 3, 0, 1, 9)
         grid.setColumnStretch(8, 1)  # 多的寬度留在最右邊，欄位不被拉寬
         layout.addWidget(box)
@@ -459,6 +460,7 @@ class ReviewPanel(QWidget):
         out_note = QLabel(here(self, OUTPUT_NOTE))
         out_note.setWordWrap(True)
         out_layout.addWidget(out_note)
+        self.out_notes = {"video": out_note}  # 輸出各分頁的說明：剪輯器收進分頁的提示（E-9o）
         row = QHBoxLayout()
         self.cut_buttons = {"roughcut": QPushButton("輸出粗剪影片（自動跳剪）"),
                             "highlight": QPushButton("輸出精彩合輯（短影音素材）")}
@@ -518,6 +520,7 @@ class ReviewPanel(QWidget):
         publish_note = QLabel(here(self, PUBLISH_NOTE))
         publish_note.setWordWrap(True)
         out_layout.addWidget(publish_note)
+        self.out_notes["publish"] = publish_note
         out_layout.addStretch(1)
 
         page = self.out_pages["thumbs"].layout()
@@ -549,6 +552,7 @@ class ReviewPanel(QWidget):
         thumb_note = QLabel(here(self, THUMB_NOTE))
         thumb_note.setWordWrap(True)
         left.addWidget(thumb_note)
+        self.out_notes["thumbs"] = thumb_note
         left.addStretch(1)
         cols.addLayout(left, 3)
         self.thumb_strip = QListWidget()
@@ -615,6 +619,7 @@ class ReviewPanel(QWidget):
         shorts_note = QLabel(here(self, SHORTS_NOTE))
         shorts_note.setWordWrap(True)
         page.addWidget(shorts_note)
+        self.out_notes["shorts"] = shorts_note
         page.addStretch(1)
         layout.addWidget(out)
         self.last_shorts = []  # 上一次輸出的直式短片
