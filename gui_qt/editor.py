@@ -444,6 +444,7 @@ class EditorWindow(MainWindow):
         self.apply_editor_theme(self.config_data.get("theme", "light"))
         self.refresh_project_name()
         self.statusBar().showMessage(STATUS_INTRO)
+        self._quiet_panel_notes()  # 要在換成剪輯器的說法之後：分頁的提示 relabel_tree 不管
         self.icon_names = _IconNames(self, skip=(self.legacy_central,))  # 只有圖示的按鈕給螢幕閱讀器一個名字（E-9l）
         # 開窗時焦點放在時間軸區（照主流剪輯軟體）：剛開窗還沒有片子，是空狀態的〔開啟影片…〕；開了片子它藏起來，
         # Qt 照焦點順序交給時間軸。不設的話 Qt 會落在第一顆能拿焦點的元件——狀態列角落的〔改用四頁籤版面…〕（E-9m）
@@ -631,6 +632,31 @@ class EditorWindow(MainWindow):
             col.addLayout(head)
         col.addWidget(widget, 1)
         return page
+
+    def _quiet_panel_notes(self):
+        """
+        智慧剪輯、健檢裡面還攤著的說明段收進旁邊那個元件的提示（E-9o；頁首那段見 E-9n）：
+        偵測設定 → 那一框；輸出四個分頁 → 分頁標籤；系列一致性 → 那顆按鈕；發佈文字、封面圖 → 收合列。四頁籤照舊攤開。
+        """
+        rp, hp = self.review_panel, self.health_panel
+        self.quiet_notes = []  # [(說明標籤, 提示放在哪, 取提示的方法)]
+
+        def move(note, owner, get, put, head=""):
+            note.hide()
+            put(f"<p>{head}</p><p>{note.text()}</p>" if head else f"<p>{note.text()}</p>")
+            self.quiet_notes.append((note, owner, get))
+
+        box = rp.settings_hint.parentWidget()
+        move(rp.settings_hint, box, box.toolTip, box.setToolTip)
+        tabs = rp.out_tabs
+        for key, note in rp.out_notes.items():
+            i = tabs.indexOf(rp.out_pages[key])
+            move(note, tabs, lambda i=i: tabs.tabToolTip(i), lambda t, i=i: tabs.setTabToolTip(i, t))
+        for note, btn in ((hp.series_note, hp.series_btn), (hp.publish_note, hp.publish_toggle),
+                          (hp.thumb_note, hp.thumb_toggle)):
+            move(note, btn, btn.toolTip, btn.setToolTip, head=btn.toolTip())
+        # 那一列原本是按鈕＋撐開的說明；說明收起來後按鈕會被拉滿整列：後面補一段撐開的空白，按鈕照字寬靠左
+        hp.series_row.addStretch(1)
 
     def show_page_info(self, title):
         """點〔說明〕：在按鈕下面跳出那段說明（同滑過去的提示）。"""

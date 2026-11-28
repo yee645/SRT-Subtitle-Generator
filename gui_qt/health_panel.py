@@ -191,6 +191,8 @@ class HealthPanel(QWidget):
         series_note = QLabel(SERIES_NOTE)
         series_note.setWordWrap(True)
         series_row.addWidget(series_note, 1)
+        self.series_note = series_note  # 剪輯器收進〔系列一致性比對…〕的提示（E-9o）
+        self.series_row = series_row
         layout.addLayout(series_row)
         self.series_dialog = None
 
@@ -292,6 +294,7 @@ class HealthPanel(QWidget):
         note = QLabel(PUBLISH_NOTE)
         note.setWordWrap(True)
         body.addWidget(note)
+        self.publish_note = note  # 剪輯器收進收合列的提示（E-9o）
         self.publish_body.setVisible(False)
         outer.addWidget(self.publish_body)
         return wrap
@@ -360,6 +363,7 @@ class HealthPanel(QWidget):
         note = QLabel(THUMB_NOTE)
         note.setWordWrap(True)
         side.addWidget(note)
+        self.thumb_note = note  # 剪輯器收進收合列的提示（E-9o）
         side.addStretch(1)
         body.addLayout(side, 2)
         self.thumb_body.setVisible(False)
