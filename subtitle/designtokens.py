@@ -32,6 +32,10 @@ TOKENS = {
         "track.overlay": "#8a67cc",
         "track.cut": "#d9534f",
         "track.text": "#0b0c0f",
+        "segment.highlight": "#3fae5a",
+        "segment.review": "#d9a441",
+        "segment.silence": "#7d828c",
+        "segment.normal": "#5b8fd0",
         "preview.bg": "#000000",
     },
     "light": {
@@ -56,6 +60,10 @@ TOKENS = {
         "track.overlay": "#9f80dd",
         "track.cut": "#e06a66",
         "track.text": "#0b0c0f",
+        "segment.highlight": "#2e9e44",
+        "segment.review": "#e6a817",
+        "segment.silence": "#9a9a9a",
+        "segment.normal": "#4a90d9",
         "preview.bg": "#0f1012",
     },
 }
