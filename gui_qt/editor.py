@@ -1518,6 +1518,9 @@ class EditorWindow(MainWindow):
         p.timeline.update()
         self.track_header.update()
         self.media_bin._refresh()  # 沒有縮圖的素材用圖示：照新的顏色重畫
+        # 智慧剪輯的分類色（色條、圖例、清單底色）照主題取色票（E-9q）
+        rp = self.review_panel
+        rp.set_category_colors({key: t[f"segment.{key}"] for key in rp.category_colors})
         return self._theme
 
     # ----- 剪輯器版面介紹（E-7b；四頁籤的導覽講的是①～④，這裡換成自己的一份、另外記看過沒） -----

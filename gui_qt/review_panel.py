@@ -267,6 +267,7 @@ class SegmentStrip(QWidget):
         self.setFixedHeight(40)
         self.items, self.total, self.current = [], 0.0, -1
         self.setToolTip("素材時間軸（點色塊跳到段落）")
+        self.colors = review.CATEGORY_COLORS  # 分類 → 顏色；剪輯器換成色票（E-9q）
 
     def set_items(self, items, total, current=-1):
         self.items, self.total, self.current = list(items), float(total or 0.0), current
@@ -290,7 +291,7 @@ class SegmentStrip(QWidget):
         painter = QPainter(self)
         painter.fillRect(self.rect(), self.palette().color(QPalette.AlternateBase))
         for n, ((x0, x1), item) in enumerate(zip(self.spans(), self.items)):
-            color = QColor(review.CATEGORY_COLORS[review.categorize(item)])
+            color = QColor(self.colors[review.categorize(item)])
             if not item["keep"]:
                 color.setAlpha(70)
             painter.fillRect(int(x0), 2, max(int(x1) - int(x0), 2), self.height() - 4, color)
@@ -397,9 +398,13 @@ class ReviewPanel(QWidget):
         self.strip = SegmentStrip()
         layout.addWidget(self.strip)
         legend = QHBoxLayout()
+        self.category_colors = dict(review.CATEGORY_COLORS)  # 色條、圖例、清單底色共用；剪輯器換成色票（E-9q）
+        self.strip.colors = self.category_colors
+        self.legend_marks = {}
         for key in LEGEND:
             mark = QLabel("■")
-            mark.setStyleSheet(f"color: {review.CATEGORY_COLORS[key]};")
+            mark.setStyleSheet(f"color: {self.category_colors[key]};")
+            self.legend_marks[key] = mark
             legend.addWidget(mark)
             legend.addWidget(QLabel(review.CATEGORY_LABELS[key]))
             legend.addSpacing(10)
@@ -765,7 +770,7 @@ class ReviewPanel(QWidget):
                 if col < 5:
                     row.setTextAlignment(col, Qt.AlignCenter)
                 if category != "normal":
-                    tint = QColor(review.CATEGORY_COLORS[category])
+                    tint = QColor(self.category_colors[category])
                     tint.setAlpha(55)
                     row.setBackground(col, QBrush(tint))
                 if not item["keep"]:
@@ -789,6 +794,16 @@ class ReviewPanel(QWidget):
             self.stats_label.setText("")
         self._update_buttons()
         self.itemsChanged.emit()
+
+    def set_category_colors(self, colors):
+        """換分類的顏色（剪輯器照主題給色票）：圖例、色條、清單底色跟著重畫，選取不變。"""
+        self.category_colors.update(colors)
+        for key, mark in self.legend_marks.items():
+            mark.setStyleSheet(f"color: {self.category_colors[key]};")
+        if self.items:
+            self.repopulate(select=self.selected_segments())
+        else:
+            self.strip.update()
 
     def _refresh_strip(self):
         self.strip.set_items(self.items, self.duration, self.current_segment())
