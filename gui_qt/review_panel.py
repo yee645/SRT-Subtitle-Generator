@@ -306,6 +306,8 @@ class SegmentStrip(QWidget):
 
 
 class ReviewPanel(QWidget):
+    itemsChanged = Signal()  # 清單、色條、統計重畫過（分析完、改篩選、切換保留）；剪輯器拿來決定色條要不要露出來
+
     def __init__(self, player, before_analyze=None, on_publish=None, on_thumbnails=None, parent=None):
         super().__init__(parent)
         self.player = player
@@ -786,6 +788,7 @@ class ReviewPanel(QWidget):
         else:
             self.stats_label.setText("")
         self._update_buttons()
+        self.itemsChanged.emit()
 
     def _refresh_strip(self):
         self.strip.set_items(self.items, self.duration, self.current_segment())

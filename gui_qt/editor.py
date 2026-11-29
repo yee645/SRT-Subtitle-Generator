@@ -596,6 +596,10 @@ class EditorWindow(MainWindow):
         self.smart_flows = [flow_grid(next(iter(rp.spins.values())).parentWidget())] + flow_tree(rp)
         # 封面候選：設定與縮圖列原本左右並排（兩邊的最窄寬度加起來 519px），左側面板放不下——改成上下排（E-9j）
         rp.thumb_cols.setDirection(QBoxLayout.TopToBottom)
+        # 還沒分析時段落色條與圖例是空的，〔開始分析〕下面空出一大塊：有結果才露出來（E-9p；四頁籤照舊）
+        self.smart_result_rows = (rp.strip, rp.stats_label.parentWidget())
+        rp.itemsChanged.connect(self._sync_smart_empty)
+        self._sync_smart_empty()
         self._add_page("smart", self._titled("智慧剪輯", _scroll(rp), rp.page_note))
         health_area = _scroll(self.health_panel)
         self._add_page("health", self._titled("健檢", health_area, self.health_panel.page_note))
@@ -611,6 +615,13 @@ class EditorWindow(MainWindow):
         self.health_reflow = ReflowGrid(hp.filename_box.parentWidget().layout(),
                                         list(hp.check_boxes.values()) + [hp.filename_box], health_area.viewport())
         return panel
+
+    def _sync_smart_empty(self):
+        """智慧剪輯：有分析結果才露出段落色條與圖例。回傳現在是不是空的。"""
+        empty = not self.review_panel.items
+        for w in self.smart_result_rows:
+            w.setVisible(not empty)
+        return empty
 
     def _titled(self, text, widget, note=None):
         page = QWidget()
