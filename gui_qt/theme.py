@@ -10,7 +10,7 @@ import tempfile
 
 from PySide6.QtGui import QColor, QPalette
 
-from subtitle.designtokens import FONT_PX, RADIUS, TOKENS
+from subtitle.designtokens import RADIUS, TOKENS, font_px
 
 _ASSET_DIR = None
 
@@ -63,27 +63,28 @@ def assets(theme):
     return out
 
 
-def stylesheet(theme):
-    """整個剪輯器視窗的樣式表。"""
+def stylesheet(theme, font_scale="standard"):
+    """整個剪輯器視窗的樣式表。font_scale（E-11g）：字級（standard／large／xlarge），所有字一起放大。"""
     t = tokens(theme)
+    px = font_px(font_scale)
     a = assets(theme)
     r, rp = RADIUS["control"], RADIUS["panel"]
     return f"""
 QMainWindow, #editorRoot {{ background: {t['bg.window']}; }}
-QWidget {{ color: {t['text.primary']}; font-size: {FONT_PX['ui']}px; }}
+QWidget {{ color: {t['text.primary']}; font-size: {px['ui']}px; }}
 QToolTip {{ background: {t['bg.raised']}; color: {t['text.primary']}; border: 1px solid {t['border']};
             padding: 4px 6px; border-radius: 4px; }}
 
 #topBar {{ background: {t['bg.panel']}; border-bottom: 1px solid {t['border']}; }}
-#appName {{ font-weight: 600; font-size: 14px; }}
+#appName {{ font-weight: 600; font-size: {px['app_name']}px; }}
 #projectName {{ color: {t['text.secondary']}; }}
 #panel, #leftPanel, #inspector, #previewPanel, #timelinePanel {{ background: {t['bg.panel']}; border-radius: {rp}px; }}
 #rail {{ background: {t['bg.panel']}; border-radius: {rp}px; }}
-#panelTitle {{ font-weight: 600; font-size: {FONT_PX['title']}px; padding: 2px 0; }}
-#sectionTitle {{ color: {t['text.secondary']}; font-size: {FONT_PX['small']}px; font-weight: 600;
+#panelTitle {{ font-weight: 600; font-size: {px['title']}px; padding: 2px 0; }}
+#sectionTitle {{ color: {t['text.secondary']}; font-size: {px['small']}px; font-weight: 600;
                  padding-top: 6px; }}
-QLabel[secondary="true"] {{ color: {t['text.secondary']}; font-size: {FONT_PX['small']}px; }}
-#timecode {{ font-family: "Consolas", "Menlo", "DejaVu Sans Mono", monospace; font-size: {FONT_PX['timecode']}px;
+QLabel[secondary="true"] {{ color: {t['text.secondary']}; font-size: {px['small']}px; }}
+#timecode {{ font-family: "Consolas", "Menlo", "DejaVu Sans Mono", monospace; font-size: {px['timecode']}px;
              color: {t['text.primary']}; }}
 #previewView {{ background: {t['preview.bg']}; border-radius: {rp}px; }}
 
@@ -106,7 +107,7 @@ QToolButton {{ background: transparent; border: 1px solid transparent; border-ra
 QToolButton:hover {{ background: {t['bg.hover']}; }}
 QToolButton:checked {{ background: {t['accent.soft']}; }}
 QToolButton:disabled {{ color: {t['text.muted']}; }}
-QToolButton[role="rail"] {{ color: {t['text.secondary']}; font-size: 11px; padding: 6px 2px; }}
+QToolButton[role="rail"] {{ color: {t['text.secondary']}; font-size: {px['rail']}px; padding: 6px 2px; }}
 QToolButton[role="rail"]:checked {{ color: {t['accent']}; background: {t['accent.soft']}; }}
 QToolButton[role="play"] {{ background: {t['accent']}; border-radius: 18px; }}
 QToolButton[role="play"]:hover {{ background: {t['accent.hover']}; }}
