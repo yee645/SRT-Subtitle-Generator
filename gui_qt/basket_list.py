@@ -1,0 +1,144 @@
+# -*- coding: utf-8 -*-
+"""
+剪輯器 E-11e1：切片籃（放在屬性面板的「專案」頁，審片標記下面）。
+
+用 I、O 標好一段 → 〔加進切片籃〕（B），一段一段累積；點一段＝播放頭跳過去、入出點標回那一段；
+下面那一欄改名字（Enter 存）；〔上移〕〔下移〕〔刪除〕；〔全部輸出…〕選資料夾，一次輸出成多支。
+資料在播放器（`PlayerPanel.basket`，存專案），規則在 `subtitle/clipbasket.py`。
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+                               QVBoxLayout, QWidget)
+
+from subtitle import clipbasket
+
+EMPTY_TEXT = "還沒有片段：用 I、O 標好一段，按〔加進切片籃〕（B）"
+NAME_PLACEHOLDER = "選一段，在這裡取名字（Enter 存；輸出的檔名用它）"
+ADD_TIP = ("入點到出點那一段加進切片籃（B）；加完入出點會清掉，好標下一段。"
+           "只標了入點或出點的話，另一頭用播放頭")
+EXPORT_TIP = ("切片籃每一段輸出成一支影片（主片那一段，帶畫面調整），旁邊附對齊好的 .srt；"
+              "勾了〔字幕燒進畫面〕就燒進去。檔名是「片名_段名.mp4」，已經有就加 _2，不蓋掉任何檔案")
+
+
+class BasketList(QWidget):
+    def __init__(self, player, parent=None):
+        super().__init__(parent)
+        self.player = player
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        self.add_btn = QPushButton("加進切片籃")
+        self.add_btn.setToolTip(ADD_TIP)
+        col.addWidget(self.add_btn)
+        self.empty_label = QLabel(EMPTY_TEXT)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setProperty("secondary", True)
+        col.addWidget(self.empty_label)
+        self.list = QListWidget()
+        self.list.setMaximumHeight(168)  # 兩行一段：大約四段，多了捲
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # 窄的面板：長名字截成「…」
+        self.list.setTextElideMode(Qt.ElideRight)
+        self.list.setToolTip("點一段：播放頭跳過去，入出點標回那一段")
+        col.addWidget(self.list)
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText(NAME_PLACEHOLDER)
+        self.name_edit.setToolTip("這一段的名字（例如「開場」「Q&A」）；按 Enter 或離開這一欄就存")
+        col.addWidget(self.name_edit)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.up_btn = QPushButton("上移")
+        self.up_btn.setToolTip("選取的那段往前排（輸出的順序、檔名不受影響）")
+        self.down_btn = QPushButton("下移")
+        self.down_btn.setToolTip("選取的那段往後排")
+        self.remove_btn = QPushButton("刪除")
+        self.remove_btn.setToolTip("從切片籃拿掉選取的那段（不動主片、不動已經輸出的檔）")
+        for btn in (self.up_btn, self.down_btn, self.remove_btn):
+            row.addWidget(btn)
+        col.addLayout(row)
+        self.export_btn = QPushButton("全部輸出…")
+        self.export_btn.setToolTip(EXPORT_TIP)
+        col.addWidget(self.export_btn)
+        self.note_label = QLabel("")
+        self.note_label.setWordWrap(True)
+        self.note_label.setProperty("secondary", True)
+        col.addWidget(self.note_label)
+
+        self.add_btn.clicked.connect(lambda _c=False: self.add())
+        self.list.currentRowChanged.connect(self._on_row)
+        self.list.itemClicked.connect(lambda item: self.player.go_to_basket(self.list.row(item)))
+        self.name_edit.editingFinished.connect(self._save_name)
+        self.up_btn.clicked.connect(lambda _c=False: self.move(-1))
+        self.down_btn.clicked.connect(lambda _c=False: self.move(1))
+        self.remove_btn.clicked.connect(lambda _c=False: self.remove_current())
+        self.export_btn.clicked.connect(lambda _c=False: self.player.export_basket())
+        player.basketChanged.connect(self.refresh)
+        player.inOutChanged.connect(self._sync_buttons)
+        self.refresh()
+
+    def refresh(self):
+        """照播放器的切片籃重排清單（選取盡量留在同一列）。"""
+        items = self.player.basket
+        current = self.list.currentRow()
+        self.list.blockSignals(True)
+        self.list.clear()
+        for i in range(len(items)):
+            item = QListWidgetItem(clipbasket.label(items, i, two_lines=True))  # 窄：時間另起一行才不會被截掉
+            item.setToolTip(clipbasket.label(items, i))
+            self.list.addItem(item)
+        self.list.setCurrentRow(min(current, len(items) - 1) if items else -1)
+        self.list.blockSignals(False)
+        self.empty_label.setVisible(not items)
+        self.list.setVisible(bool(items))
+        self.note_label.setText(self.player.basket_note)
+        self.note_label.setVisible(bool(self.player.basket_note))
+        self._on_row(self.list.currentRow())
+
+    def _sync_buttons(self):
+        items = self.player.basket
+        row = self.list.currentRow()
+        has = 0 <= row < len(items)
+        busy = self.player.basket_busy()
+        self.add_btn.setEnabled(bool(self.player.media_path) and self.player.marked_range() is not None)
+        self.name_edit.setEnabled(has)
+        self.up_btn.setEnabled(has and row > 0)
+        self.down_btn.setEnabled(has and row < len(items) - 1)
+        self.remove_btn.setEnabled(has and not busy)
+        self.export_btn.setEnabled(bool(items) and not busy)
+
+    def _on_row(self, row):
+        items = self.player.basket
+        has = 0 <= row < len(items)
+        self.name_edit.setText(items[row]["name"] if has else "")
+        self.name_edit.setCursorPosition(0)  # 長名字從頭看起
+        self._sync_buttons()
+
+    def select(self, index):
+        self.list.setCurrentRow(index if 0 <= index < self.list.count() else -1)
+
+    def add(self):
+        index = self.player.add_to_basket()
+        if index >= 0:
+            self.select(index)
+        return index
+
+    def _save_name(self):
+        row = self.list.currentRow()
+        if 0 <= row < len(self.player.basket) and self.name_edit.text() != self.player.basket[row]["name"]:
+            self.player.rename_basket(row, self.name_edit.text())
+            self.select(row)
+
+    def move(self, direction):
+        row = self.list.currentRow()
+        if self.player.move_basket(row, row + direction):
+            self.select(max(0, min(row + direction, len(self.player.basket) - 1)))
+            return True
+        return False
+
+    def remove_current(self):
+        row = self.list.currentRow()
+        if self.player.remove_from_basket(row):
+            self.select(min(row, len(self.player.basket) - 1))
+            return True
+        return False

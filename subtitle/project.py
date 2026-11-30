@@ -21,6 +21,8 @@
   項目，看到 `bin` 照樣打得開（只是沒有素材庫）；沒有 `bin` 的檔＝素材庫是空的。升版本反而會讓已經發出去
   的程式拒開新存的檔。
 * `markers`：審片標記（E-10c，`[{"t": 秒, "note": 備註}, …]`）。同 `bin`：選填、不升版本；沒有標記就不寫。
+* `basket`：切片籃（E-11e1，`[{"start": 秒, "end": 秒, "name": 名字}, …]`，`subtitle/clipbasket.py`）。
+  同 `markers`：選填、不升版本；切片籃空的就不寫。
 
 **路徑**：每個檔案記兩種——相對於專案檔的位置（整個資料夾搬走、換電腦還開得起來）與絕對路徑。
 讀的時候先找相對的、再找絕對的；兩個都找不到的不算錯，列在 `missing` 讓介面說清楚（使用者可能
@@ -42,7 +44,7 @@ import math
 import os
 import tempfile
 
-from . import assemble, cutmarks, exporter, mediabin, picture, playhead
+from . import assemble, clipbasket, cutmarks, exporter, mediabin, picture, playhead
 
 FORMAT = "srt-subtitle-generator-project"
 VERSION = 2
@@ -277,7 +279,7 @@ def _bin(paths):
     return out
 
 
-OPTIONAL_KEYS = {"markers"}  # 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記
+OPTIONAL_KEYS = {"markers", "basket"}  # 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記、E-11e1 切片籃
 
 
 def normalize_state(state) -> dict:
@@ -306,6 +308,12 @@ def normalize_state(state) -> dict:
     markers = _markers(state.get("markers") or [])
     if markers:  # 選填（E-10c）：沒有審片標記就不寫，舊專案與舊程式都照舊
         out["markers"] = markers
+    try:
+        basket = clipbasket.normalize(state.get("basket") or [])
+    except clipbasket.BasketError as exc:
+        raise ProjectError(str(exc)) from None
+    if basket:  # 選填（E-11e1）：切片籃空的就不寫，舊專案與舊程式都照舊
+        out["basket"] = basket
     if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"]) and not out["media"]:
         raise ProjectError("有素材軌或畫面調整，卻沒有主片")
     return out
@@ -363,6 +371,7 @@ def to_document(state, project_path) -> dict:
         "style": state["style"],
         "bin": [_portable(path, base) for path in state["bin"]],
         **({"markers": state["markers"]} if state.get("markers") else {}),
+        **({"basket": state["basket"]} if state.get("basket") else {}),
     }
 
 
@@ -421,6 +430,7 @@ def from_document(doc, project_path):
         "seam": doc.get("seam") or DEFAULT_SEAM,
         "style": doc.get("style") if doc.get("style") is not None else {},
         "markers": doc.get("markers") or [],
+        "basket": doc.get("basket") or [],
     }
     # 素材庫排在最後找：找不到的列在主片、字幕、素材軌後面（素材庫找不到的只是不放進素材庫）
     state["bin"] = [_resolve(entry, base, f"素材庫第 {i} 個", missing) for i, entry in enumerate(stored_bin, 1)]

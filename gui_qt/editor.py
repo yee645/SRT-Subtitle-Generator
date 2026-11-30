@@ -36,6 +36,7 @@ from gui_qt.app import MainWindow, apply_theme
 from gui_qt.cut_strip import CutStrip
 from gui_qt.ripple_view import RippleView
 from gui_qt.source_monitor import SourceMonitor
+from gui_qt.basket_list import BasketList
 from gui_qt.marker_list import MarkerList
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
@@ -71,7 +72,9 @@ KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",)
         "mark_in": ("I",), "mark_out": ("O",), "cut_range": ("X",), "restore_range": ("Shift+X",),
         "clear_in_out": ("Alt+X",),
         # E-10c：審片標記（Premiere 的 M；下一個／上一個標記）
-        "add_marker": ("M",), "next_marker": ("Shift+M",), "prev_marker": ("Ctrl+Shift+M",)}
+        "add_marker": ("M",), "next_marker": ("Shift+M",), "prev_marker": ("Ctrl+Shift+M",),
+        # E-11e1：入點到出點加進切片籃
+        "add_to_basket": ("B",)}
 # 選單列（E-6b）：(選單, [(項目, 目標, 快捷鍵提示) 或 None＝分隔線])。目標是元件路徑（按了＝按那顆，能不能按也照它）
 # 或 "@方法名稱"。快捷鍵只寫在選單上給人看，真正的按鍵在 _install_shortcuts（同一組鍵註冊兩次 Qt 會兩個都不觸發）。
 MENUS = (
@@ -87,6 +90,7 @@ MENUS = (
               ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("一鍵剪口播", "player_panel.talk_btn", ""), ("片段照時間排回", "@reset_order", ""), None,
               ("加審片標記", "@add_marker", "M"), ("下一個標記", "@step_marker:1", "Shift+M"),
               ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
+              ("入點到出點加進切片籃", "@add_to_basket", "B"), ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
               ("尋找取代", "@_find", "Ctrl+F"))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
               ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
@@ -189,6 +193,7 @@ FEATURE_MAP = (
     ("素材屬性：位置、帶聲音", "player_panel.position_combo", "inspector"),
     ("疊加素材的畫面調整（E-8d 攤在屬性面板）", "overlay_picture", "inspector"),
     ("審片標記清單（E-10c，新功能：M 加、Shift+M／Ctrl+Shift+M 跳、寫備註）", "marker_list", "inspector"),
+    ("切片籃（E-11e1，新功能：I／O 標好按 B 加進來、取名、排順序、一次輸出多支）", "basket_list", "inspector"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),
     ("剪後條（E-10d，新功能：剪掉的地方收起來看剪完多長、接幾刀，點了跳過去；E-10e 拖一塊換片段順序）", "cut_strip", "preview"),
     ("字幕的文字（逐句校對的編輯框，E-3a 搬到屬性面板）", "cue_panel.editor", "inspector"),
@@ -854,6 +859,10 @@ class EditorWindow(MainWindow):
         col.addWidget(_title("審片標記", "sectionTitle"))
         self.marker_list = MarkerList(p)
         col.addWidget(self.marker_list)
+        # E-11e1：切片籃（I／O 標好按 B 加進來、取名、排順序、一次輸出多支）
+        col.addWidget(_title("切片籃", "sectionTitle"))
+        self.basket_list = BasketList(p)
+        col.addWidget(self.basket_list)
         col.addWidget(_title("疊加與音樂", "sectionTitle"))
         p.track_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         col.addWidget(_secondary(p.track_label))
@@ -1499,7 +1508,7 @@ class EditorWindow(MainWindow):
                    "cut_range": lambda: self.mark("cut"), "restore_range": lambda: self.mark("restore"),
                    "clear_in_out": lambda: self.mark("clear"),
                    "add_marker": self.add_marker, "next_marker": lambda: self.step_marker(1),
-                   "prev_marker": lambda: self.step_marker(-1)}
+                   "prev_marker": lambda: self.step_marker(-1), "add_to_basket": self.add_to_basket}
         self.key_shortcuts = {}
         for name, keys in KEYS.items():
             for key in keys:
@@ -1738,6 +1747,16 @@ class EditorWindow(MainWindow):
         self.marker_list.select(index)
         self.statusBar().showMessage(f"加了標記 {index + 1}（{self._tc(p.markers[index]['t'])}；在屬性面板的「審片標記」"
                                      "寫備註，Shift+M 跳下一個）", 5000)
+        return index
+
+    def add_to_basket(self):
+        """B：入點到出點加進切片籃（屬性面板回到專案頁）。回傳第幾個；加不進去 -1（原因寫在切片籃下面與狀態列）。"""
+        p = self.player_panel
+        index = self.basket_list.add()
+        if index < 0:
+            self.statusBar().showMessage(p.basket_note, 4000)
+        else:
+            self.statusBar().showMessage(f"{p.basket_note}（在屬性面板的「切片籃」取名、全部輸出）", 5000)
         return index
 
     def step_marker(self, direction):
