@@ -839,7 +839,7 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     if len(main) > MAX_MAIN_CLIPS:
         raise AssembleError(f"剪完主軌片段太多（{len(main)} 段，上限 {MAX_MAIN_CLIPS}）：請停用一些剪點")
 
-    ordered = is_time_ordered(keep)
+    ordered = is_time_ordered(keep)  # 重排過也一樣照 keep 的順序走：每一截的 at 只會往後，前後截的裁切與合併照舊
     cut_length = sum(e - s for s, e in keep) - sum(seams)
     overlays = []
     for item in timeline.get("overlays") or []:
@@ -852,15 +852,13 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
                 continue
             at = cut_time(a, keep, seams)
             if image:
-                if (previous is not None and previous["at"] <= at  # 重排後下一截可能在前面：不併
-                        and at <= previous["at"] + previous["duration"] + 0.002):
+                if previous is not None and at <= previous["at"] + previous["duration"] + 0.002:
                     previous["duration"] = round(max(previous["at"] + previous["duration"], at + (b - a))
                                                  - previous["at"], 3)
                     continue
                 piece = dict(item, at=at, duration=round(b - a, 3))
             else:
-                if (previous is not None and previous["at"] <= at  # 重排後下一截可能在前面：不裁
-                        and previous["at"] + previous["out"] - previous["in"] > at + 1e-9):
+                if previous is not None and previous["at"] + previous["out"] - previous["in"] > at + 1e-9:
                     previous["out"] = round(previous["in"] + (at - previous["at"]), 3)  # 重疊的尾巴裁掉
                     if previous["out"] - previous["in"] < MIN_CLIP - 1e-9:
                         overlays.remove(previous)
