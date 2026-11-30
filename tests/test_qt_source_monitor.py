@@ -191,7 +191,12 @@ else:
     check("換深色：來源監看的樣式表跟著換", sm.styleSheet() == theme.stylesheet("dark"))
     win.apply_editor_theme("light")
     check("換淺色：跟著換", sm.styleSheet() == theme.stylesheet("light"))
+    sm.toggle_play()
+    wait_until(lambda: sm.player.playbackState() == sm.player.PlaybackState.PlayingState, 3000)
+    check("Space／〔播放〕：素材在播（按鈕寫暫停）", sm.player.playbackState() == sm.player.PlaybackState.PlayingState
+          and sm.play_btn.text() == "暫停")
     sm.close()
+    wait(60)
     check("關掉：素材停播", sm.player.playbackState() != sm.player.PlaybackState.PlayingState)
     win.close()
 
