@@ -396,6 +396,11 @@ class PlayerPanel(QWidget):
         self.export_btn.setToolTip("照時間軸上啟用中的剪點剪出一支新影片，旁邊放一份對齊好的字幕；"
                                    "原始影片不動")
         self.export_btn.setEnabled(False)
+        # E-11a：剪好的影片順便把字幕燒進畫面（照剪後時間、照字幕樣式；〔照剪點輸出〕〔輸出多軌〕都看它）
+        self.burn_box = QCheckBox("字幕燒進畫面")
+        self.burn_box.setToolTip(BURN_TIP)
+        self.burn_box.setChecked(bool(self._config.get("qt_burn_cuts", False)))
+        self.burn_box.toggled.connect(self._on_burn_toggled)
         self.exporter = CutExporter(self)
         self.last_export = None  # 上一次輸出成功的結果（給測試與提示用）
 
@@ -478,6 +483,7 @@ class PlayerPanel(QWidget):
         cut_row.addWidget(self.seam_spin)
         cut_row.addWidget(self.cut_reset_btn)
         cut_row.addWidget(self.export_btn)
+        cut_row.addWidget(self.burn_box)
         layout.addLayout(cut_row)
         # 素材軌與選取那段的屬性擠在同一行：每多一行，1280x800 的影片畫面就矮一截
         # （test_qt_cutedit 守著影片至少 300px 高）。摘要放不下就截掉，滑鼠停著看全文。
@@ -795,7 +801,7 @@ class PlayerPanel(QWidget):
             if not output_path:
                 return False
         self.cut_label.setText(f"正在輸出 {os.path.basename(output_path)}…")
-        self.exporter.start(media, plan, output_path)
+        self.exporter.start(media, plan, output_path, self.burn_style())
         self._update_export_button()
         return True
 
@@ -821,7 +827,7 @@ class PlayerPanel(QWidget):
             note += "，畫面照調整輸出"
         note += "）"
         if result["subtitles"]:
-            note += f"＋{os.path.basename(result['subtitles'])}"
+            note += ("，字幕燒進畫面＋" if result.get("burned") else "＋") + os.path.basename(result['subtitles'])
             if result["dropped"]:
                 note += f"（{result['dropped']} 句整句被剪掉）"
         self.cut_label.setText(note)
@@ -1124,7 +1130,7 @@ class PlayerPanel(QWidget):
             if not output_path:
                 return False
         self.track_label.setText(f"正在輸出 {os.path.basename(output_path)}…")
-        self.track_exporter.start(timeline, output_path, cues, dict(self._config), info)
+        self.track_exporter.start(timeline, output_path, cues, dict(self._config), info, self.burn_style())
         self._update_track_buttons()
         return True
 
@@ -1154,7 +1160,7 @@ class PlayerPanel(QWidget):
         if result.get("cut_count"):
             note += f"（剪掉 {result['cut_count']} 處）"
         if result["subtitles"]:
-            note += f"＋{os.path.basename(result['subtitles'])}"
+            note += ("，字幕燒進畫面＋" if result.get("burned") else "＋") + os.path.basename(result['subtitles'])
             if result.get("dropped"):
                 note += f"（{result['dropped']} 句整句被剪掉）"
         self.refresh_tracks(note)
@@ -2120,6 +2126,15 @@ class PlayerPanel(QWidget):
         self.proxy_path = proxy_path
         self.player.setSource(QUrl.fromLocalFile(proxy_path or self.media_path))
 
+    def _on_burn_toggled(self, on):
+        self._config["qt_burn_cuts"] = bool(on)  # 關掉 Qt 版時存回 config.json（同 qt_proxy）
+
+    def burn_style(self):
+        """〔字幕燒進畫面〕勾著：燒字幕用的樣式（字幕樣式面板那一份）；沒勾：None（只附 .srt）。"""
+        if not self.burn_box.isChecked():
+            return None
+        return dict(self._config.get("subtitle_style") or {})
+
     def _on_proxy_toggled(self, on):
         # 寫進這次開啟的設定；關掉 Qt 版時只把改過的區塊存回 config.json（見 app.py 的 save_settings）
         self._config["qt_proxy"] = bool(on)
@@ -2413,22 +2428,24 @@ class CutExporter(QObject):
         super().__init__(parent)
         self.busy = False
 
-    def start(self, media_path, plan, output_path):
+    def start(self, media_path, plan, output_path, burn_style=None):
         self.busy = True
-        threading.Thread(target=self._run, args=(media_path, plan, output_path), daemon=True).start()
+        threading.Thread(target=self._run, args=(media_path, plan, output_path, burn_style), daemon=True).start()
 
-    def _run(self, media_path, plan, output_path):
+    def _run(self, media_path, plan, output_path, burn_style=None):
         try:
             report = lambda ratio, message: self.progress.emit(float(ratio), str(message))  # noqa: E731
             if plan.get("timeline"):  # 接縫有轉場或調過畫面：用多軌的輸出（xfade、畫面濾鏡）
-                assemble_mod.render(plan["timeline"], output_path, report)
+                assemble_mod.render(plan["timeline"], output_path, report,
+                                    burn_cues=plan["cues"] if burn_style is not None else None, burn_style=burn_style)
             else:
-                cutmarks.render(media_path, plan, output_path, report)
+                cutmarks.render(media_path, plan, output_path, report, burn_style)
             subtitles = None
             if plan["cues"]:
                 subtitles = os.path.splitext(output_path)[0] + ".srt"
                 cueedit.save_cues(plan["cues"], subtitles)
-            result = dict(plan, output=output_path, subtitles=subtitles)
+            result = dict(plan, output=output_path, subtitles=subtitles,
+                          burned=bool(burn_style is not None and plan["cues"]))
         except (OSError, ValueError, RuntimeError) as exc:
             self.busy = False
             self.failed.emit(str(exc))
@@ -2438,6 +2455,8 @@ class CutExporter(QObject):
 
 
 PROP_HINT = "（點時間軸上的素材可改屬性）"
+BURN_TIP = ("<p>勾了：〔照剪點輸出〕〔輸出多軌〕把字幕照剪後的時間燒進畫面（樣式照字幕樣式面板），"
+            "做出來就能直接上傳；旁邊照樣放一份 .srt。不勾：只附 .srt、畫面上沒有字。</p>")
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
 
 
@@ -2455,21 +2474,22 @@ class TrackExporter(QObject):
         super().__init__(parent)
         self.busy = False
 
-    def start(self, timeline, output_path, cues, config, info=None):
+    def start(self, timeline, output_path, cues, config, info=None, burn_style=None):
         self.busy = True
         threading.Thread(target=self._run, args=(timeline, output_path, [dict(c) for c in cues or []],
-                                                 config, dict(info or {})), daemon=True).start()
+                                                 config, dict(info or {}), burn_style), daemon=True).start()
 
-    def _run(self, timeline, output_path, cues, config, info):
+    def _run(self, timeline, output_path, cues, config, info, burn_style=None):
         try:
             result = assemble_mod.render(
                 timeline, output_path,
-                lambda ratio, message: self.progress.emit(float(ratio), str(message)), config)
+                lambda ratio, message: self.progress.emit(float(ratio), str(message)), config,
+                burn_cues=cues if burn_style is not None else None, burn_style=burn_style)
             subtitles = None
             if cues:
                 subtitles = os.path.splitext(output_path)[0] + ".srt"
                 cueedit.save_cues(cues, subtitles)
-            result = dict(result, subtitles=subtitles, **info)
+            result = dict(result, subtitles=subtitles, burned=bool(burn_style is not None and cues), **info)
         except (OSError, ValueError, RuntimeError) as exc:
             self.busy = False
             self.failed.emit(str(exc))

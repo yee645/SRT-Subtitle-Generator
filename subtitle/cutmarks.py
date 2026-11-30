@@ -41,7 +41,7 @@
 
 import os
 
-from . import jumpcut, retakes, review
+from . import burner, jumpcut, retakes, review
 
 JUMPCUT = "jumpcut"
 RETAKES = "retakes"
@@ -379,12 +379,18 @@ def suggest_output_path(media_path):
     return f"{base}_剪輯{ext or '.mp4'}"
 
 
-def render(media_path, plan, output_path, progress_cb=None):
-    """照 export_plan 的保留片段真的剪（ffmpeg）。回傳剪後秒數。"""
+def render(media_path, plan, output_path, progress_cb=None, burn_style=None):
+    """
+    照 export_plan 的保留片段真的剪（ffmpeg）。回傳剪後秒數。
+    burn_style 不是 None（E-11a）：plan["cues"]（已對齊剪後時間）照這個樣式燒進畫面，跟剪片同一次編碼。
+    """
     if os.path.abspath(media_path) == os.path.abspath(output_path):
         raise ValueError("輸出檔不能跟原始影片同一個檔案")
-    return jumpcut.cut_media_segments(media_path, plan["keep"], output_path, progress_cb,
-                                      label=(f"照時間軸剪掉 {plan['cut_count']} 處" + ("、照重排的順序接起來" if plan.get("reordered") else "")))
+    label = f"照時間軸剪掉 {plan['cut_count']} 處" + ("、照重排的順序接起來" if plan.get("reordered") else "")
+    cues = plan.get("cues") if burn_style is not None else None
+    with burner.burn_filter(cues, burn_style, output_path) as tail:
+        return jumpcut.cut_media_segments(media_path, plan["keep"], output_path, progress_cb,
+                                          label=label + ("、燒進字幕" if tail else ""), video_tail=tail)
 
 
 def summary(result):

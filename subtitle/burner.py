@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -72,6 +73,30 @@ def _escape_subtitle_path(path: str) -> str:
     # 冒號（碟符號）需以反斜線逸出，等號與單引號亦如是。
     text = text.replace(":", "\\:")
     return text
+
+
+@contextlib.contextmanager
+def burn_filter(cues, style: Optional[dict], output_path: str):
+    """
+    剪後輸出順便燒字幕（E-11a）：把字幕寫成暫存 ASS（放輸出檔同資料夾，ffmpeg 才解析得到路徑），
+    交出接在影片濾鏡鏈最後的 `ass='…'`；離開時刪暫存檔。沒有字幕交出 None（照舊不燒）。
+    樣式與 PlayRes 跟 burn_subtitles 同一套（cues_to_ass），燒出來跟〔一鍵完成〕一樣。
+    """
+    cues = [c for c in cues or () if str(c.get("text", "")).strip()]
+    if not cues:
+        yield None
+        return
+    out_dir = os.path.dirname(os.path.abspath(output_path)) or os.getcwd()
+    fd, temp = tempfile.mkstemp(suffix=".ass", dir=out_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            fp.write(cues_to_ass(cues, style))
+        yield f"ass='{_escape_subtitle_path(temp)}'"
+    finally:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
 
 
 def burn_subtitles(

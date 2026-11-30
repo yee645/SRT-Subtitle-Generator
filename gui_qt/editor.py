@@ -119,9 +119,9 @@ RAIL = (
 EXPORT_SIZE = (1080, 760)
 EXPORT_NOTES = {
     "finish": "照下面的輸出設定一次做完：勾選的字幕檔、燒錄硬字幕影片。檔名跟著影片、同名加編號，不問存到哪裡。"
-              "燒錄是燒在原始影片上，剪點、素材軌、轉場不算進去（那些用「剪好的影片」）。",
+              "這裡燒的是整支原始影片（剪點、素材軌、轉場不算）；要剪好又燒字幕，用下面「剪好的影片」勾〔字幕燒進畫面〕。",
     "video": "照剪點輸出：照時間軸上啟用中的剪點剪成新影片。輸出多軌：連同疊加的畫面與音樂、轉場、畫面調整合成一支。"
-             "原始影片都不動。",
+             "勾〔字幕燒進畫面〕：字幕照剪後的時間燒進去，做出來就能上傳（旁邊照樣附 .srt）。原始影片都不動。",
     "subtitles": "一次匯出一種格式，會問存到哪裡；不看上面的勾選，也不必開影片。要好幾種語言用〔多語字幕包…〕。",
     "branding": "接上片頭、片尾，疊上浮水印（Logo），設定一次、之後每支沿用。輸出成新檔，原檔不動。",
 }
@@ -205,6 +205,7 @@ FEATURE_MAP = (
     ("時間軸（字幕、波形、縮圖、剪點、素材軌）", "player_panel.timeline", "timeline"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
+    ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
     ("一鍵完成輸出（輸出設定、字幕檔、燒錄）", "output_panel", "export"),
     ("單獨匯出一種字幕檔（E-5 獨立成「字幕檔」一段）", "output_panel.single_section", "export"),
     ("多語字幕包（E-5 在匯出視窗多一顆捷徑，同〔翻譯字幕…〕）", "export_pack_btn", "export"),
@@ -1391,6 +1392,7 @@ class EditorWindow(MainWindow):
         videos = QHBoxLayout()
         for btn, icon_name in ((p.export_btn, "cut"), (p.assemble_btn, "batch")):
             videos.addWidget(self._iconify(btn, icon_name))
+        videos.addWidget(p.burn_box)
         videos.addStretch(1)
         section("video", "剪好的影片", EXPORT_NOTES["video"], videos)
         out.single_heading.hide()  # 這一段的標題、說明就是它
