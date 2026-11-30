@@ -109,7 +109,7 @@ def shift_state(state, at, length, new_media):
         st["markers"] = [dict(m, t=shift_time(m["t"], at, length)) for m in st["markers"]]
     tracks = st.get("tracks") or {}
     for kind in ("overlays", "music"):
-        tracks[kind] = [dict(item, at=shift_time(item.get("at", 0.0), at, length)) if float(item.get("at", 0.0))
-                        >= at - _EPS else dict(item) for item in tracks.get(kind) or []]
+        # 插入點之後開始的往後推；之前開始的（就算蓋過插入點）不動，shift_time 本來就這樣算
+        tracks[kind] = [dict(item, at=shift_time(item.get("at", 0.0), at, length)) for item in tracks.get(kind) or []]
     st["tracks"] = tracks
     return st, dropped

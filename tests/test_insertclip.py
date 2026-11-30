@@ -26,8 +26,12 @@ check("前段＋素材那一段＋後段", [(c["path"], c["in"], c["out"]) for c
       == [("/m.mp4", 0.0, 4.0), ("/c.mp4", 1.0, 3.0), ("/m.mp4", 4.0, 10.0)] and tl["overlays"] == [] == tl["music"])
 check("插在片頭：沒有前段", [c["path"] for c in ic.insert_timeline("/m.mp4", 10, 0, "/c.mp4", (0, 2))["main"]]
       == ["/c.mp4", "/m.mp4"])
-check("插在片尾（或更後面）：沒有後段", [c["path"] for c in ic.insert_timeline("/m.mp4", 10, 12, "/c.mp4", (0, 2))["main"]]
-      == ["/m.mp4", "/c.mp4"])
+check("插在片尾之後：夾在片尾（前段整支、沒有後段）",
+      [(c["path"], c["in"], c["out"]) for c in ic.insert_timeline("/m.mp4", 10, 12, "/c.mp4", (0, 2))["main"]]
+      == [("/m.mp4", 0.0, 10.0), ("/c.mp4", 0.0, 2.0)])
+check("插在負的秒數：當作片頭",
+      [(c["path"], c["in"], c["out"]) for c in ic.insert_timeline("/m.mp4", 10, -3, "/c.mp4", (0, 2))["main"]]
+      == [("/c.mp4", 0.0, 2.0), ("/m.mp4", 0.0, 10.0)])
 try:
     ic.insert_timeline("/m.mp4", 10, 4, "/c.mp4", (2, 2))
     check("太短的一段拒收", False)
