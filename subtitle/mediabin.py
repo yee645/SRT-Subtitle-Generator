@@ -19,6 +19,8 @@ KIND_NAMES = {"video": "影片", "image": "圖片", "audio": "聲音"}
 ROW_TRACKS = {
     "overlays": {"video": "overlays", "image": "overlays", "audio": None},
     "music": {"video": "music", "image": None, "audio": "music"},
+    # E-11d2：影片拖到畫面列＝接在主片後面（"main"，`PlayerPanel.append_clips`）；圖片、聲音照種類放
+    "thumbs": {"video": "main", "image": "overlays", "audio": "music"},
 }
 DEFAULT_TRACK = {"video": "overlays", "image": "overlays", "audio": "music"}
 
@@ -71,7 +73,7 @@ def remove_paths(entries, paths):
 
 
 def track_for(row, kind):
-    """拖到第 row 列（"overlays"／"music"／其他）的這一種要放哪一軌；不收是 None。"""
+    """拖到第 row 列（"overlays"／"music"／"thumbs"／其他）的這一種要放哪一軌（"main"＝接在主片後面）；不收是 None。"""
     if kind not in KINDS:
         return None
     if row in ROW_TRACKS:
@@ -79,17 +81,18 @@ def track_for(row, kind):
     return DEFAULT_TRACK[kind]
 
 
-ROW_NAMES = {"overlays": "疊加列", "music": "音樂列"}
-TRACK_NAMES = {"overlays": "疊加", "music": "音樂"}
+ROW_NAMES = {"overlays": "疊加列", "music": "音樂列", "thumbs": "畫面列"}
+TRACK_NAMES = {"overlays": "疊加", "music": "音樂", "main": "主片"}
 ROW_RULE = "疊加列放影片或圖片、音樂列放聲音或影片"
 
 
 def drop_plan(paths, row):
     """
     拖到第 row 列會怎麼放（剪輯器版面 E-8c 的落點預覽，跟真的放 `PlayerPanel.drop_files` 同一套規則）：
-    {"overlays": [路徑], "music": [路徑], "refused": [路徑]}，順序照拖進來的。
+    {"main": [路徑], "overlays": [路徑], "music": [路徑], "refused": [路徑]}，順序照拖進來的。
+    "main"＝接在主片後面（E-11d2：影片拖到畫面列）。
     """
-    plan = {"overlays": [], "music": [], "refused": []}
+    plan = {"main": [], "overlays": [], "music": [], "refused": []}
     for path in paths:
         track = track_for(row, kind_of(path))
         plan[track if track else "refused"].append(path)
@@ -107,6 +110,8 @@ def drop_hint(plan, row):
     """預覽框旁邊的一句話：放到哪幾軌各幾個；有放不了的接在後面。都放不了就只講放不了。"""
     parts = [f"{TRACK_NAMES[t]} {len(plan[t])} 個" for t in ("overlays", "music") if plan.get(t)]
     text = "放到" + "、".join(parts) if parts else ""
+    if plan.get("main"):
+        text = f"{len(plan['main'])} 支影片接到主片後面" + ("；" + text if text else "")
     if plan.get("refused"):
         text = (text + "；" if text else "") + refused_note(row, plan["refused"])
     return text

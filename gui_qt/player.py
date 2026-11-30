@@ -1173,17 +1173,22 @@ class PlayerPanel(QWidget):
         if self.track_exporter.busy:
             self._show_track_error("正在輸出多軌，素材先不放")
             return 0
-        cursor, placed, refused = {}, 0, []  # 每一軌各自從 seconds 開始、一個接一個
+        cursor, placed, refused, to_main = {}, 0, [], []  # 每一軌各自從 seconds 開始、一個接一個
         for path in paths:
             track = mediabin.track_for(row, mediabin.kind_of(path))
             if track is None:
                 refused.append(path)
+                continue
+            if track == "main":  # E-11d2：影片拖到畫面列＝接在主片後面（全部收好一次接）
+                to_main.append(path)
                 continue
             if self.add_track(track, path, at=cursor.get(track, float(seconds))):
                 placed += 1
                 cursor[track] = self.timeline.track_span(track, len(self.tracks[track]) - 1)[1]
         if refused:
             self.refresh_tracks(mediabin.refused_note(row, refused))
+        if to_main and self.append_clips(to_main):
+            placed += len(to_main)
         return placed
 
     def remove_track(self, kind, index):
