@@ -84,7 +84,7 @@ from PySide6.QtGui import (
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGraphicsItem, QGraphicsRectItem, QGraphicsScene,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGraphicsItem, QGraphicsRectItem, QGraphicsScene,
     QGraphicsView,
     QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout,
     QWidget,
@@ -98,7 +98,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin
-from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, picture, playhead, shorts
+from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, markexport, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
@@ -267,6 +267,7 @@ class PlayerPanel(QWidget):
         self._preview_reordered_before = False
         self._main_select = None  # 下次重算片段時要選哪一段（None＝照舊）
         self.markers = []  # E-10c：審片標記 [{"t": 秒, "note": 備註}]（playhead.normalize_markers）
+        self.media_fps = playhead.DEFAULT_FPS  # 剪輯器量到的影格率（EDL 時間碼用；E-11e3）
         self.basket = []  # E-11e1：切片籃 [{"start", "end", "name"}]（subtitle/clipbasket.py）
         self.basket_note = ""  # 切片籃下面那一行（加不進去的原因、輸出進度與結果）
         self.last_basket_export = None
@@ -1626,6 +1627,78 @@ class PlayerPanel(QWidget):
         self.basket_exporter.start(jobs, self.burn_style())
         self._set_basket(self.basket, f"正在輸出切片籃…0%（共 {len(jobs)} 支）")
         return True
+
+    # ---- E-11e3：切片籃匯出 EDL、審片標記匯出 EDL 標記與 YouTube 章節 ----
+
+    def _media_base(self):
+        return os.path.splitext(os.path.basename(self.media_path))[0] if self.media_path else ""
+
+    def _write_text(self, path, text):
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text + "\n")
+
+    def _status(self, message, ms=8000):
+        bar = self.window().statusBar() if hasattr(self.window(), "statusBar") else None
+        if bar is not None:
+            bar.showMessage(message, ms)
+
+    def export_basket_edl(self, path=None):
+        """〔匯出 EDL…〕：切片籃 → CMX3600 EDL（Premiere／Resolve 讀）。path 省略時先問。回傳寫好的檔（沒寫是 ""）。"""
+        if not self.media_path or not self.basket:
+            self._set_basket(self.basket, "切片籃是空的：先加幾段再匯出 EDL")
+            return ""
+        if path is None:
+            path = self._ask_edl_path("切片籃匯出 EDL", os.path.join(
+                os.path.dirname(self.media_path), f"{self._media_base()}_切片籃.edl"))
+            if not path:
+                return ""
+        text = markexport.basket_edl(self.basket, self.media_path, self.media_fps, self._media_base())
+        try:
+            self._write_text(path, text)
+        except OSError as exc:
+            self._set_basket(self.basket, f"EDL 沒有寫成：{exc}")
+            return ""
+        note = (f"匯出了 EDL（{len(self.basket)} 段、{markexport.edl_fps(self.media_fps)} 格／秒）到 {path}；"
+                "在 Premiere／Resolve 匯入，來源指到主片")
+        self._set_basket(self.basket, note)
+        self._status(note)
+        return path
+
+    def export_markers_edl(self, path=None):
+        """審片標記 → Resolve 的標記 EDL。path 省略時先問。回傳 (寫好的檔或 "", 結果那一句)。"""
+        if not self.media_path or not self.markers:
+            return "", "還沒有審片標記：播放時在要記的地方按 M"
+        if path is None:
+            path = self._ask_edl_path("審片標記匯出 EDL", os.path.join(
+                os.path.dirname(self.media_path), f"{self._media_base()}_標記.edl"))
+            if not path:
+                return "", ""
+        text = markexport.marker_edl(self.markers, self.media_fps, self._media_base())
+        try:
+            self._write_text(path, text)
+        except OSError as exc:
+            return "", f"EDL 沒有寫成：{exc}"
+        note = (f"匯出了 {len(self.markers)} 個標記到 {path}；在 DaVinci Resolve 的時間軸按右鍵"
+                "「匯入 → 時間軸標記（從 EDL）」（時間軸從 01:00:00:00 開始）")
+        self._status(note)
+        return path, note
+
+    def copy_marker_chapters(self):
+        """審片標記 → YouTube 章節文字，放進剪貼簿。回傳 (文字, 結果那一句)；沒有標記文字是 ""。"""
+        if not self.markers:
+            return "", "還沒有審片標記：播放時在要記的地方按 M"
+        text, chapters, result = markexport.marker_chapters(self.markers, self.media_duration() or None)
+        QApplication.clipboard().setText(text)
+        problems = markexport.chapter_problems(result)
+        note = f"複製了 {len(chapters)} 章到剪貼簿，貼到影片說明欄"
+        if problems:
+            note += "；但 YouTube 不會顯示：" + "；".join(problems)
+        self._status(note)
+        return text, note
+
+    def _ask_edl_path(self, title, suggested):
+        path, _ = QFileDialog.getSaveFileName(self, title, suggested, "EDL (*.edl);;所有檔案 (*)")
+        return path
 
     def _ask_basket_folder(self, start):
         return QFileDialog.getExistingDirectory(self, "切片籃要輸出到哪個資料夾", start)

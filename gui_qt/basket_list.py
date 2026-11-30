@@ -4,7 +4,7 @@
 
 用 I、O 標好一段 → 〔加進切片籃〕（B），一段一段累積；點一段＝播放頭跳過去、入出點標回那一段；
 下面那一欄改名字（Enter 存）；〔上移〕〔下移〕〔刪除〕；〔全部輸出…〕選資料夾，一次輸出成多支。
-E-11e2：〔從標記加〕（審片標記之間的段落）、每段可勾〔直式（9:16）〕；智慧剪輯的段落清單也有〔加進切片籃〕。
+E-11e3：〔匯出 EDL…〕（Premiere／Resolve）。E-11e2：〔從標記加〕（審片標記之間的段落）、每段可勾〔直式（9:16）〕；智慧剪輯的段落清單也有〔加進切片籃〕。
 資料在播放器（`PlayerPanel.basket`，存專案），規則在 `subtitle/clipbasket.py`。
 """
 from __future__ import annotations
@@ -23,6 +23,8 @@ MARKERS_TIP = ("審片標記（M）變成段落加進來：每個標記到下一
                "已經在切片籃裡的不重複加")
 VERTICAL_TIP = ("選取的這段輸出成 9:16 直式：照智慧剪輯「直式短片」那一頁的版式（裁切／模糊背景）、焦點、字幕安全區、"
                 "響度；檔名後面加「_直式」。畫面調整（亮度等）只套在橫式")
+EDL_TIP = ("切片籃匯出成 CMX3600 EDL：一段一個事件、照切片籃的順序接起來，段名寫在註解；"
+           "在 Premiere（檔案 → 匯入）或 Resolve（匯入時間軸）打開，來源指到主片就能接著細修")
 EXPORT_TIP = ("切片籃每一段輸出成一支影片（主片那一段，帶畫面調整），旁邊附對齊好的 .srt；"
               "勾了〔字幕燒進畫面〕就燒進去。檔名是「片名_段名.mp4」，已經有就加 _2，不蓋掉任何檔案")
 
@@ -73,7 +75,13 @@ class BasketList(QWidget):
         col.addLayout(row)
         self.export_btn = QPushButton("全部輸出…")
         self.export_btn.setToolTip(EXPORT_TIP)
-        col.addWidget(self.export_btn)
+        self.edl_btn = QPushButton("匯出 EDL…")
+        self.edl_btn.setToolTip(EDL_TIP)
+        out_row = QHBoxLayout()
+        out_row.setSpacing(4)
+        out_row.addWidget(self.export_btn, 3)
+        out_row.addWidget(self.edl_btn, 2)
+        col.addLayout(out_row)
         self.note_label = QLabel("")
         self.note_label.setWordWrap(True)
         self.note_label.setProperty("secondary", True)
@@ -89,6 +97,7 @@ class BasketList(QWidget):
         self.down_btn.clicked.connect(lambda _c=False: self.move(1))
         self.remove_btn.clicked.connect(lambda _c=False: self.remove_current())
         self.export_btn.clicked.connect(lambda _c=False: self.player.export_basket())
+        self.edl_btn.clicked.connect(lambda _c=False: self.player.export_basket_edl())
         player.basketChanged.connect(self.refresh)
         player.inOutChanged.connect(self._sync_buttons)
         player.markersChanged.connect(self._sync_buttons)  # 〔從標記加〕有標記才能按
@@ -125,6 +134,7 @@ class BasketList(QWidget):
         self.down_btn.setEnabled(has and row < len(items) - 1)
         self.remove_btn.setEnabled(has and not busy)
         self.export_btn.setEnabled(bool(items) and not busy)
+        self.edl_btn.setEnabled(bool(items))
 
     def _on_row(self, row):
         items = self.player.basket

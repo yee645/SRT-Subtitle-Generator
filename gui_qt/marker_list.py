@@ -25,6 +25,12 @@ def marker_label(index, marker):
     return f"{index + 1}　{time}" + (f"　{note}" if note else "")
 
 
+CHAPTERS_TIP = ("審片標記變成 YouTube 章節文字，放進剪貼簿（貼到影片說明欄）：標題用備註，第一個標記在 10 秒內"
+                "就當 0:00、不然補一章「開頭」；照 YouTube 的規則檢查（至少 3 章、每章至少 10 秒），不合的會講")
+EDL_TIP = ("審片標記匯出成 DaVinci Resolve 的標記 EDL：在時間軸按右鍵「匯入 → 時間軸標記（從 EDL）」，"
+           "每個標記帶備註（Resolve 時間軸預設從 01:00:00:00 開始）")
+
+
 class MarkerList(QWidget):
     def __init__(self, player, parent=None):
         super().__init__(parent)
@@ -58,6 +64,23 @@ class MarkerList(QWidget):
         for btn in (self.prev_btn, self.next_btn, self.remove_btn):
             row.addWidget(btn)
         col.addLayout(row)
+        # E-11e3：標記變成 YouTube 章節（剪貼簿）、Resolve 的標記 EDL
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.chapters_btn = QPushButton("複製成章節")
+        self.chapters_btn.setToolTip(CHAPTERS_TIP)
+        self.edl_btn = QPushButton("匯出 EDL…")
+        self.edl_btn.setToolTip(EDL_TIP)
+        row.addWidget(self.chapters_btn)
+        row.addWidget(self.edl_btn)
+        col.addLayout(row)
+        self.note_label = QLabel("")
+        self.note_label.setWordWrap(True)
+        self.note_label.setProperty("secondary", True)
+        self.note_label.setVisible(False)
+        col.addWidget(self.note_label)
+        self.chapters_btn.clicked.connect(lambda _c=False: self.copy_chapters())
+        self.edl_btn.clicked.connect(lambda _c=False: self.export_edl())
         self.list.currentRowChanged.connect(self._on_row)
         self.list.itemClicked.connect(lambda item: self.player.go_to_marker(self.list.row(item)))
         self.note_edit.editingFinished.connect(self._save_note)
@@ -97,6 +120,25 @@ class MarkerList(QWidget):
         self.remove_btn.setEnabled(has)
         self.prev_btn.setEnabled(bool(markers))
         self.next_btn.setEnabled(bool(markers))
+        self.chapters_btn.setEnabled(bool(markers))
+        self.edl_btn.setEnabled(bool(markers))
+
+    def _show_note(self, note):
+        self.note_label.setText(note)
+        self.note_label.setVisible(bool(note))
+
+    def copy_chapters(self):
+        """〔複製成章節〕：回傳章節文字（沒有標記是 ""）。"""
+        text, note = self.player.copy_marker_chapters()
+        self._show_note(note)
+        return text
+
+    def export_edl(self, path=None):
+        """〔匯出 EDL…〕：回傳寫好的檔（沒寫是 ""）。"""
+        written, note = self.player.export_markers_edl(path)
+        if note:
+            self._show_note(note)
+        return written
 
     def select(self, index):
         """選第 index 個標記（-1＝取消），不移動播放頭。"""
