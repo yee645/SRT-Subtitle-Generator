@@ -409,3 +409,103 @@ def summary(result):
 def _short(text, limit=16):
     text = " ".join(str(text).split())
     return text if len(text) <= limit else text[:limit] + "…"
+
+
+# ===== 剪輯器 E-10a：人工剪掉一段（I／O 標入出點、X 剪掉） =====
+#
+# 自動剪點（SOURCES）每次照字幕重算、使用者只能微調；手動剪點是剪輯師自己標的範圍，存的就是範圍本身，
+# 一直生效（不用在選單選來源），跟自動剪點一起決定保留片段、預覽剪後與照剪點輸出。
+# 不放進 SOURCES：選單只列自動算的那幾種。
+
+MANUAL = "manual"
+MANUAL_LABEL = "手動剪點"
+MANUAL_REASON = "手動剪掉"
+
+
+def normalize_manual(cuts, duration=None):
+    """
+    手動剪點清單 [(開始, 結束), …] 整理好：起訖顛倒的對調、夾在 0～片長（duration 省略或 0＝不夾片尾）、
+    重疊或相接的併成一段、短於 MIN_CUT 秒的丟掉。回傳新清單（三位小數、依時間排序）。
+    """
+    spans = []
+    for item in cuts or ():
+        start, end = sorted((float(item[0]), float(item[1])))
+        start = max(start, 0.0)
+        if duration:
+            end = min(end, float(duration))
+        if end - start >= MIN_CUT - _EPS:
+            spans.append((start, end))
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1] + _EPS:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return [(round(s, 3), round(e, 3)) for s, e in merged]
+
+
+def add_manual_cut(cuts, start, end, duration=None):
+    """
+    加一段手動剪點（入點、出點，順序不拘），回傳整理過的新清單（不改傳進來的）。
+    這段夾進片長之後短於 MIN_CUT 秒時 ValueError（說清楚要先標出一段範圍）。
+    """
+    one = normalize_manual([(start, end)], duration)
+    if not one:
+        raise ValueError(f"要剪掉的範圍太短（至少 {MIN_CUT:g} 秒）：先用 I、O 標出入點與出點")
+    return normalize_manual(list(cuts or ()) + one, duration)
+
+
+def restore_manual_range(cuts, start, end):
+    """把 start～end 從手動剪點扣掉（這段恢復保留），回傳新清單；剩下短於 MIN_CUT 的碎片丟掉。"""
+    start, end = sorted((float(start), float(end)))
+    left = []
+    for c_start, c_end in normalize_manual(cuts):
+        if c_end <= start + _EPS or c_start >= end - _EPS:
+            left.append((c_start, c_end))
+            continue
+        if start - c_start > _EPS:
+            left.append((c_start, start))
+        if c_end - end > _EPS:
+            left.append((end, c_end))
+    return normalize_manual(left)
+
+
+def manual_marks(cuts):
+    """手動剪點 → 跟自動剪點同樣格式的剪點（source="manual"、key="manual:開始-結束"），時間軸照樣畫。"""
+    return [{"source": MANUAL, "start": s, "end": e, "reasons": [MANUAL_REASON],
+             "key": f"{MANUAL}:{s:.3f}-{e:.3f}", "enabled": True}
+            for s, e in normalize_manual(cuts)]
+
+
+def with_manual(result, cuts):
+    """
+    自動剪點（plan 的結果；None＝沒選自動剪點）再加上手動剪點，回傳新的結果（剪點依開始時間排序）。
+    沒選自動剪點時 source 是 MANUAL。
+    """
+    base = result or {"source": MANUAL, "marks": [], "removed_seconds": 0.0, "note": ""}
+    marks = sorted(list(base["marks"]) + manual_marks(cuts), key=lambda m: (m["start"], m["end"]))
+    return recount(dict(base, marks=marks))
+
+
+def manual_at(cuts, seconds):
+    """第 seconds 秒落在哪一段手動剪點裡：回傳那段 (開始, 結束)；不在任何一段裡回傳 None。"""
+    t = float(seconds)
+    for start, end in normalize_manual(cuts):
+        if start - _EPS <= t <= end + _EPS:
+            return (start, end)
+    return None
+
+
+def combined_summary(result):
+    """with_manual 結果的一行摘要：自動那一種照 summary() 寫，手動剪點另外寫一段。"""
+    manual = [m for m in result["marks"] if m.get("source") == MANUAL]
+    parts = []
+    if result["source"] in SOURCE_LABELS:
+        parts.append(summary(dict(result, marks=[m for m in result["marks"] if m.get("source") != MANUAL])))
+    if manual:
+        on = [m for m in manual if m.get("enabled", True)]
+        text = f"{MANUAL_LABEL}：{len(on)} 處，共剪掉 {sum(m['end'] - m['start'] for m in on):.1f} 秒"
+        if len(on) < len(manual):
+            text += f"（停用 {len(manual) - len(on)} 處）"
+        parts.append(text)
+    return "；".join(parts)

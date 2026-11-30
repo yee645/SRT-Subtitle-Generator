@@ -6,7 +6,7 @@
       /tmp/qtv12/bin/python3 .claude/skills/srt-verify/shot_editor.py dark <輸出前綴> [影片] [字幕]
 
 沒給影片就用 ffmpeg 產生 30 秒的測試片（彩條＋音）與一份 5 句的字幕，放在輸出前綴旁邊。
-輸出：<前綴>_empty.png、_media、_subtitles、_smart、_health、_cue、_track、_export.png。截完用 Read 看，深淺兩色都要看。
+輸出：<前綴>_empty.png、_media、_subtitles、_smart、_health、_cue、_track、_inout、_cut、_editmenu、_export.png。截完用 Read 看，深淺兩色都要看。
 """
 import copy
 import os
@@ -101,6 +101,26 @@ def main():
         win.grab().save(f"{out}_track.png")
     p.timeline.select_track_item("", -1, seek=False)
     p.timeline.select_cue(-1, seek=False)
+    # E-10a：人工剪掉一段——標好入出點（範圍）、按 X 剪掉之後、編輯選單
+    win.show_section("media")
+    p.player.setPosition(14000)
+    wait(300)
+    win.mark("in")
+    p.player.setPosition(17500)
+    wait(300)
+    win.mark("out")
+    wait(300)
+    win.grab().save(f"{out}_inout.png")
+    win.mark("cut")
+    wait(400)
+    win.grab().save(f"{out}_cut.png")
+    edit_menu = win.menuBar().actions()[1].menu()
+    edit_menu.popup(win.mapToGlobal(win.menuBar().geometry().bottomLeft()))
+    wait(300)
+    edit_menu.grab().save(f"{out}_editmenu.png")
+    edit_menu.hide()
+    p.undo()  # 後面的截圖照舊（沒有手動剪點）
+    wait(200)
     # E-6b：檢視選單、專注預覽＋放大 2 倍
     view_menu = win.menuBar().actions()[2].menu()
     view_menu.popup(win.mapToGlobal(win.menuBar().geometry().bottomLeft()))

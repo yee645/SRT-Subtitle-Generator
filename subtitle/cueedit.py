@@ -475,8 +475,28 @@ class EditHistory:
             return
         self._push(("tracks", None, before, after), merge)
 
+    def record_cuts(self, before, after):
+        """
+        記一筆手動剪點的修改（E-10a）：before／after 是整份手動剪點 [(開始, 結束), …]。
+        跟字幕、素材軌排在同一條復原順序裡；用 step_cuts() 退回去。
+        """
+        before, after = _copy_cuts(before), _copy_cuts(after)
+        if before == after:
+            return
+        self._push(("cuts", None, before, after))
+
+    def step_cuts(self, redo=False):
+        """復原（或重做）一筆手動剪點的修改，回傳那時候的整份手動剪點（複本）；下一步不是剪點拋 ValueError。"""
+        if self.next_kind(redo) != "cuts":
+            raise ValueError("下一步不是剪點的修改")
+        self._merge = None
+        source, target = (self._undone, self._done) if redo else (self._done, self._undone)
+        entry = source.pop()
+        target.append(entry)
+        return list(entry[3] if redo else entry[2])
+
     def next_kind(self, redo=False):
-        """下一步復原（redo=True：重做）的是哪一種（"times"／"text"／"cue"／"split"／"cues"／"tracks"）；沒有是 None。"""
+        """下一步復原（redo=True：重做）的是哪一種（"times"／"text"／"cue"／"split"／"cues"／"tracks"／"cuts"）；沒有是 None。"""
         stack = self._undone if redo else self._done
         return stack[-1][0] if stack else None
 
@@ -523,8 +543,8 @@ class EditHistory:
         """回傳 (復原後的新清單, 改到的是第幾句)；沒得復原回傳 None。"""
         if not self._done:
             return None
-        if self._done[-1][0] == "tracks":
-            raise ValueError("下一步是素材軌的修改：用 step_tracks()")
+        if self._done[-1][0] in ("tracks", "cuts"):
+            raise ValueError("下一步是素材軌或剪點的修改：用 step_tracks()／step_cuts()")
         self._merge = None
         entry = self._done.pop()
         self._undone.append(entry)
@@ -535,13 +555,17 @@ class EditHistory:
         """回傳 (重做後的新清單, 改到的是第幾句)；沒得重做回傳 None。"""
         if not self._undone:
             return None
-        if self._undone[-1][0] == "tracks":
-            raise ValueError("下一步是素材軌的修改：用 step_tracks(redo=True)")
+        if self._undone[-1][0] in ("tracks", "cuts"):
+            raise ValueError("下一步是素材軌或剪點的修改：用 step_tracks(redo=True)／step_cuts(redo=True)")
         self._merge = None
         entry = self._undone.pop()
         self._done.append(entry)
         kind, index, _before, after = entry
         return _apply(cues, kind, index, after), _focus(index)
+
+
+def _copy_cuts(cuts):
+    return tuple((float(s), float(e)) for s, e in (cuts or ()))
 
 
 def _copy_tracks(tracks):

@@ -10,7 +10,8 @@
   時間軸上改過還沒存，重開要看到的是存專案那一刻的樣子。
 * `tracks`：素材軌（`assemble` 的格式：疊加畫面、背景音樂與各段的屬性、調整）。
 * `cuts`：剪點顯示哪一種（`cutmarks.SOURCES`），以及使用者對剪點的微調（停用、改範圍，照剪點的
-  key 記）。剪點本身每次照字幕重算，所以只記微調。
+  key 記）。剪點本身每次照字幕重算，所以只記微調。`manual`（E-10a，選填、不升版本，同 `bin`）是剪輯師
+  自己用 I／O 標、X 剪掉的範圍 `[[開始, 結束], …]`，存的就是範圍本身；沒有手動剪點就不寫。
 * `seam`：剪點接縫的轉場（硬切／溶接／黑場與長度）。
 * `style`：字幕樣式（`exporter.clean_style` 的格式：位置、字型、字級、顏色、重點字、動態）。
   第 2 版才有；空的 `{}`＝專案沒記樣式（第 1 版存的），開的時候沿用目前的樣式。
@@ -160,7 +161,27 @@ def _cuts(cuts):
                 raise ProjectError(f"剪點 {key} 的範圍不合理（{start:g}～{end:g}）")
             item["start"], item["end"] = round(start, 3), round(end, 3)
         out[str(key)] = item
-    return {"source": source, "overrides": out}
+    result = {"source": source, "overrides": out}
+    manual = _manual_cuts(cuts.get("manual") or [])
+    if manual:  # 選填（E-10a）：沒有手動剪點就不寫，舊專案與舊程式都照舊
+        result["manual"] = manual
+    return result
+
+
+def _manual_cuts(manual):
+    """手動剪點（E-10a）：[[開始, 結束], …]，每一段都要合理；整理成排序、合併過的清單。"""
+    if not isinstance(manual, (list, tuple)):
+        raise ProjectError("手動剪點要是清單")
+    spans = []
+    for at, item in enumerate(manual, 1):
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            raise ProjectError(f"第 {at} 段手動剪點要是 [開始, 結束]")
+        start = _finite(item[0], f"第 {at} 段手動剪點的開始")
+        end = _finite(item[1], f"第 {at} 段手動剪點的結束")
+        if start < 0 or end <= start:
+            raise ProjectError(f"第 {at} 段手動剪點的範圍不合理（{start:g}～{end:g}）")
+        spans.append((start, end))
+    return [[s, e] for s, e in cutmarks.normalize_manual(spans)]
 
 
 def _seam(seam):
