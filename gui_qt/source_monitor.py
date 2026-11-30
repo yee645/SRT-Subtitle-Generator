@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import os
-import threading
 
 from PySide6.QtCore import QObject, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -23,6 +22,7 @@ from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (QDialog, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QPushButton, QSlider,
                                QVBoxLayout)
 
+from gui_qt.player import MainRenderWorker
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin
 
@@ -31,29 +31,7 @@ INSERT_TIP = ("入點到出點那一段插進主片的播放頭、後面全部�
               "會在主片旁邊輸出一支新的主片（原本的不動），要一點時間")
 
 
-class _InsertWorker(QObject):
-    """在背景輸出插入後的新主片（`assemble.render`）。"""
-    progress = Signal(float)
-    finished = Signal(str)
-    failed = Signal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.busy = False
-
-    def start(self, timeline, output_path):
-        self.busy = True
-        threading.Thread(target=self._run, args=(timeline, output_path), daemon=True).start()
-
-    def _run(self, timeline, output_path):
-        try:
-            assemble_mod.render(timeline, output_path, lambda ratio, _m: self.progress.emit(float(ratio)))
-        except (OSError, ValueError, RuntimeError) as exc:
-            self.busy = False
-            self.failed.emit(str(exc))
-            return
-        self.busy = False
-        self.finished.emit(output_path)
+_InsertWorker = MainRenderWorker  # E-11d1：搬到 player.py，接片也用同一個
 
 
 def _clock(ms):
@@ -109,6 +87,7 @@ class SourceMonitor(QDialog):
         self.insert_btn = QPushButton("插入到主片")
         self.insert_btn.setToolTip(INSERT_TIP)
         self._insert = _InsertWorker(self)
+        player_panel.main_rebuilders.append(self._insert)  # E-11d1：跟接片同時只做一件
         self._insert.progress.connect(lambda r: self.range_label.setText(f"正在輸出插入後的主片…{int(r * 100)}%"))
         self._insert.finished.connect(self._on_inserted)
         self._insert.failed.connect(self._on_insert_failed)
@@ -232,7 +211,7 @@ class SourceMonitor(QDialog):
         """〔插入到主片〕（E-10f2）：開始在背景輸出新主片。回傳是否開始。"""
         p = self.player_panel
         span = self.span()
-        if (not self.path or span is None or not self.has_video or self._insert.busy or not p.media_path
+        if (not self.path or span is None or not self.has_video or p.main_rebuilding() or not p.media_path
                 or p.media_duration() <= 0 or p.exporter.busy or p.track_exporter.busy):
             return False
         at = round(p.player.position() / 1000.0, 3)

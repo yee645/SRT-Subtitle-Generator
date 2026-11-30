@@ -27,6 +27,11 @@ EMPTY_TEXT = "匯入影片、圖片、聲音之後排在這裡：拖到下面的
 KIND_ICONS = {"video": "film", "image": "image", "audio": "music"}
 
 
+
+APPEND_TIP = ("選取的影片照素材庫的順序整支接在主片後面（多支手機片接成一支）：在主片旁邊輸出一支新的主片"
+              "「片名_接片1.mp4」（原本的不動），要一點時間；接上來的每一支是畫面軌上獨立的一段，"
+              "可以選、刪、拖去排序。字幕、剪點、標記都留著")
+
 class _Probe(QObject):
     """背景抽縮圖與量長度；結果用訊號送回主執行緒。"""
 
@@ -106,6 +111,8 @@ class MediaBin(QWidget):
         self.add_btn.setToolTip("選取的素材放到播放頭的位置：影片與圖片疊在畫面上、聲音放音樂軌（一個接一個）")
         self.main_btn = QPushButton("開成主片")
         self.main_btn.setToolTip("把選取的影片當主片開啟（換主片會清掉素材軌與畫面調整，沒存的會先問）")
+        self.append_btn = QPushButton("接到主片後面")  # E-11d1
+        self.append_btn.setToolTip(APPEND_TIP)
         self.preview_btn = QPushButton("看素材")
         self.preview_btn.setToolTip("在來源監看播這個影片或聲音（不動主片）：標入出點，只把那一段放到時間軸的播放頭")
         self.remove_btn = QPushButton("移除")
@@ -116,6 +123,9 @@ class MediaBin(QWidget):
         for btn in (self.add_btn, self.preview_btn, self.main_btn, self.remove_btn):
             buttons.addWidget(btn)
         buttons.addStretch(1)
+        main_row = QHBoxLayout()  # 接片一行自己放：跟上面四顆擠一行，窄的左側面板放不下
+        main_row.addWidget(self.append_btn)
+        main_row.addStretch(1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -123,12 +133,14 @@ class MediaBin(QWidget):
         layout.addWidget(self.empty_label)
         layout.addWidget(self.list, 1)
         layout.addLayout(buttons)
+        layout.addLayout(main_row)
 
         self._probe = _Probe(self)
         self._probe.done.connect(self._on_probed)
         self.import_btn.clicked.connect(lambda _c=False: self.choose_files())
         self.add_btn.clicked.connect(lambda _c=False: self.add_selected())
         self.main_btn.clicked.connect(lambda _c=False: self.open_selected_as_main())
+        self.append_btn.clicked.connect(lambda _c=False: self.append_selected())
         self.remove_btn.clicked.connect(lambda _c=False: self.remove_selected())
         self.preview_btn.clicked.connect(lambda _c=False: self.preview_selected())
         self.list.itemSelectionChanged.connect(self._update_buttons)
@@ -211,6 +223,14 @@ class MediaBin(QWidget):
         self.player.offer_media_autosave()  # E-11b：上次沒存專案就關掉的那一份
         return True
 
+    def append_selected(self):
+        """〔接到主片後面〕（E-11d1）：選取的影片照素材庫的順序接在主片後面。回傳是否開始。"""
+        chosen = set(self.selected_paths())
+        paths = [e["path"] for e in self.entries if e["path"] in chosen]  # 照素材庫排的順序，不是點選的順序
+        if not paths or any(mediabin.kind_of(p) != "video" for p in paths):
+            return False
+        return self.player.append_clips(paths)
+
     def remove_selected(self):
         paths = self.selected_paths()
         self.entries = mediabin.remove_paths(self.entries, paths)
@@ -259,4 +279,6 @@ class MediaBin(QWidget):
         self.add_btn.setEnabled(bool(paths) and ready)
         self.main_btn.setEnabled(len(paths) == 1 and mediabin.kind_of(paths[0]) == "video")
         self.remove_btn.setEnabled(bool(paths))
+        self.append_btn.setEnabled(bool(paths) and ready and all(mediabin.kind_of(p) == "video" for p in paths)
+                                   and not self.player.main_rebuilding())
         self.preview_btn.setEnabled(len(paths) == 1 and mediabin.kind_of(paths[0]) in ("video", "audio"))

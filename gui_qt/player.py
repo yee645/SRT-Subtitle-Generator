@@ -423,6 +423,15 @@ class PlayerPanel(QWidget):
         self.burn_box.setChecked(bool(self._config.get("qt_burn_cuts", False)))
         self.burn_box.toggled.connect(self._on_burn_toggled)
         self.exporter = CutExporter(self)
+        # E-11d1：接片（素材庫〔接到主片後面〕）在背景輸出新主片；來源監看的插入也登記在 main_rebuilders，同時只做一件
+        self.appender = MainRenderWorker(self)
+        self.appender.progress.connect(lambda r: self.track_label.setText(f"正在接片…{int(r * 100)}%"))
+        self.appender.finished.connect(self._on_appended)
+        self.appender.failed.connect(self._on_append_failed)
+        self.main_rebuilders = [self.appender]
+        self._pending_append = None
+        self.last_append = None
+        self.last_append_note = ""
         self.last_export = None  # 上一次輸出成功的結果（給測試與提示用）
 
         # 素材軌（3.0 第 7 項第二階段）：疊加的畫面與背景音樂，照 assemble 的時間軸格式
@@ -1063,6 +1072,76 @@ class PlayerPanel(QWidget):
         self.refresh_tracks()
         self.timeline.select_track_item(kind, len(self.tracks[kind]) - 1, seek=False)
         return True
+
+    def main_rebuilding(self):
+        """主片正在重新輸出（接片、來源監看的插入）：同時只能做一件。"""
+        return any(w.busy for w in self.main_rebuilders)
+
+    def append_clips(self, paths):
+        """
+        〔接到主片後面〕（E-11d1）：影片整支依序接在主片後面，在背景輸出一支新的主片（原本的不動，放旁邊叫
+        「片名_接片1.mp4」）；好了以後主片換成新檔，每一支是畫面軌上獨立的一段。回傳是否開始。
+        """
+        if not self.media_path or self.media_duration() <= 0:
+            self._show_track_error("先開啟影片（主片），再把影片接在後面")
+            return False
+        if self.main_rebuilding() or self.exporter.busy or self.track_exporter.busy:
+            self._show_track_error("正在輸出，等這一件做完再接")
+            return False
+        clips, skipped = [], []
+        for path in paths:
+            if mediabin.kind_of(path) != "video":
+                skipped.append(os.path.basename(path))
+                continue
+            try:
+                if not assemble_mod.probe_media(path)["video"]:
+                    raise assemble_mod.AssembleError(f"{os.path.basename(path)} 沒有畫面，不能接在主片後面")
+                clips.append((os.path.abspath(path), float(assemble_mod.probe_seconds(path) or 0.0)))
+            except (assemble_mod.AssembleError, OSError) as exc:
+                self._show_track_error(str(exc))
+                return False
+        if not clips:
+            self._show_track_error("主片後面只能接影片" + (f"（{'、'.join(skipped)} 不是影片）" if skipped else ""))
+            return False
+        try:
+            timeline, steps = insertclip.append_timeline(self.media_path, self.media_duration(), clips)
+        except ValueError as exc:
+            self._show_track_error(str(exc))
+            return False
+        output = insertclip.insert_output_path(self.media_path, tag=insertclip.APPEND_TAG)
+        self._pending_append = (steps, output, skipped)
+        self.appender.start(timeline, output)
+        self.track_label.setText("正在接片…0%")
+        return True
+
+    def _on_appended(self, output):
+        steps, _out, skipped = self._pending_append
+        self._pending_append = None
+        state = insertclip.append_state(self.project_state(), steps, output)
+        try:
+            state = project_mod.normalize_state(state)
+        except project_mod.ProjectError as exc:
+            self._show_track_error(f"接片後的專案整理不起來：{exc}")
+            return
+        saved, path = self._saved_project, self.project_path
+        self.apply_project(state)
+        self._saved_project, self.project_path = saved, path  # 還是同一個專案：跟上次存的比，算有變更
+        self._refresh_info()
+        self.last_append = output
+        note = (f"接了 {len(steps)} 支（{sum(length for _at, length in steps):.1f} 秒）到主片後面；"
+                f"新主片是 {os.path.basename(output)}（原本的主片沒動）")
+        if skipped:
+            note += f"。{'、'.join(skipped)} 不是影片，沒接"
+        self.last_append_note = note
+        self.track_label.setText("")  # 「正在接片…」收掉；結果寫在狀態列（換主片後素材軌那一行會重寫）
+        bar = self.window().statusBar() if hasattr(self.window(), "statusBar") else None
+        if bar is not None:
+            bar.showMessage(note, 10000)
+
+    def _on_append_failed(self, message):
+        self._pending_append = None
+        self.track_label.setText("")
+        self._show_track_error(f"接片失敗：{message}")
 
     def apply_insert(self, new_media, at, length):
         """
@@ -2528,6 +2607,31 @@ class ProxyMaker(QObject):
             return
         if not cancel.is_set():
             self.ready.emit(gen, path or "", float(info["duration"]) if info else 0.0)
+
+
+class MainRenderWorker(QObject):
+    """在背景輸出新的主片（`assemble.render`）：來源監看的插入（E-10f2）、接片（E-11d1）。"""
+    progress = Signal(float)
+    finished = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.busy = False
+
+    def start(self, timeline, output_path):
+        self.busy = True
+        threading.Thread(target=self._run, args=(timeline, output_path), daemon=True).start()
+
+    def _run(self, timeline, output_path):
+        try:
+            assemble_mod.render(timeline, output_path, lambda ratio, _m: self.progress.emit(float(ratio)))
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.busy = False
+            self.failed.emit(str(exc))
+            return
+        self.busy = False
+        self.finished.emit(output_path)
 
 
 class CutExporter(QObject):
