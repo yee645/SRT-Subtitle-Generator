@@ -390,6 +390,10 @@ if old_app_src is not None:
         # 剪輯器版面改版 E-7b：剪輯器版面介紹的內容、跳不跳的規則、開哪一種版面（命令列／設定），
         # 純資料與純計算、零 GUI 依賴（全新檔案）。介面在 gui_qt/editor.py、gui_qt/app.py，test_editorguide.py 驗規則。
         "subtitle/editorguide.py",
+        # 剪輯器版面改版 E-10f2：來源監看〔插入〕——把素材的一段插進主片（組新主片的時間軸、整條專案
+        # 狀態在插入點之後往後推），純計算、零 GUI 依賴（全新檔案）。介面在 gui_qt/source_monitor.py，
+        # test_insertclip.py 驗規則。
+        "subtitle/insertclip.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
