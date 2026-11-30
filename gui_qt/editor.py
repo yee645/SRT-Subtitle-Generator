@@ -1207,8 +1207,7 @@ class EditorWindow(MainWindow):
             what = "疊加素材" if key == "overlays" else "背景音樂"
         else:
             return False
-        self._sync_ripple()
-        self.ripple_view.select(key, index)
+        self._sync_ripple()  # 剪後檢視的選取（按下時選的）不動
         self.statusBar().showMessage(f"剪後檢視：{what}往{'後' if delta > 0 else '前'}移了 {abs(delta):.2f} 秒"
                                      "（原片時間；Ctrl+Z 可以復原）", 5000)
         return True

@@ -169,9 +169,11 @@ else:
         a, b, _ = rv.model["overlays"][i]
         return QPoint(int(rv.x_for((a + b) / 2)), int(orow.center().y()))
 
+    pos_before = p.player.position()
     QTest.mouseClick(rv, Qt.LeftButton, Qt.NoModifier, overlay_mid(0))
     wait(60)
     check("點疊加：選的是第 0 段", rv.selected == ("overlays", 0), str(rv.selected))
+    check("點素材不跳播放頭", abs(p.player.position() - pos_before) < 60, f"{pos_before} {p.player.position()}")
     check("時間軸那邊選了那段素材", p.timeline.track_selected == ("overlays", 0), str(p.timeline.track_selected))
     drag(overlay_mid(0), px(0.5))
     check("往右拖：at 1→1.5", abs(p.tracks["overlays"][0]["at"] - 1.5) < 0.05, str(p.tracks["overlays"]))
@@ -208,6 +210,9 @@ else:
     p.timeline.select_cue(-1, seek=False)
     wait(40)
     check("時間軸取消：剪後檢視也取消", rv.selected is None, str(rv.selected))
+    QTest.mouseClick(rv, Qt.LeftButton, Qt.NoModifier, cue_mid(0))
+    wait(40)
+    check("再點字幕選起來", rv.selected == ("cues", 0), str(rv.selected))
     QTest.mouseClick(rv, Qt.LeftButton, Qt.NoModifier, QPoint(int(rv.x_for(1.0)), int(rv.row_rect("main").center().y())))
     wait(60)
     check("點畫面列：照舊跳過去（剪後 1 秒＝原片 1 秒）", abs(p.player.position() - 1000) < 60, str(p.player.position()))

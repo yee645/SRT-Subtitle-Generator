@@ -44,6 +44,8 @@ check("重排過：照新順序", [x[2] for x in m["main"]] == [9.0, 0.0, 3.5] a
 # E-10g2：每一塊對回原本清單的第幾個（剪後檢視點了選取、拖了改時間要用）
 m = am.cut_preview(tl, keep, None, cues)
 check("字幕對回原本第幾句（剪掉的那句不在）", m["cue_index"] == [0], str(m["cue_index"]))
+m2 = am.cut_preview(tl, keep, None, list(reversed(cues)))
+check("前面那句被剪掉：留下的那句還是對回原本的第 1 句（不是重新編號）", m2["cue_index"] == [1], str(m2["cue_index"]))
 check("疊加、音樂對回第幾段", m["overlays_index"] == [0] and m["music_index"] == [0])
 tl2 = dict(tl, overlays=[{"path": "/x/a.png", "at": 1.0, "duration": 3.0}, {"path": "/x/b.png", "at": 4.5, "duration": 1.0}])
 m = am.cut_preview(tl2, [(3.5, 8.0), (9.0, 10.0), (0.0, 2.0)], None,
