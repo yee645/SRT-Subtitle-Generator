@@ -98,7 +98,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin
-from subtitle import cueedit, cutmarks, jumpcut, picture, playhead
+from subtitle import concatcopy, cueedit, cutmarks, jumpcut, picture, playhead
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
 from subtitle.cuetime import CueIndex
@@ -1110,7 +1110,11 @@ class PlayerPanel(QWidget):
             return False
         output = insertclip.insert_output_path(self.media_path, tag=insertclip.APPEND_TAG)
         self._pending_append = (steps, output, skipped)
-        self.appender.start(timeline, output)
+        # E-11d3：主片跟每一支的串流規格都一樣（同一台機器、同一個設定拍的）就直接接，不重新壓縮
+        sources = [self.media_path] + [path for path, _seconds in clips]
+        same, _why = concatcopy.compatible(concatcopy.signature(path) for path in sources)
+        total = self.media_duration() + sum(seconds for _path, seconds in clips)
+        self.appender.start(timeline, output, copy_paths=sources if same else None, expected=total)
         self.track_label.setText("正在接片…0%")
         return True
 
@@ -1128,7 +1132,8 @@ class PlayerPanel(QWidget):
         self._saved_project, self.project_path = saved, path  # 還是同一個專案：跟上次存的比，算有變更
         self._refresh_info()
         self.last_append = output
-        note = (f"接了 {len(steps)} 支（{sum(length for _at, length in steps):.1f} 秒）到主片後面；"
+        how = "，直接接、沒有重新壓縮" if self.appender.last_mode == "copy" else ""
+        note = (f"接了 {len(steps)} 支（{sum(length for _at, length in steps):.1f} 秒{how}）到主片後面；"
                 f"新主片是 {os.path.basename(output)}（原本的主片沒動）")
         if skipped:
             note += f"。{'、'.join(skipped)} 不是影片，沒接"
@@ -2615,7 +2620,11 @@ class ProxyMaker(QObject):
 
 
 class MainRenderWorker(QObject):
-    """在背景輸出新的主片（`assemble.render`）：來源監看的插入（E-10f2）、接片（E-11d1）。"""
+    """
+    在背景輸出新的主片（`assemble.render`）：來源監看的插入（E-10f2）、接片（E-11d1）。
+    給了 copy_paths（E-11d3：每一支串流規格都一樣）就先直接複製串流接起來（`concatcopy.concat`），
+    失敗再照時間軸重新壓縮。last_mode 記這一次是 "copy" 還是 "render"。
+    """
     progress = Signal(float)
     finished = Signal(str)
     failed = Signal(str)
@@ -2623,12 +2632,25 @@ class MainRenderWorker(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.busy = False
+        self.last_mode = ""
 
-    def start(self, timeline, output_path):
+    def start(self, timeline, output_path, copy_paths=None, expected=None):
         self.busy = True
-        threading.Thread(target=self._run, args=(timeline, output_path), daemon=True).start()
+        threading.Thread(target=self._run, args=(timeline, output_path, copy_paths, expected), daemon=True).start()
 
-    def _run(self, timeline, output_path):
+    def _run(self, timeline, output_path, copy_paths=None, expected=None):
+        if copy_paths:
+            try:
+                concatcopy.concat(copy_paths, output_path, expected=expected)
+            except RuntimeError as exc:
+                logger.info("直接接失敗，改成重新壓縮：%s", exc)
+            else:
+                self.last_mode = "copy"
+                self.progress.emit(1.0)
+                self.busy = False
+                self.finished.emit(output_path)
+                return
+        self.last_mode = "render"
         try:
             assemble_mod.render(timeline, output_path, lambda ratio, _m: self.progress.emit(float(ratio)))
         except (OSError, ValueError, RuntimeError) as exc:
