@@ -477,7 +477,8 @@ class EditHistory:
 
     def record_cuts(self, before, after):
         """
-        記一筆手動剪點的修改（E-10a）：before／after 是整份手動剪點 [(開始, 結束), …]。
+        記一筆手動剪點的修改（E-10a）：before／after 是整份手動剪點 [(開始, 結束), …]，
+        或 {"manual": 手動剪點, "splits": 主片切點}（E-10b；step_cuts 就回傳同樣格式的 dict）。
         跟字幕、素材軌排在同一條復原順序裡；用 step_cuts() 退回去。
         """
         before, after = _copy_cuts(before), _copy_cuts(after)
@@ -493,7 +494,10 @@ class EditHistory:
         source, target = (self._undone, self._done) if redo else (self._done, self._undone)
         entry = source.pop()
         target.append(entry)
-        return list(entry[3] if redo else entry[2])
+        value = entry[3] if redo else entry[2]
+        if isinstance(value, dict):
+            return {"manual": list(value["manual"]), "splits": list(value["splits"])}
+        return list(value)
 
     def next_kind(self, redo=False):
         """下一步復原（redo=True：重做）的是哪一種（"times"／"text"／"cue"／"split"／"cues"／"tracks"／"cuts"）；沒有是 None。"""
@@ -565,6 +569,12 @@ class EditHistory:
 
 
 def _copy_cuts(cuts):
+    """
+    剪點的紀錄複本：手動剪點清單 [(開始, 結束)]（E-10a）；或 {"manual": 清單, "splits": 切點}（E-10b 主片切點一起記，
+    回傳 dict）。
+    """
+    if isinstance(cuts, dict):
+        return {"manual": _copy_cuts(cuts.get("manual")), "splits": tuple(float(t) for t in cuts.get("splits") or ())}
     return tuple((float(s), float(e)) for s, e in (cuts or ()))
 
 
