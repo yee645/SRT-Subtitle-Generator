@@ -78,7 +78,7 @@ MENUS = (
               ("在播放頭分割", "split_tool", "Ctrl+B"), ("刪除選取", "delete_tool", "Delete"), None,
               ("標入點", "@mark:in", "I"), ("標出點", "@mark:out", "O"), ("剪掉入點到出點", "@mark:cut", "X"),
               ("恢復入點到出點", "@mark:restore", "Shift+X"), ("清掉入出點", "@mark:clear", "Alt+X"),
-              ("清掉全部手動剪點", "@mark:clear_cuts", ""), None,
+              ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("片段照時間排回", "@reset_order", ""), None,
               ("加審片標記", "@add_marker", "M"), ("下一個標記", "@step_marker:1", "Shift+M"),
               ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
               ("尋找取代", "@_find", "Ctrl+F"))),
@@ -179,7 +179,7 @@ FEATURE_MAP = (
     ("疊加素材的畫面調整（E-8d 攤在屬性面板）", "overlay_picture", "inspector"),
     ("審片標記清單（E-10c，新功能：M 加、Shift+M／Ctrl+Shift+M 跳、寫備註）", "marker_list", "inspector"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),
-    ("剪後條（E-10d，新功能：剪掉的地方收起來看剪完多長、接幾刀，點了跳過去）", "cut_strip", "preview"),
+    ("剪後條（E-10d，新功能：剪掉的地方收起來看剪完多長、接幾刀，點了跳過去；E-10e 拖一塊換片段順序）", "cut_strip", "preview"),
     ("字幕的文字（逐句校對的編輯框，E-3a 搬到屬性面板）", "cue_panel.editor", "inspector"),
     ("字幕的開始／結束時間（E-3a；原本只能在時間軸上拖）", "cue_start_spin", "inspector"),
     ("字幕的開始／結束時間（結束）", "cue_end_spin", "inspector"),
@@ -713,6 +713,8 @@ class EditorWindow(MainWindow):
         p.timeline.durationChanged.connect(lambda _d: self._sync_cut_strip())
         p.player.positionChanged.connect(lambda ms: self.cut_strip.set_position(ms / 1000.0))
         self.cut_strip.seekRequested.connect(self._seek_from_strip)
+        self.cut_strip.segmentMoved.connect(self.move_segment)
+        self.cut_strip.resetOrderRequested.connect(self.reset_order)
         row = QHBoxLayout()
         # E-6a：時間碼改成「時:分:秒.百分之一秒」（播放器原本那個「分:秒.十分之一秒」收起來，四頁籤照舊）
         p.time_label.setParent(self.legacy_central)  # 換父元件就藏起來了（收起來的外殼）
@@ -1101,6 +1103,24 @@ class EditorWindow(MainWindow):
         self.player_panel.player.setPosition(ms)
         self.player_panel.timeline.set_position(ms)
         self.cut_strip.set_position(seconds)
+
+    def move_segment(self, index, target):
+        """剪後條拖曳放開（E-10e）：把剪後第 index 段搬到第 target 個，狀態列講搬了什麼、怎麼復原。"""
+        p = self.player_panel
+        if not p.move_segment(index, target):
+            return False
+        self.statusBar().showMessage(
+            f"片段 {index + 1} 搬到第 {target + 1} 個：預覽與「照剪點輸出」照新順序（Ctrl+Z 復原；"
+            "右鍵剪後條〔照時間排回〕）", 6000)
+        return True
+
+    def reset_order(self):
+        """片段照時間排回（E-10e）。"""
+        if not self.player_panel.reset_order():
+            self.statusBar().showMessage("片段本來就照時間排", 3000)
+            return False
+        self.statusBar().showMessage("片段照時間排回了（Ctrl+Z 復原）", 4000)
+        return True
 
     def _zoom_from_slider(self, value):
         self.player_panel.timeline.set_zoom(timeline_mod.slider_to_zoom(value))

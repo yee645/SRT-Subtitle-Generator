@@ -346,28 +346,31 @@ def remap_cues(cues, keep, min_len=MIN_CUE, mapper=None):
     return out, dropped
 
 
-def export_plan(marks, duration, cues):
+def export_plan(marks, duration, cues, order=(), splits=()):
     """
     照啟用中的剪點算輸出：{"keep": 保留片段, "cues": 對齊後的字幕, "dropped": 拿掉幾句,
-    "cut_count": 剪幾處, "kept_seconds", "removed_seconds"}。
-    沒有啟用的剪點、剪完沒東西、片段太多（裁切引擎的上限）時 ValueError。
+    "cut_count": 剪幾處, "kept_seconds", "removed_seconds", "reordered": 有沒有重排}。
+    order／splits（E-10e）：片段重排過時，keep 照重排的順序（保留片段再照切點切開），字幕照新順序對齊。
+    沒有啟用的剪點也沒重排、剪完沒東西、片段太多（裁切引擎的上限）時 ValueError。
     """
     duration = float(duration or 0.0)
     if duration <= 0:
         raise ValueError("還不知道片長：先開影片")
     on = [m for m in marks if m.get("enabled", True)]
-    if not on:
+    pieces = split_keep(kept_segments(marks, duration), splits)
+    reordered = bool(order) and is_reordered(pieces, order)
+    if not on and not reordered:
         raise ValueError("沒有啟用中的剪點：沒有東西可剪")
-    keep = kept_segments(marks, duration)
+    keep = ordered_keep(pieces, order) if reordered else kept_segments(marks, duration)
     if not keep:
         raise ValueError("剪完什麼都不剩：請停用幾段剪點")
     if len(keep) > jumpcut.MAX_SEGMENTS:
         raise ValueError(f"要接起來的片段太多（{len(keep)} 段，上限 {jumpcut.MAX_SEGMENTS}）："
                          "請停用一些剪點或調高門檻")
-    new_cues, dropped = remap_cues(cues, keep)
+    new_cues, dropped = remap_cues_ordered(cues, keep) if reordered else remap_cues(cues, keep)
     kept = round(sum(e - s for s, e in keep), 3)
     return {"keep": keep, "cues": new_cues, "dropped": dropped, "cut_count": len(on),
-            "kept_seconds": kept, "removed_seconds": round(duration - kept, 3)}
+            "kept_seconds": kept, "removed_seconds": round(duration - kept, 3), "reordered": reordered}
 
 
 def suggest_output_path(media_path):
@@ -381,7 +384,7 @@ def render(media_path, plan, output_path, progress_cb=None):
     if os.path.abspath(media_path) == os.path.abspath(output_path):
         raise ValueError("輸出檔不能跟原始影片同一個檔案")
     return jumpcut.cut_media_segments(media_path, plan["keep"], output_path, progress_cb,
-                                      label=f"照時間軸剪掉 {plan['cut_count']} 處")
+                                      label=(f"照時間軸剪掉 {plan['cut_count']} 處" + ("、照重排的順序接起來" if plan.get("reordered") else "")))
 
 
 def summary(result):
@@ -640,3 +643,183 @@ def cut_view(keep, duration):
         out.append((round(cursor, 3), round(cursor + length, 3), float(start), float(end)))
         cursor += length
     return {"segments": out, "length": round(cursor, 3), "removed": round(max(duration - cursor, 0.0), 3)}
+
+
+# ---- E-10e：片段排序 -------------------------------------------------------------------------
+# 排序存成「保留片段的開頭秒數」照想要的順序排（`cuts.order`）。剪點改了以後，開頭秒數還對得上的照存的順序，
+# 對不上的（新切出來、修剪過的）接在它在原片裡前一段的後面——不會因為多剪一刀整個順序亂掉。
+# 照時間排的順序不存（跟沒有排序一樣）。
+
+
+def _key(seconds):
+    return round(float(seconds), 3)
+
+
+def normalize_order(order):
+    """整理存的排序：只留數字、三位小數、去掉重複（留第一個）。"""
+    out, seen = [], set()
+    for value in order or ():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        key = _key(value)
+        if key < 0 or key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+    return out
+
+
+def ordered_keep(keep, order):
+    """照排序重排保留片段（keep 依時間排序）。沒有排序或一段都對不上：原樣。"""
+    keep = [(float(a), float(b)) for a, b in keep]
+    rank = {key: i for i, key in enumerate(normalize_order(order))}
+    known = sorted((seg for seg in keep if _key(seg[0]) in rank), key=lambda seg: rank[_key(seg[0])])
+    if not known:
+        return keep
+    out = list(known)
+    previous = None
+    for seg in keep:  # 依時間：對不上的接在原片裡前一段的後面（第一段就放最前面）
+        if _key(seg[0]) in rank:
+            previous = seg
+            continue
+        at = out.index(previous) + 1 if previous is not None else 0
+        out.insert(at, seg)
+        previous = seg
+    return out
+
+
+def is_reordered(keep, order):
+    """排序後跟照時間排的不一樣。"""
+    return ordered_keep(keep, order) != [(float(a), float(b)) for a, b in keep]
+
+
+def order_of(ordered):
+    """重排後的保留片段 → 要存的排序；照時間排的回傳 []（不存）。"""
+    starts = [_key(a) for a, _b in ordered]
+    return [] if starts == sorted(starts) else starts
+
+
+def move_segment(keep, order, index, target):
+    """
+    把剪後第 index 段搬到第 target 個位置（0 起算；target 是搬完後它在第幾個）。回傳新的排序（照時間排就是 []）。
+    index 超出範圍：排序不變。
+    """
+    ordered = ordered_keep(keep, order)
+    if not 0 <= index < len(ordered):
+        return order_of(ordered)
+    seg = ordered.pop(index)
+    target = min(max(int(target), 0), len(ordered))
+    ordered.insert(target, seg)
+    return order_of(ordered)
+
+
+def split_keep(keep, splits):
+    """保留片段再照切點（E-10b 的 Ctrl+B）切開：排序的單位。切點落在剪掉的地方或片段邊上不算。"""
+    out = []
+    for start, end in keep:
+        cursor = float(start)
+        for s in sorted(float(x) for x in splits or ()):
+            if cursor + _EPS < s < float(end) - _EPS:
+                out.append((round(cursor, 3), round(s, 3)))
+                cursor = s
+        out.append((round(cursor, 3), round(float(end), 3)))
+    return out
+
+
+def ordered_index_at(ordered, t):
+    """原片第 t 秒在重排後第幾段（在剪掉的地方：-1）。剛好在兩段相接的地方算後面那段。"""
+    t = float(t)
+    for i, (start, end) in enumerate(ordered):
+        if start - _EPS <= t < end - _EPS:
+            return i
+    for i, (start, end) in enumerate(ordered):
+        if start - _EPS <= t <= end + _EPS:
+            return i
+    return -1
+
+
+def remap_ordered(t, ordered):
+    """
+    原片第 t 秒 → 照重排順序接起來後的第幾秒。落在剪掉的地方：對到原片裡下一段的開頭（跟 remap_time 一樣是接縫）；
+    最後面之後：那一段的結尾。ordered 照時間排時跟 remap_time 一樣。
+    """
+    t = float(t)
+    if not ordered:
+        return round(t, 3)
+    starts, cursor = [], 0.0
+    for start, end in ordered:
+        starts.append(cursor)
+        cursor += end - start
+    i = ordered_index_at(ordered, t)
+    if i >= 0:
+        start, end = ordered[i]
+        return round(starts[i] + min(max(t - start, 0.0), end - start), 3)
+    later = [(start, j) for j, (start, _end) in enumerate(ordered) if start > t]
+    if later:
+        return round(starts[min(later)[1]], 3)
+    last = max(range(len(ordered)), key=lambda j: ordered[j][1])  # 原片裡最後一段的結尾
+    return round(starts[last] + ordered[last][1] - ordered[last][0], 3)
+
+
+def ordered_jump(t, ordered, current=-1, slack=PREVIEW_SLACK):
+    """
+    重排後的「預覽剪後」：播到原片第 t 秒該怎麼辦。current 是上次在播第幾段（-1＝不知道）。回傳
+    (動作, 秒, 第幾段)：("play", None, i) 照常播、("jump", 秒, i) 跳到第 i 段的開頭、("stop", 秒, i) 最後一段播完。
+    - 還在 current 那一段裡：照播；快播到結尾（不到 slack 秒）：跳下一段（最後一段就停）。
+    - 不在 current 裡（自己跳過去的）：在哪一段就從那一段接著播；在剪掉的地方就跳到原片裡下一段。
+    """
+    t = float(t)
+    if not ordered:
+        return ("play", None, -1)
+    if 0 <= current < len(ordered):
+        start, end = ordered[current]
+        if start - slack <= t < end - slack:
+            return ("play", None, current)
+        if end - slack <= t <= end + 0.5:  # 剛播過這一段的結尾
+            if current + 1 < len(ordered):
+                return ("jump", float(ordered[current + 1][0]), current + 1)
+            return ("stop", float(end), current)
+    i = ordered_index_at(ordered, t)
+    if i >= 0 and t < ordered[i][1] - slack:
+        return ("play", None, i)
+    if i >= 0:  # 自己跳到某一段的最尾巴：接下一段
+        return ("jump", float(ordered[i + 1][0]), i + 1) if i + 1 < len(ordered) else ("stop", float(ordered[i][1]), i)
+    later = sorted((start, j) for j, (start, _end) in enumerate(ordered) if start > t)
+    if later:
+        return ("jump", float(later[0][0]), later[0][1])
+    last = len(ordered) - 1
+    return ("stop", float(ordered[last][1]), last)
+
+
+def remap_cues_ordered(cues, ordered, min_len=MIN_CUE):
+    """
+    字幕對到重排後的時間軸。一句字幕跨過好幾段保留片段時，只留重疊最多的那一段裡的部分（重排後兩段可能不相鄰，
+    不能整句照搬）；逐字時間只留那一段裡的字。結果依新的開始時間排序。回傳 (新字幕, 拿掉幾句)。
+    """
+    out, dropped = [], 0
+    for cue in cues:
+        best, best_len = None, 0.0
+        for start, end in ordered:
+            a, b = max(float(cue["start"]), start), min(float(cue["end"]), end)
+            if b - a > best_len + 1e-9:
+                best, best_len = (a, b), b - a
+        if best is None or best_len < min_len - 1e-9:
+            dropped += 1
+            continue
+        a, b = best
+        new = dict(cue, start=remap_ordered(a, ordered), end=remap_ordered(a, ordered) + round(b - a, 3))
+        new["end"] = round(new["end"], 3)
+        if cue.get("words"):
+            words = []
+            for w in cue["words"]:
+                if "start" in w and "end" in w:
+                    if w["end"] <= a + _EPS or w["start"] >= b - _EPS:
+                        continue
+                    ws, we = max(float(w["start"]), a), min(float(w["end"]), b)
+                    words.append(dict(w, start=remap_ordered(ws, ordered), end=remap_ordered(ws, ordered) + round(we - ws, 3)))
+                else:
+                    words.append(dict(w))
+            new["words"] = words
+        out.append(new)
+    out.sort(key=lambda c: c["start"])
+    return out, dropped
