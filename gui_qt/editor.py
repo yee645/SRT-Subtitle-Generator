@@ -43,7 +43,7 @@ from gui_qt.picture_panel import PictureControls
 from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
 from subtitle import assemble as assemble_mod
-from subtitle import designtokens, editorguide, plainterms
+from subtitle import designtokens, editorguide, netpolicy, plainterms
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -488,6 +488,8 @@ class EditorWindow(MainWindow):
         self.apply_editor_theme(self.config_data.get("theme", "light"))
         self.refresh_project_name()
         self.statusBar().showMessage(STATUS_INTRO)
+        if netpolicy.local_only(self.config_data):  # E-11h1：開著只限本機，一開窗就講
+            self.statusBar().showMessage(netpolicy.status_text(self.config_data))
         self._quiet_panel_notes()  # 要在換成剪輯器的說法之後：分頁的提示 relabel_tree 不管
         self.explain_terms()  # E-11g：提示裡的術語補一行白話（要在提示都定好之後）
         # E-11g 右上角四顆加了字，名字仍照提示（「切換為淺色」比「深淺色」清楚）
@@ -1606,6 +1608,19 @@ class EditorWindow(MainWindow):
                     self._menu_sources.append((action, widget))
                 self.menu_actions[f"{title}/{text}"] = action
             menu.aboutToShow.connect(self._sync_menus)
+            if title == "檔案":
+                # E-11h1：隱私與連線（只限本機、啟動時查新版），存設定 qt_privacy
+                menu.addSeparator()
+                privacy = menu.addMenu(netpolicy.MENU_TITLE)
+                privacy.setToolTipsVisible(True)
+                self.local_only_action = privacy.addAction(netpolicy.LOCAL_ONLY_LABEL)
+                self.update_check_action = privacy.addAction(netpolicy.UPDATE_LABEL)
+                for action, key, tip in ((self.local_only_action, "local_only", netpolicy.LOCAL_ONLY_TIP),
+                                         (self.update_check_action, "update_check", netpolicy.UPDATE_TIP)):
+                    action.setCheckable(True)
+                    action.setToolTip(tip)
+                    action.toggled.connect(lambda on, k=key: self.set_privacy(k, on))
+                self._sync_privacy_actions()
             if title == "檢視":
                 menu.addSeparator()
                 self.left_panel_action = menu.addAction("顯示左側面板")
@@ -1946,6 +1961,29 @@ class EditorWindow(MainWindow):
         if self.font_scale == "standard":
             return theme.stylesheet(self._theme)
         return theme.stylesheet(self._theme, self.font_scale)
+
+    def set_privacy(self, key, on):
+        """E-11h1：改「只限本機」或「啟動時查新版」：寫進設定（關掉時存回 config.json）、狀態列講現在的狀態。"""
+        data = netpolicy.settings_of(self.config_data)
+        if key not in data:
+            return data
+        data[key] = bool(on)
+        self.config_data[netpolicy.CONFIG_KEY] = data
+        self._sync_privacy_actions()
+        self.statusBar().showMessage(netpolicy.status_text(self.config_data))
+        return data
+
+    def _sync_privacy_actions(self):
+        data = netpolicy.settings_of(self.config_data)
+        for action, key in ((getattr(self, "local_only_action", None), "local_only"),
+                            (getattr(self, "update_check_action", None), "update_check")):
+            if action is not None and action.isChecked() != data[key]:
+                action.blockSignals(True)
+                action.setChecked(data[key])
+                action.blockSignals(False)
+        if getattr(self, "update_check_action", None) is not None:
+            # 只限本機開著時查新版本來就不會查：勾選留著（關掉只限本機後照它），但灰掉免得以為會查
+            self.update_check_action.setEnabled(not data["local_only"])
 
     def _fit_font_scale(self):
         """

@@ -361,8 +361,13 @@ class MainWindow(QMainWindow):
         return self.update_banner
 
     def start_update_check(self):
-        """背景查一次 GitHub 最新版本（`main()` 開的視窗啟動後才查；測試、自檢不查）。"""
+        """背景查一次 GitHub 最新版本（`main()` 開的視窗啟動後才查；測試、自檢不查）。回傳有沒有查。
+        E-11h1：「啟動時查新版」關掉或「只限本機」開著就不查。"""
+        from subtitle import netpolicy
+        if netpolicy.blocked_reason("update", self.config_data):
+            return False
         self.update_worker.start(APP_VERSION)
+        return True
 
     def show_update(self, info):
         """查到的結果：有比目前新、而且不是按過「這版不再提醒」的那一版，就出現提示。回傳有沒有出現。"""
@@ -395,9 +400,14 @@ class MainWindow(QMainWindow):
     def install_update(self):
         """〔下載並安裝〕：背景下載、解到旁邊、帶上設定與工具、寫好切換腳本。回傳有沒有開始。"""
         from subtitle import updatecheck
+        from subtitle import netpolicy
         app_dir = self._self_update_dir()
         asset = (self.update_info or {}).get("qt_asset")
         if not app_dir or not asset or self.pending_switch:
+            return False
+        reason = netpolicy.blocked_reason("download", self.config_data)
+        if reason:  # E-11h1：只限本機開著就不下載
+            self.update_label.setText(reason)
             return False
         if not self.install_worker.start(asset, self.update_info["version"], app_dir, self._config_dir(), os.getpid()):
             return False

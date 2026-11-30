@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QVBoxLayout,
 )
 
-from subtitle import multilang, translator
+from subtitle import multilang, netpolicy, translator
 
 MODE_LABELS = (("bilingual", "雙語（原文在上、譯文在下）"), ("replace", "只留譯文（取代原文）"))
 NO_KEY = "還沒有 OpenAI API 金鑰：請先按主視窗右上角的〔轉寫與金鑰…〕填好，再回來翻譯。"
@@ -229,11 +229,18 @@ class TranslateDialog(QDialog):
     def busy(self):
         return self.worker.busy or self.pack_worker.busy
 
+    def blocked_reason(self):
+        """E-11h1：「只限本機」開著就不送（回傳原因；能送回傳空字串）。"""
+        return netpolicy.blocked_reason("translate", self.player._config)
+
     def refresh(self):
         """照目前的字幕與金鑰重寫說明、決定能不能按開始。"""
         summary = translator.outgoing_summary(self.player.cues)
         busy = self.busy()
-        if not self.player.cues:
+        blocked = self.blocked_reason()
+        if blocked:  # E-11h1：只限本機
+            self.notice.setText(blocked)
+        elif not self.player.cues:
             self.notice.setText("還沒有字幕可以翻。")
         elif not self.api_key():
             self.notice.setText(NO_KEY)
@@ -242,7 +249,7 @@ class TranslateDialog(QDialog):
                 f"按「開始翻譯」會把這 {summary['lines']} 句字幕的文字（約 {summary['chars']} 個字）送到 "
                 "OpenAI 翻譯；時間、檔名、影片和聲音都不會送出。用的是「轉寫與金鑰」裡的金鑰，"
                 "OpenAI 會照用量收費。譯文是 AI 產生的，建議抽查幾句；翻完按 Ctrl+Z 可以一次退回。")
-        ready = bool(self.player.cues) and bool(self.api_key())
+        ready = bool(self.player.cues) and bool(self.api_key()) and not blocked
         self.start_btn.setEnabled(ready and not busy)
         self.stop_btn.setEnabled(busy)
         self.language_box.setEnabled(not busy)
@@ -250,7 +257,9 @@ class TranslateDialog(QDialog):
             button.setEnabled(not busy)
 
         languages = self.pack_languages()
-        if not self.player.cues or not self.api_key():
+        if blocked:  # E-11h1：只限本機——不講「會送去翻」
+            self.pack_note.setText("「只限本機」開著：多語字幕包也要送去翻，已停用。")
+        elif not self.player.cues or not self.api_key():
             self.pack_note.setText("每個語言一個單語檔，可以直接在 YouTube Studio 逐一上傳；上面的雙語是給燒錄用的。")
         elif not languages:
             self.pack_note.setText("填語言代碼，例如 en,ja,ko（跟原文同一種的會略過）。")
@@ -270,7 +279,7 @@ class TranslateDialog(QDialog):
 
     def start(self):
         """開始翻譯（背景跑）。回傳是否開始了。"""
-        if self.busy() or not self.player.cues or not self.api_key():
+        if self.busy() or not self.player.cues or not self.api_key() or self.blocked_reason():
             return False
         settings = self.settings()
         # 記住這次選的，下次打開預設就是它——寫進這次開啟的設定，關掉 Qt 版時存回 config.json
@@ -286,7 +295,7 @@ class TranslateDialog(QDialog):
 
     def start_pack(self):
         """輸出多語字幕包：先問資料夾（已經有同名的檔先問要不要蓋掉），再背景跑。回傳是否開始了。"""
-        if not self.pack_btn.isEnabled():
+        if not self.pack_btn.isEnabled() or self.blocked_reason():
             return False
         languages = self.pack_languages()
         out_dir = self._ask_folder()

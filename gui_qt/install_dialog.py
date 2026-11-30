@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from subtitle import ffmpeg_setup, ocrengine
+from subtitle import ffmpeg_setup, netpolicy, ocrengine
 from subtitle import tesseract_setup as ts
 from subtitle.errors import describe_exception
 
@@ -127,6 +127,16 @@ class _InstallDialog(QDialog):
         # 換行的說明要照寬度算高度：版面一律以「最小需要的大小」為準，不會被擠到字疊在一起
         self.layout_.setSizeConstraint(QLayout.SetMinimumSize)
 
+    def policy_config(self):
+        """E-11h1：往上找開這個視窗的主視窗（或即時查譯）的設定；找不到當空的（＝預設，可以連外）。"""
+        w = self.parent()
+        while w is not None:
+            cfg = getattr(w, "config_data", None)
+            if isinstance(cfg, dict):
+                return cfg
+            w = w.parent()
+        return {}
+
     # 子類別提供
     def _job(self):
         raise NotImplementedError
@@ -143,6 +153,10 @@ class _InstallDialog(QDialog):
     def start(self):
         """開始安裝。回傳有沒有開始。"""
         if self.worker.busy:
+            return False
+        reason = netpolicy.blocked_reason("download", self.policy_config())
+        if reason:  # E-11h1：只限本機開著就不下載
+            self.status_label.setText(reason)
             return False
         job = self._job()
         if job is None:

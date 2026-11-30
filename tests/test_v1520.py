@@ -414,6 +414,10 @@ if old_app_src is not None:
         # 「白話：…」；純文字處理、零 GUI 依賴、不 import config（全新檔案）。由 gui_qt/editor.py 套到全部
         # 元件的提示，test_plainterms.py 驗規則。
         "subtitle/plainterms.py",
+        # 剪輯器 E-11h1：連外總開關（只限本機、啟動時查新版）——哪些功能會連外、現在能不能用、擋下時的白話原因；
+        # 純判斷、零 GUI 依賴、不 import config（全新檔案）。各視窗（翻譯、即時查譯、生成、批次、下載安裝、查新版）
+        # 自己呼叫，test_netpolicy.py 驗規則。
+        "subtitle/netpolicy.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

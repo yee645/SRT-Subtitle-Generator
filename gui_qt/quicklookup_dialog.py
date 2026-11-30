@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
 import config as config_module
 from gui_qt.places import here
 from subtitle import clipwatch as cw
+from subtitle import netpolicy
 from subtitle import hotkey as hk
 from subtitle import quicklookup as ql
 from subtitle import quicktranslate as qt
@@ -519,6 +520,10 @@ class QuickLookupDialog(QDialog):
             self._failures = 0
             self._show_result(result, source)
             return True
+        blocked = netpolicy.blocked_reason("lookup", self.config_data)
+        if blocked:  # E-11h1：只限本機（快取在本機，上面照樣顯示）
+            self.status_label.setText(blocked)
+            return False
         api_key = self.api_key()
         if not api_key:
             self.status_label.setText(NOKEY_STATUS)
