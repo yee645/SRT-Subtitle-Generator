@@ -777,8 +777,6 @@ class PlayerPanel(QWidget):
             plan = cutmarks.export_plan(self.cut_plan["marks"] if self.cut_plan else [], self.media_duration(), self.cues,
                                         self.segment_order, self.main_splits)
             transition = self.seam_transition()
-            if plan["reordered"] and (transition or self.main_adjust):
-                raise ValueError(REORDER_MULTITRACK)
             if transition or self.main_adjust:
                 # 接縫有轉場或調過畫面：改用多軌的輸出（xfade、畫面濾鏡），字幕照同一套時間對齊
                 keep = assemble_mod.usable_keep(plan["keep"])
@@ -869,6 +867,8 @@ class PlayerPanel(QWidget):
         transition = self.seam_transition() if cuts else None
         seam = f"、接縫用{assemble_mod.TRANSITIONS[transition['type']][0]}" if transition else ""
         cut_note = f"（會照剪點一起剪掉 {cuts} 處{seam}）" if cuts else ""
+        if self.is_reordered():  # E-10e2：多軌也照重排的順序接
+            cut_note = (cut_note[:-1] + "、照重排的順序）") if cut_note else "（照重排的片段順序）"
         detail = f"　主片：{adjusted}" if adjusted else ""
         return "、".join(parts) + cut_note + note + "，按「輸出多軌…」合成" + detail
 
@@ -1087,10 +1087,9 @@ class PlayerPanel(QWidget):
             return False
         timeline, cues, info = self.timeline_for_export(), self.cues, {"cut_count": 0, "dropped": 0}
         try:
-            if self.is_reordered():
-                raise ValueError(REORDER_MULTITRACK)
-            if self._track_cut_count():
-                plan = cutmarks.export_plan(self.cut_plan["marks"], self.media_duration(), self.cues)
+            if self._track_cut_count() or self.is_reordered():  # 重排過（E-10e2）：多軌也照新順序
+                plan = cutmarks.export_plan(self.cut_plan["marks"] if self.cut_plan else [], self.media_duration(),
+                                            self.cues, self.segment_order, self.main_splits)
                 keep = assemble_mod.usable_keep(plan["keep"])
                 transition = self.seam_transition()
                 seams = assemble_mod.seam_durations(timeline, keep, transition)
@@ -2422,8 +2421,6 @@ class CutExporter(QObject):
 
 PROP_HINT = "（點時間軸上的素材可改屬性）"
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
-REORDER_MULTITRACK = ("片段重排過：接縫轉場、畫面調整、疊加與音樂素材的合成輸出還不能照新順序（之後的階段做）。"
-                      "要照新順序輸出請先改成硬切、不調畫面，或在剪後條按右鍵〔照時間排回〕")
 
 
 class TrackExporter(QObject):

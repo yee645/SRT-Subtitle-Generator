@@ -187,12 +187,17 @@ else:
           f"{os.path.exists(out)} {brightness(out, 3.5) if os.path.exists(out) else '-'}")
     check("狀態寫「照重排的片段順序」", "照重排" in p.cut_label.text() or "照重排" in win.statusBar().currentMessage(),
           p.cut_label.text())
-    p.seam_combo.setCurrentIndex(1)  # 接縫用轉場
+    p.seam_combo.setCurrentIndex(1)  # 接縫用轉場（E-10e2：多軌輸出也照新順序，不再拒絕）
     wait(40)
     errors = []
     p._show_export_error = errors.append
-    check("有接縫轉場：拒絕、講原因（不會悄悄照時間輸出）", not p.export_cuts(os.path.join(tmp, "x.mp4"))
-          and errors and "重排" in errors[0], str(errors))
+    out2 = os.path.join(tmp, "dissolve.mp4")
+    check("有接縫轉場：照樣輸出（走多軌的 xfade）", p.export_cuts(out2) and not errors, str(errors))
+    wait_until(lambda: not p.exporter.busy, 90000)
+    wait(100)
+    check("轉場輸出也照新順序：開頭白、後面黑", os.path.exists(out2) and brightness(out2, 3.8) > 200
+          and brightness(out2, 7.5) < 40, f"{os.path.exists(out2)}")
+    check("用了轉場、寫在狀態裡", (p.last_export or {}).get("seam") is not None and p.last_export.get("reordered"))
     p.seam_combo.setCurrentIndex(0)
     wait(40)
 
