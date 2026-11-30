@@ -691,6 +691,8 @@ def cut_time(t: float, keep, seams=None) -> float:
     地方：下一段保留片段的開頭；最後一段之後：剪後的片尾。
     """
     t = float(t)
+    if not is_time_ordered(keep):
+        return _cut_time_ordered(t, keep, seams)
     position = 0.0
     for k, (start, end) in enumerate(keep):
         position -= float(seams[k]) if seams else 0.0
@@ -700,6 +702,34 @@ def cut_time(t: float, keep, seams=None) -> float:
             return round(position + (t - start), 3)
         position += end - start
     return round(position, 3)
+
+
+def is_time_ordered(keep) -> bool:
+    """保留片段是照時間排的（沒有被重排過，E-10e）。"""
+    starts = [float(s) for s, _e in keep or []]
+    return starts == sorted(starts)
+
+
+def _cut_time_ordered(t: float, keep, seams=None) -> float:
+    """
+    cut_time 的重排版（E-10e2）：keep 照輸出的順序排（不一定照時間）。落在某段裡：那段在輸出的位置
+    ＋段內偏移；落在剪掉的地方：原片裡下一段的開頭；原片最後一段之後：那一段在輸出的結尾。
+    """
+    from .cutmarks import ordered_index_at
+    positions, position = [], 0.0
+    for k, (start, end) in enumerate(keep):
+        position -= float(seams[k]) if seams else 0.0
+        positions.append(position)
+        position += end - start
+    i = ordered_index_at(keep, t)
+    if i >= 0:
+        start, end = keep[i]
+        return round(positions[i] + min(max(t - start, 0.0), end - start), 3)
+    later = [(start, j) for j, (start, _end) in enumerate(keep) if start > t]
+    if later:
+        return round(positions[min(later)[1]], 3)
+    last = max(range(len(keep)), key=lambda j: keep[j][1])
+    return round(positions[last] + keep[last][1] - keep[last][0], 3)
 
 
 def _cut_main(timeline: dict, keep) -> tuple:
@@ -771,7 +801,8 @@ def seam_overlaps(keep, seams) -> list:
 def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     """
     把剪點套到多軌時間軸上，回傳新的時間軸（不改原本的）。keep：要保留的 (開始, 結束)，
-    是**原本**輸出時間軸上的秒數（`cutmarks.kept_segments`），依時間排序、不重疊；
+    是**原本**輸出時間軸上的秒數（`cutmarks.kept_segments`），不重疊；照輸出的順序排（一般照時間，
+    E-10e 重排過就照重排的順序：主軌照這個順序接、疊加跟著它蓋到的那段走、音樂從開頭對到的位置起播）；
     先過 `usable_keep`。transition：接縫的轉場 `{"type", "duration"}`（第 8 項第二階段），
     省略＝硬切。規則：
 
@@ -808,6 +839,8 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     if len(main) > MAX_MAIN_CLIPS:
         raise AssembleError(f"剪完主軌片段太多（{len(main)} 段，上限 {MAX_MAIN_CLIPS}）：請停用一些剪點")
 
+    ordered = is_time_ordered(keep)  # 重排過也一樣照 keep 的順序走：每一截的 at 只會往後，前後截的裁切與合併照舊
+    cut_length = sum(e - s for s, e in keep) - sum(seams)
     overlays = []
     for item in timeline.get("overlays") or []:
         start, end = item_span("overlays", item, total)
@@ -841,6 +874,9 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     for item in timeline.get("music") or []:
         start, end = item_span("music", item, total)
         at, stop = cut_time(start, keep, seams), cut_time(end, keep, seams)
+        if not ordered:  # 重排過（E-10e2）：從開頭對到的位置起播，長度＝它蓋到的保留秒數（不超過片尾）
+            kept = sum(max(min(e, end) - max(s, start), 0.0) for s, e in keep)
+            stop = min(at + kept, cut_length)
         if stop - at < MIN_CLIP - 1e-9:
             continue
         piece = dict(item, at=at)
@@ -859,8 +895,11 @@ def cut_cues(cues, keep, seams=None) -> tuple:
     有接縫轉場時，接縫前一句的結尾可能跑到下一句的開頭後面（兩段畫面重疊那幾秒），
     就把前一句收到下一句開始為止；收完太短的也拿掉。keep 要先過 `usable_keep`。
     """
-    from .cutmarks import MIN_CUE, remap_cues
-    out, dropped = remap_cues(cues, keep, mapper=lambda t: cut_time(t, keep, seams))
+    from .cutmarks import MIN_CUE, remap_cues, remap_cues_ordered
+    if is_time_ordered(keep):
+        out, dropped = remap_cues(cues, keep, mapper=lambda t: cut_time(t, keep, seams))
+    else:  # 重排過（E-10e2）：一句跨段只留重疊最多那段，照新順序排
+        out, dropped = remap_cues_ordered(cues, keep, mapper=lambda t: cut_time(t, keep, seams))
     fixed = []
     for i, cue in enumerate(out):
         if i + 1 < len(out) and cue["end"] > out[i + 1]["start"]:

@@ -791,11 +791,13 @@ def ordered_jump(t, ordered, current=-1, slack=PREVIEW_SLACK):
     return ("stop", float(ordered[last][1]), last)
 
 
-def remap_cues_ordered(cues, ordered, min_len=MIN_CUE):
+def remap_cues_ordered(cues, ordered, min_len=MIN_CUE, mapper=None):
     """
     字幕對到重排後的時間軸。一句字幕跨過好幾段保留片段時，只留重疊最多的那一段裡的部分（重排後兩段可能不相鄰，
     不能整句照搬）；逐字時間只留那一段裡的字。結果依新的開始時間排序。回傳 (新字幕, 拿掉幾句)。
+    mapper：換一套「原片第幾秒 → 剪後第幾秒」（多軌接縫有轉場時用 `assemble.cut_time`），省略＝`remap_ordered`。
     """
+    remap = mapper or (lambda t: remap_ordered(t, ordered))
     out, dropped = [], 0
     for cue in cues:
         best, best_len = None, 0.0
@@ -807,7 +809,7 @@ def remap_cues_ordered(cues, ordered, min_len=MIN_CUE):
             dropped += 1
             continue
         a, b = best
-        new = dict(cue, start=remap_ordered(a, ordered), end=remap_ordered(a, ordered) + round(b - a, 3))
+        new = dict(cue, start=remap(a), end=remap(a) + round(b - a, 3))
         new["end"] = round(new["end"], 3)
         if cue.get("words"):
             words = []
@@ -816,7 +818,7 @@ def remap_cues_ordered(cues, ordered, min_len=MIN_CUE):
                     if w["end"] <= a + _EPS or w["start"] >= b - _EPS:
                         continue
                     ws, we = max(float(w["start"]), a), min(float(w["end"]), b)
-                    words.append(dict(w, start=remap_ordered(ws, ordered), end=remap_ordered(ws, ordered) + round(we - ws, 3)))
+                    words.append(dict(w, start=remap(ws), end=remap(ws) + round(we - ws, 3)))
                 else:
                     words.append(dict(w))
             new["words"] = words
