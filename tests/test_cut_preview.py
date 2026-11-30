@@ -41,6 +41,20 @@ check("接縫轉場：每段往前挪、總長少掉轉場（最後一段只有 
       str(m["main"]))
 m = am.cut_preview(tl, [(9.0, 10.0), (0.0, 2.0), (3.5, 8.0)], None, cues)
 check("重排過：照新順序", [x[2] for x in m["main"]] == [9.0, 0.0, 3.5] and m["cues"] == [(3.5, 4.5, "這句")], str(m))
+# E-10g2：每一塊對回原本清單的第幾個（剪後檢視點了選取、拖了改時間要用）
+m = am.cut_preview(tl, keep, None, cues)
+check("字幕對回原本第幾句（剪掉的那句不在）", m["cue_index"] == [0], str(m["cue_index"]))
+check("疊加、音樂對回第幾段", m["overlays_index"] == [0] and m["music_index"] == [0])
+tl2 = dict(tl, overlays=[{"path": "/x/a.png", "at": 1.0, "duration": 3.0}, {"path": "/x/b.png", "at": 4.5, "duration": 1.0}])
+m = am.cut_preview(tl2, [(3.5, 8.0), (9.0, 10.0), (0.0, 2.0)], None,
+                   [{"start": 6.0, "end": 7.0, "text": "後"}, {"start": 0.5, "end": 1.0, "text": "前"}])
+check("重排把一段疊加拆成兩截：兩塊同一個號碼、各自在剪後的位置", m["overlays_index"] == [0, 0, 1]
+      and [o[:2] for o in m["overlays"]] == [(0.0, 0.5), (6.5, 7.5), (1.0, 2.0)], f"{m['overlays']} {m['overlays_index']}")
+check("字幕照剪後時間排、號碼跟著走", m["cue_index"] == [0, 1] and [c[2] for c in m["cues"]] == ["後", "前"],
+      f"{m['cues']} {m['cue_index']}")
+check("每一列的號碼跟塊一樣多", all(len(m[k]) == len(m[i]) for k, i in
+                               (("cues", "cue_index"), ("overlays", "overlays_index"), ("music", "music_index"))))
+check("號碼不會漏進輸出用的時間軸（呼叫的人的清單沒被改）", "_i" not in tl2["overlays"][0])
 try:
     am.cut_preview(tl, [], None, cues)
     check("剪完什麼都不剩：拋錯", False)

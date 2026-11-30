@@ -6,7 +6,7 @@
       /tmp/qtv12/bin/python3 .claude/skills/srt-verify/shot_editor.py dark <輸出前綴> [影片] [字幕]
 
 沒給影片就用 ffmpeg 產生 30 秒的測試片（彩條＋音）與一份 5 句的字幕，放在輸出前綴旁邊。
-輸出：<前綴>_empty.png、_media、_subtitles、_smart、_health、_cue、_track、_inout、_cut、_editmenu、_segments、_markers、_markerlist、_cutstrip、_cutstrip_preview、_reorder_preview、_ripple、_bin_buttons、_source_monitor、_export.png。截完用 Read 看，深淺兩色都要看。
+輸出：<前綴>_empty.png、_media、_subtitles、_smart、_health、_cue、_track、_inout、_cut、_editmenu、_segments、_markers、_markerlist、_cutstrip、_cutstrip_preview、_reorder_preview、_ripple、_ripple_select、_bin_buttons、_source_monitor、_export.png。截完用 Read 看，深淺兩色都要看。
 """
 import copy
 import os
@@ -172,6 +172,11 @@ def main():
     win.ripple_tool.setChecked(True)
     wait(300)
     win.grab().save(f"{out}_ripple.png")
+    # E-10g2：剪後檢視裡選一句字幕（框起來）
+    if win.ripple_view.model["cues"]:
+        win.ripple_view.select("cues", win.ripple_view.model["cue_index"][0])
+        wait(100)
+        win.timeline_stack.grab().save(f"{out}_ripple_select.png")
     win.ripple_tool.setChecked(False)
     p._set_manual_cuts(saved_cuts)
     wait(100)

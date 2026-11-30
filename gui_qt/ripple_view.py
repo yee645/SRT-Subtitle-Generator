@@ -7,7 +7,10 @@
 `apply_cuts`、`cut_cues`，接縫轉場也算進去）。
 - 一列一列：畫面（每段寫原片開頭時間）、字幕（寫字）、疊加、音樂；上面一條刻度（剪後的時間）。
 - 播放頭照剪後的位置畫；點或拖：跳到那個剪後位置對應的原片秒數（不會落進剪掉的地方）。
-- 只能看、點了跳過去：要拖曳改時間、選取、改剪點，切回原片時間軸（工具列〔剪後檢視〕再按一次）。
+- E-10g2：點字幕、疊加、音樂的塊＝選取（時間軸那邊跟著選、屬性面板跟著換）；左右拖＝改時間：放開時把剪後
+  移了幾秒換算回原片（`source_for_after`），送 `itemMoved(哪一列, 第幾個, 原片移了幾秒)`，由剪輯器照原本的
+  時間軸拖曳那條路寫回（可以 Ctrl+Z）。拖曳中按 Esc 反悔；一段素材被剪成兩截時，拖哪一截都是整段一起動。
+  點畫面列或空的地方：跳過去（拖＝一路跳）。改剪點、修頭尾還是在原片時間軸上做（工具列〔剪後檢視〕再按一次）。
   I／O／X、Ctrl+B、M 這些照播放頭動作的鍵照樣能用。
 顏色一律取色票名稱。
 """
@@ -26,10 +29,14 @@ RULER = 22
 ROWS = (("main", "畫面", "track.video", 44), ("cues", "字幕", "track.subtitle", 30),
         ("overlays", "疊加", "track.overlay", 24), ("music", "音樂", "track.audio", 24))
 GAP = 4
+DRAG_PX = 4  # 按著移動超過這麼多像素才算拖曳
+ITEM_ROWS = ("cues", "overlays", "music")  # 可以選、可以拖的列
 
 
 class RippleView(QWidget):
     seekRequested = Signal(float)  # 原片的第幾秒
+    itemSelected = Signal(str, int)  # E-10g2：哪一列（"cues"／"overlays"／"music"）、原本清單的第幾個
+    itemMoved = Signal(str, int, float)  # E-10g2：哪一列、第幾個、原片時間移了幾秒
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -37,12 +44,17 @@ class RippleView(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMinimumHeight(RULER + sum(r[3] + GAP for r in ROWS) + 8)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.ClickFocus)  # 拖曳中按 Esc 反悔要收得到鍵
         self.theme = "dark"
         self.model = {"length": 0.0, "main": [], "overlays": [], "music": [], "cues": [], "seams": []}
         self.position = 0.0  # 原片秒數
         self.error = ""
-        self.setToolTip("<p>剪後檢視：整條時間軸換成剪後的座標（跟輸出一樣）。點或拖：跳到那裡。"
-                        "要拖曳改時間或選取，切回原片時間軸。</p>")
+        self.selected = None  # (哪一列, 原本清單的第幾個)
+        self._press = None  # (按下的 x, 哪一列, 第幾塊)
+        self.drag_dx = 0.0  # 拖曳中移了幾像素（0＝沒在拖）
+        self.setToolTip("<p>剪後檢視：整條時間軸換成剪後的座標（跟輸出一樣）。點畫面列：跳到那裡；"
+                        "點字幕或素材：選取，左右拖：改時間（Ctrl+Z 復原、拖到一半 Esc 反悔）。"
+                        "改剪點、修頭尾請切回原片時間軸。</p>")
 
     # ---- 對外 ----------------------------------------------------------
 
@@ -79,10 +91,17 @@ class RippleView(QWidget):
         length = self.model["length"] or 1.0
         return area.left() + area.width() * min(max(after / length, 0.0), 1.0)
 
+    def after_at(self, x):
+        area = self.area()
+        return min(max((x - area.left()) / area.width(), 0.0), 1.0) * self.model["length"]
+
     def source_at(self, x):
         """x → 原片秒數（落在哪一段就對到那段的原片；接縫轉場重疊的地方算後面那段）。"""
-        area = self.area()
-        after = min(max((x - area.left()) / area.width(), 0.0), 1.0) * self.model["length"]
+        return self.source_for_after(self.after_at(x))
+
+    def source_for_after(self, after):
+        """剪後第幾秒 → 原片秒數（超出剪後片長的夾在頭尾）。"""
+        after = min(max(float(after), 0.0), self.model["length"])
         chosen = None
         for a, b, s, e in self.model["main"]:
             if a - 0.001 <= after <= b + 0.001:
@@ -99,6 +118,33 @@ class RippleView(QWidget):
                 return QRectF(HEADER, y, self.area().width(), height)
             y += height + GAP
         raise KeyError(key)
+
+    def hit_test(self, x, y):
+        """(x, y) 落在哪一塊：(哪一列, 第幾塊)；不在可以選的塊上：None。"""
+        for key in ITEM_ROWS:
+            rect = self.row_rect(key)
+            if not rect.top() <= y <= rect.bottom():
+                continue
+            for i, item in enumerate(self.model[key]):
+                if self.x_for(item[0]) <= x <= self.x_for(item[1]):
+                    return key, i
+        return None
+
+    def index_of(self, key, block):
+        """第幾塊 → 原本清單的第幾個。"""
+        indexes = self.model.get("cue_index" if key == "cues" else f"{key}_index") or []
+        return indexes[block] if 0 <= block < len(indexes) else -1
+
+    def select(self, key, index):
+        """選取（剪輯器從時間軸那邊同步過來時也叫這個；index -1＝取消）。不送訊號。"""
+        self.selected = (key, index) if key and index >= 0 else None
+        self.update()
+
+    def _moved_source_seconds(self, key, block, dx):
+        """第幾塊往右拖 dx 像素：它的開頭在原片移了幾秒。"""
+        a = self.model[key][block][0]
+        per = self.model["length"] / max(self.area().width(), 1.0)
+        return round(self.source_for_after(a + dx * per) - self.source_for_after(a), 3)
 
     # ---- 畫 ------------------------------------------------------------
 
@@ -139,7 +185,14 @@ class RippleView(QWidget):
                 fill = QColor(t[color])
                 if key == "main" and i % 2:
                     fill = fill.darker(125) if self.theme == "dark" else fill.lighter(118)
+                is_selected = (self.selected is not None and key == self.selected[0]
+                               and self.index_of(key, i) == self.selected[1])
+                if is_selected and self.drag_dx:  # 拖曳中：選的那段畫在拖到的位置
+                    block.translate(self.drag_dx, 0)
                 painter.fillRect(block, fill)
+                if is_selected:
+                    painter.setPen(QPen(t["text.primary"], 2))
+                    painter.drawRect(block.adjusted(1, 1, -1, -1))
                 text = short_clock(item[2]) if key == "main" else str(item[2])
                 if block.width() > 28:
                     painter.setPen(t["text.primary"] if key == "main" else t["track.text"])
@@ -161,14 +214,56 @@ class RippleView(QWidget):
 
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.LeftButton and self.model["length"] > 0 and event.position().x() >= HEADER:
-            self.seekRequested.emit(self.source_at(event.position().x()))
+            x, y = event.position().x(), event.position().y()
+            hit = self.hit_test(x, y)
+            self.drag_dx = 0.0
+            if hit is not None:  # 點在字幕／素材上：選取（拖了才改時間）
+                key, block = hit
+                self._press = (x, key, block)
+                self.select(key, self.index_of(key, block))
+                self.itemSelected.emit(key, self.selected[1])
+            else:
+                self._press = (x, None, -1)
+                self.select(None, -1)  # 點畫面列或空的地方：剪後檢視不再框著（時間軸那邊的選取不動）
+                self.seekRequested.emit(self.source_at(x))
+            self.setFocus()
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        if event.buttons() & Qt.LeftButton and self.model["length"] > 0:
-            self.seekRequested.emit(self.source_at(event.position().x()))
+        if event.buttons() & Qt.LeftButton and self._press is not None and self.model["length"] > 0:
+            x0, key, _block = self._press
+            x = event.position().x()
+            if key is None:
+                self.seekRequested.emit(self.source_at(x))
+            elif self.drag_dx or abs(x - x0) > DRAG_PX:
+                self.drag_dx = x - x0
+                self.setCursor(Qt.ClosedHandCursor)
+                self.update()
             event.accept()
             return
         super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() == Qt.LeftButton and self._press is not None:
+            _x0, key, block = self._press
+            dx, self._press, self.drag_dx = self.drag_dx, None, 0.0
+            self.setCursor(Qt.PointingHandCursor)
+            self.update()
+            if key is not None and dx:
+                delta = self._moved_source_seconds(key, block, dx)
+                if delta:
+                    self.itemMoved.emit(key, self.index_of(key, block), delta)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key_Escape and self.drag_dx:  # 拖到一半反悔
+            self._press, self.drag_dx = None, 0.0
+            self.setCursor(Qt.PointingHandCursor)
+            self.update()
+            event.accept()
+            return
+        super().keyPressEvent(event)
