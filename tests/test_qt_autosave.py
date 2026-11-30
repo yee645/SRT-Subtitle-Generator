@@ -127,6 +127,14 @@ else:
     check("不還原：自動存檔刪掉（下次不再問）", not os.path.exists(media_auto))
     check("沒有自動存檔：不問", not p.offer_media_autosave() and len(asked) == 2)
     offered = []
+    p._ask_video_path = lambda: video
+    real_offer = p.offer_media_autosave
+    p.offer_media_autosave = lambda: offered.append("choose") or False
+    p._choose_video()
+    check("〔開啟影片〕：開完也問要不要還原", offered == ["choose"], str(offered))
+    p.offer_media_autosave = real_offer
+    wait_until(lambda: p.timeline.duration > 5.5)
+    offered = []
     real_offer = p.offer_media_autosave
     p.offer_media_autosave = lambda: offered.append(p.media_path) or False
     win.media_bin.selected_paths = lambda: [video]
@@ -139,6 +147,7 @@ else:
     proj = os.path.join(tmp, "我的專案.srtproj")
     proj_auto = os.path.join(tmp, "我的專案.autosave.srtproj")
     p._set_manual_cuts([(1.0, 1.5)])
+    check("還沒存過專案：先自動存在影片旁邊", p.autosave_now() == media_auto)
     check("存專案", p.save_project(proj))
     old = time.time() - 120
     os.utime(proj, (old, old))

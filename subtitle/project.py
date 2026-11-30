@@ -499,7 +499,7 @@ def newer_autosave(project_path="", media_path=""):
     讀不到時間（檔案被鎖、權限）當作沒有——寧可不問，不要問了又打不開。
     """
     path = autosave_path(project_path, media_path)
-    if not path or path == os.path.abspath(project_path or "\0") or not os.path.isfile(path):
+    if not path or not os.path.isfile(path):  # 開的就是自動存檔：下面跟自己比，不會比較新
         return ""
     against = project_path or media_path
     try:
