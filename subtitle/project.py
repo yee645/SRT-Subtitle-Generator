@@ -467,3 +467,54 @@ def load(path):
     except (OSError, UnicodeDecodeError, ValueError):
         raise ProjectError("這不是本程式的專案檔（讀不出內容）") from None
     return from_document(doc, path)
+
+
+# ===== 剪輯器 E-11b：自動存檔 =====
+#
+# 自動存檔是另一個專案檔（格式一樣、副檔名也是 .srtproj，〔開專案〕打得開），放在專案檔旁邊
+# 「專案名.autosave.srtproj」；還沒存過專案時放在影片旁邊「影片名.autosave.srtproj」。不蓋原檔：
+# 使用者按〔存專案〕之前，原本的專案檔照舊是上次自己存的樣子。真的存成功或選了「不存」就刪掉。
+
+AUTOSAVE_TAG = ".autosave"
+
+
+def autosave_path(project_path="", media_path=""):
+    """這個專案（或還沒存過專案時這支影片）的自動存檔放哪；兩個都沒有回 ""。"""
+    base = project_path or media_path
+    if not base:
+        return ""
+    root, ext = os.path.splitext(os.path.abspath(base))
+    if project_path and ext.lower() == SUFFIX and root.endswith(AUTOSAVE_TAG):
+        return os.path.abspath(base)  # 開的就是自動存檔：存回它自己，不要越疊越長
+    return root + AUTOSAVE_TAG + SUFFIX
+
+
+def is_autosave(path):
+    return os.path.splitext(path or "")[0].endswith(AUTOSAVE_TAG)
+
+
+def newer_autosave(project_path="", media_path=""):
+    """
+    有沒有值得問要不要還原的自動存檔：有、而且比專案檔新（還沒存過專案：比影片新）。回傳路徑或 ""。
+    讀不到時間（檔案被鎖、權限）當作沒有——寧可不問，不要問了又打不開。
+    """
+    path = autosave_path(project_path, media_path)
+    if not path or not os.path.isfile(path):  # 開的就是自動存檔：下面跟自己比，不會比較新
+        return ""
+    against = project_path or media_path
+    try:
+        return path if os.path.getmtime(path) > os.path.getmtime(against) else ""
+    except OSError:
+        return ""
+
+
+def remove_autosave(project_path="", media_path=""):
+    """刪掉自動存檔（存成功、或使用者選了不存）。回傳有沒有刪；本來就沒有不算錯。"""
+    path = autosave_path(project_path, media_path)
+    if not path or (project_path and path == os.path.abspath(project_path)):
+        return False
+    try:
+        os.unlink(path)
+        return True
+    except OSError:
+        return False

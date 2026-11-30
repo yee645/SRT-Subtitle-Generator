@@ -208,6 +208,7 @@ class MediaBin(QWidget):
         if not self.player._maybe_drop_project():  # 換影片會清掉素材軌與畫面調整：同〔開啟影片〕
             return False
         self.player.open_video(paths[0])
+        self.player.offer_media_autosave()  # E-11b：上次沒存專案就關掉的那一份
         return True
 
     def remove_selected(self):
