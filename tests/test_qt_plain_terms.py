@@ -82,7 +82,11 @@ else:
           and sum(a.isChecked() for a in acts.values()) == 1)
     check("特大：元件的字真的變大", win.mark_in_tool.fontInfo().pixelSize() >= 16,
           str(win.mark_in_tool.fontInfo().pixelSize()))
-    check("不認得的字級：當標準", win.set_font_scale("huge") == "standard" and cfg["qt_font_scale"] == "standard")
+    check("不認得的字級：當標準", win.set_font_scale("huge") == "standard" and cfg["qt_font_scale"] == "standard"
+          and acts["standard"].isChecked() and not acts["xlarge"].isChecked())
+    win.set_font_scale("large")
+    check("不經選單換字級：選單勾選跟著換", acts["large"].isChecked() and not acts["standard"].isChecked())
+    win.set_font_scale("standard")
     check("標準：圖示列照原本 64", win.rail.width() == ed.RAIL_WIDTH == 64, str(win.rail.width()))
 
     # ----- 2 -----

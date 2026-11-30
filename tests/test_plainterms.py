@@ -68,6 +68,9 @@ if theme is not None:
           str(sizes(big)))
     check("樣式表：沒有寫死的字級漏掉（每個 font-size 都照字級表）",
           set(sizes(big)) <= set(dt.font_px("xlarge").values()), str(sizes(big)))
+    app_name = re.search(r"#appName\s*\{[^}]*font-size:\s*(\d+)px", big)
+    check("樣式表：特大的 App 名稱也放大（18）", app_name is not None and app_name.group(1) == "18",
+          app_name.group(0) if app_name else "找不到 #appName")
 else:
     print("SKIP 樣式表（沒有 PySide6）")
 
