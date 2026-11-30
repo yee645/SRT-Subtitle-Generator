@@ -200,6 +200,25 @@ else:
     check("用了轉場、寫在狀態裡", (p.last_export or {}).get("seam") is not None and p.last_export.get("reordered"))
     p.seam_combo.setCurrentIndex(0)
     wait(40)
+    # E-10e2：輸出多軌（加一張紅色圖疊在原片 0～1 秒）也照新順序：原片 0 秒那段在後面，紅色跟著它走
+    red = os.path.join(tmp, "red.png")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x36", "-frames:v", "1", red],
+                   check=True)
+    track_errors = []
+    p._show_track_error = track_errors.append
+    check("加一張圖到原片 0 秒", p.add_track("overlays", red, at=0.0) and not track_errors, str(track_errors))
+    p.tracks["overlays"][0]["duration"] = 1.0
+    p.refresh_tracks()
+    check("素材那一行寫「照重排的片段順序」", "照重排" in p.track_label.text(), p.track_label.text())
+    out3 = os.path.join(tmp, "tracks.mp4")
+    check("輸出多軌：開始", p.export_tracks(out3) and not track_errors, str(track_errors))
+    wait_until(lambda: not p.track_exporter.busy, 90000)
+    wait(100)
+    check("輸出多軌照新順序：開頭是原片 8 秒後的白、紅圖跟著原片 0 秒那段排到 5 秒之後",
+          os.path.exists(out3) and brightness(out3, 3.8) > 200 and 40 < brightness(out3, 5.5) < 120
+          and brightness(out3, 2.0) < 40, f"{os.path.exists(out3)}")
+    p.undo()
+    wait(40)
 
     # ----- 7. 專案 -----
     proj = os.path.join(tmp, "a.srtproj")
