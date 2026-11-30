@@ -58,12 +58,15 @@ LEFT_WIDTH = 400
 SECTION_WIDTH = {"media": 340, "subtitles": 420, "smart": 660, "health": 660}
 INSPECTOR_WIDTH = 300
 RAIL_WIDTH = 64
+SAVE_SUBS_TIP = ("<p>只存字幕檔（存回載入的 .srt／.vtt，第一次覆蓋前把原檔留一份 .bak；Ctrl+Alt+S）。"
+                 "〔存專案〕（Ctrl+S）已經包含字幕內容與剪點，一般存專案就好；要把字幕交給別人或上傳才用這個。</p>")
 SPLIT_KEY = "Ctrl+B"
-# 快捷鍵（E-6a；照 ROADMAP 第四節）。存專案用 Ctrl+Shift+S：Ctrl+S 兩個版面都是「存字幕」，不改習慣。
+# 快捷鍵（E-6a；照 ROADMAP 第四節）。E-11b2：剪輯器裡 Ctrl+S＝存專案（照剪映／Premiere；沒開影片時照舊存字幕，
+# 綁在 edit_shortcuts 的標準「存檔」鍵上，見 save_shortcut），Ctrl+Shift+S 照樣是存專案，存字幕改 Ctrl+Alt+S。四頁籤不變。
 KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",),
         "prev_frame": ("Left",), "next_frame": ("Right",),
         "zoom_in": ("Ctrl+=", "Ctrl++"), "zoom_out": ("Ctrl+-",), "fit": ("Shift+Z",),
-        "export": ("Ctrl+E",), "save_project": ("Ctrl+Shift+S",),
+        "export": ("Ctrl+E",), "save_project": ("Ctrl+Shift+S",), "save_subtitles": ("Ctrl+Alt+S",),
         # E-10a：人工剪掉一段（Premiere／剪映的入出點）：I 入點、O 出點、X 剪掉、Shift+X 恢復、Alt+X 清掉入出點
         "mark_in": ("I",), "mark_out": ("O",), "cut_range": ("X",), "restore_range": ("Shift+X",),
         "clear_in_out": ("Alt+X",),
@@ -74,8 +77,8 @@ KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",)
 MENUS = (
     ("檔案", (("開啟影片…", "player_panel.open_btn", ""), ("載入字幕…", "player_panel.subs_btn", ""),
               ("匯入素材…", "media_bin.import_btn", ""), None,
-              ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+Shift+S"),
-              ("存字幕", "player_panel.save_btn", "Ctrl+S"), None,
+              ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
+              ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
               ("匯出…", "export_button", "Ctrl+E"), None, ("關閉視窗", "@close", ""))),
     ("編輯", (("復原", "player_panel.undo_btn", "Ctrl+Z"), ("重做", "player_panel.redo_btn", "Ctrl+Shift+Z"), None,
               ("在播放頭分割", "split_tool", "Ctrl+B"), ("刪除選取", "delete_tool", "Delete"), None,
@@ -191,7 +194,7 @@ FEATURE_MAP = (
     ("字幕樣式（屬性面板的捷徑，同逐句校對那顆）", "cue_style_btn", "inspector"),
     ("復原", "player_panel.undo_btn", "timeline"),
     ("重做", "player_panel.redo_btn", "timeline"),
-    ("存字幕", "player_panel.save_btn", "timeline"),
+    ("存字幕（E-11b2：從時間軸工具列移進匯出「字幕檔」；存專案就含字幕，Ctrl+S 改存專案）", "player_panel.save_btn", "export"),
     ("在播放頭分割字幕（E-2b）", "split_tool", "timeline"),
     ("刪除選取（字幕或素材；原本只刪素材）", "delete_tool", "timeline"),
     ("標入點、出點（E-10a，新功能：I、O）", "mark_in_tool", "timeline"),
@@ -1019,8 +1022,7 @@ class EditorWindow(MainWindow):
         col.setSpacing(4)
         bar = QHBoxLayout()
         bar.setSpacing(2)
-        for btn, icon_name, text in ((p.undo_btn, "undo", ""), (p.redo_btn, "redo", ""),
-                                     (p.save_btn, "save", None)):
+        for btn, icon_name, text in ((p.undo_btn, "undo", ""), (p.redo_btn, "redo", "")):
             bar.addWidget(self._iconify(btn, icon_name, text, role="ghost"))
         bar.addWidget(self._separator())
         # E-2b：分割、刪除（字幕或素材）、吸附、縮放滑桿（照剪映的工具列）
@@ -1402,6 +1404,7 @@ class EditorWindow(MainWindow):
         self.export_pack_btn.clicked.connect(lambda _c=False: self.cue_panel.translate_btn.click())
         _EnabledMirror(self.cue_panel.translate_btn, self.export_pack_btn)
         pack = QHBoxLayout()
+        pack.addWidget(self._iconify(p.save_btn, "save", "存字幕"))  # E-11b2：從時間軸工具列移來
         pack.addWidget(self._iconify(self.export_pack_btn, "translate"))
         pack.addStretch(1)
         section("subtitles", "字幕檔", EXPORT_NOTES["subtitles"], out.single_section, pack)
@@ -1471,7 +1474,7 @@ class EditorWindow(MainWindow):
             for sc in owner.findChildren(QShortcut, options=Qt.FindDirectChildrenOnly):
                 sc.setEnabled(False)
         p = self.player_panel
-        bindings = list(edit_shortcuts(p.undo, p.redo, self.cue_panel.save))
+        bindings = list(edit_shortcuts(p.undo, p.redo, self.save_shortcut))
         bindings.append((QKeySequence(QKeySequence.Find), self._find))
         # E-2b：剪映的分割、刪除（Delete 在打字的地方是那個欄位自己的，不會被這裡搶走）
         bindings.append((QKeySequence(SPLIT_KEY), self.split_at_playhead))
@@ -1481,7 +1484,7 @@ class EditorWindow(MainWindow):
                    "forward": lambda: self.jkl("L"), "prev_frame": lambda: self.step_frame(-1),
                    "next_frame": lambda: self.step_frame(1), "zoom_in": p.timeline.zoom_in,
                    "zoom_out": p.timeline.zoom_out, "fit": p.timeline.zoom_to_fit, "export": self.open_export,
-                   "save_project": p.save_project_btn.click,
+                   "save_project": p.save_project_btn.click, "save_subtitles": self.cue_panel.save,
                    "mark_in": lambda: self.mark("in"), "mark_out": lambda: self.mark("out"),
                    "cut_range": lambda: self.mark("cut"), "restore_range": lambda: self.mark("restore"),
                    "clear_in_out": lambda: self.mark("clear"),
@@ -1505,10 +1508,22 @@ class EditorWindow(MainWindow):
         p.timeline.cueSelected.connect(lambda _i: self._update_arrow_keys())
         self._update_arrow_keys()
         for btn, name, text in ((p.zoom_in_btn, "zoom_in", "拉近"), (p.zoom_out_btn, "zoom_out", "拉遠"),
-                                (p.fit_btn, "fit", "整支"), (self.export_button, "export", "匯出"),
-                                (p.save_project_btn, "save_project", "存專案")):
+                                (p.fit_btn, "fit", "整支"), (self.export_button, "export", "匯出")):
             tip = btn.toolTip() or text
             btn.setToolTip(f"{tip}（{KEYS[name][0]}）")
+        p.save_project_btn.setToolTip(f"{p.save_project_btn.toolTip()}（Ctrl+S）")
+        p.save_btn.setToolTip(SAVE_SUBS_TIP)
+
+    def save_shortcut(self):
+        """
+        Ctrl+S（E-11b2）：開著影片＝存專案（字幕、剪點、素材都在裡面；還沒存過就問存到哪），跟剪映／Premiere 一樣；
+        還沒開影片（只載了字幕）＝存字幕。回傳有沒有存成功。
+        """
+        p = self.player_panel
+        if p.media_path:
+            self.cue_panel.commit()  # 編輯框裡改到一半的先套用（同存字幕）
+            return p.save_project()
+        return self.cue_panel.save()
 
     def _on_focus_changed(self, _old, _new):
         self._update_arrow_keys()

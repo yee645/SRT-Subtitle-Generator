@@ -223,7 +223,7 @@ else:
     tips = {"拉近": p.zoom_in_btn.toolTip(), "拉遠": p.zoom_out_btn.toolTip(), "整支": p.fit_btn.toolTip(),
             "匯出": win.export_button.toolTip(), "存專案": p.save_project_btn.toolTip(),
             "上一格": win.prev_frame_tool.toolTip(), "下一格": win.next_frame_tool.toolTip()}
-    want = {"拉近": "Ctrl+=", "拉遠": "Ctrl+-", "整支": "Shift+Z", "匯出": "Ctrl+E", "存專案": "Ctrl+Shift+S",
+    want = {"拉近": "Ctrl+=", "拉遠": "Ctrl+-", "整支": "Shift+Z", "匯出": "Ctrl+E", "存專案": "Ctrl+S",  # E-11b2：Ctrl+S 改存專案
             "上一格": "←", "下一格": "→"}
     missing = [k for k, v in want.items() if f"（{v}）" not in tips[k]]
     check("提示文字寫快捷鍵", not missing, str({k: tips[k] for k in missing}))
