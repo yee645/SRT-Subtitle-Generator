@@ -241,6 +241,9 @@ def _palette_colors(view):
         "music": t["track.audio"],
         "track_text": t["track.text"],
         "track_sel_pen": t["text.primary"],
+        # 入出點（E-10a）：強調色的淡底蓋住整個範圍，入點、出點畫實線
+        "in_out": alpha(t["accent"], 46 if dark else 34),
+        "in_out_edge": t["accent"],
     }
 
 
@@ -450,6 +453,8 @@ class TimelineView(QGraphicsView):
         self._track_drag = None
         # 修頭尾：(哪一軌, 第幾段, "start"/"end", 原本的 dict, 原本那個邊的秒數, 按下的秒數)
         self._track_trim = None
+        self.in_out = (None, None)  # 入點、出點（秒；None＝沒標），E-10a
+        self.in_out_items = []
         self.playhead = QGraphicsLineItem()
         self.playhead.setZValue(10)
         self.scene_.addItem(self.playhead)
@@ -509,6 +514,49 @@ class TimelineView(QGraphicsView):
         self._cut_drag = None
         self._build_cut_marks()
         self.cut_lane.update()
+
+    def set_in_out(self, mark_in=None, mark_out=None):
+        """
+        畫入點、出點（E-10a，秒；None＝沒標）：兩個都有時整段範圍蓋一層淡淡的強調色，
+        只標一邊時只畫那一條線。不接滑鼠（點下去照樣是移播放頭、點字幕）。
+        """
+        self.in_out = (None if mark_in is None else float(mark_in),
+                       None if mark_out is None else float(mark_out))
+        self._build_in_out()
+
+    def in_out_rects(self):
+        """入出點畫在畫面上的樣子（測試用）：[(種類, QRectF 或 線段 x)]，種類是 "range"／"in"／"out"。"""
+        out = []
+        for item in self.in_out_items:
+            kind = item.data(0)
+            out.append((kind, item.rect() if kind == "range" else item.line().x1()))
+        return out
+
+    def _build_in_out(self):
+        for item in self.in_out_items:
+            self.scene_.removeItem(item)
+        self.in_out_items = []
+        mark_in, mark_out = self.in_out
+        pps = self.px_per_sec
+        if mark_in is not None and mark_out is not None and mark_out > mark_in:
+            band = QGraphicsRectItem(mark_in * pps, 0, (mark_out - mark_in) * pps, self.total_h)
+            band.setBrush(QBrush(self.colors["in_out"]))
+            band.setPen(QPen(Qt.NoPen))
+            band.setZValue(8)
+            band.setAcceptedMouseButtons(Qt.NoButton)
+            band.setData(0, "range")  # 不設提示：蓋在字幕塊上面，會搶掉字幕塊自己的提示
+            self.scene_.addItem(band)
+            self.in_out_items.append(band)
+        for kind, t in (("in", mark_in), ("out", mark_out)):
+            if t is None:
+                continue
+            line = QGraphicsLineItem(t * pps, 0, t * pps, self.total_h)
+            line.setPen(QPen(self.colors["in_out_edge"], 2))
+            line.setZValue(9)
+            line.setAcceptedMouseButtons(Qt.NoButton)
+            line.setData(0, kind)
+            self.scene_.addItem(line)
+            self.in_out_items.append(line)
 
     def set_seam_overlaps(self, spans, label=""):
         """
@@ -1262,6 +1310,7 @@ class TimelineView(QGraphicsView):
         self._build_cut_marks()
         self._build_seams()
         self._build_tracks()
+        self._build_in_out()
         self.set_position(self.position_ms, follow=False)
 
     def _build_cues(self):

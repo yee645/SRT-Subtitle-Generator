@@ -237,6 +237,7 @@ class PlayerPanel(QWidget):
 
     # 字幕清單換了或改過（載入、拖時間、改文字、復原）：逐句校對的清單照這個重畫
     cuesChanged = Signal()
+    inOutChanged = Signal()  # 入點或出點變了（E-10a；剪輯器的狀態跟著更新）
     styleApplied = Signal()  # 開專案換了字幕樣式（樣式的小視窗開著就跟著換）
     cuesGenerated = Signal(str)  # 「生成字幕」套用完：一句話說生成了什麼（逐句校對寫在下面）
     # 資訊列裡「專案」「影片」「字幕」之間的分隔：四頁籤放在底下一整行，用全形空白；剪輯器放在窄的屬性面板，
@@ -251,6 +252,9 @@ class PlayerPanel(QWidget):
         self._config = config if config is not None else {}  # 剪點參數（jumpcut／retakes／review）
         self.cut_plan = None    # 目前畫在時間軸上的剪點（cutmarks.plan 的結果）；None＝不顯示
         self.cut_overrides = {}  # 使用者對剪點的微調：{key: {"enabled", "start", "end"}}
+        # E-10a：剪輯師自己剪掉的範圍 [(開始, 結束)]（cutmarks.normalize_manual），一直生效
+        self.manual_cuts = []
+        self.mark_in = self.mark_out = None  # 入點、出點（秒；None＝沒標）
         self._index = CueIndex([])
         self._subtitle_path = ""
         self._shown = ("", None, 1.0)  # 疊加層目前畫的是什麼：(文字, 片段, 縮放)
@@ -589,6 +593,10 @@ class PlayerPanel(QWidget):
         self._apply_picture_preview()
         self.refresh_tracks()
         self.history.forget("tracks")  # 素材軌照上一支的片長放的：舊的紀錄不能再套回來
+        # 手動剪點與入出點是上一支的時間：換片子就清掉，紀錄也不能再套回來
+        self.manual_cuts = []
+        self.history.forget("cuts")
+        self.clear_in_out()
 
     def set_cues(self, cues, source=""):
         """換一份字幕；畫面上的那句與時間軸上的字幕塊立刻跟著更新。"""
@@ -646,9 +654,13 @@ class PlayerPanel(QWidget):
             self.cut_combo.setCurrentIndex(at)  # 會觸發 refresh_cut_marks
 
     def refresh_cut_marks(self):
-        """照目前的字幕、片長與選單重算剪點，畫到時間軸上。"""
+        """照目前的字幕、片長與選單重算剪點（再加上手動剪點，E-10a），畫到時間軸上。"""
         source = self.cut_combo.currentData()
-        if not source:
+        # 手動剪點的停用記在 cut_overrides（照 key）：那段已經不在（復原、併段、拖過）的就拿掉
+        manual_keys = {m["key"] for m in cutmarks.manual_marks(self.manual_cuts)}
+        self.cut_overrides = {k: v for k, v in self.cut_overrides.items()
+                              if not k.startswith(f"{cutmarks.MANUAL}:") or k in manual_keys}
+        if not source and not self.manual_cuts:
             self.cut_plan = None
             self.timeline.set_cut_marks([])
             self.cut_label.setText("")
@@ -657,13 +669,15 @@ class PlayerPanel(QWidget):
             self._refresh_info()
             return
         duration = self.media_duration()
-        plan = cutmarks.plan(source, self.cues, duration, self._config)
+        plan = cutmarks.plan(source, self.cues, duration, self._config) if source else None
+        plan = cutmarks.with_manual(plan, self.manual_cuts)  # 手動剪點一直生效（不用選來源）
         plan["marks"] = cutmarks.apply_overrides(plan["marks"], self.cut_overrides)
         self.cut_plan = cutmarks.recount(plan)
         self.timeline.set_cut_marks(self.cut_plan["marks"])
-        self.cut_reset_btn.setEnabled(any(
-            m.get("edited") or not m.get("enabled", True) for m in self.cut_plan["marks"]))
-        text = cutmarks.summary(self.cut_plan)
+        self.cut_reset_btn.setEnabled(any(  # 「還原剪點」只管自動算的那一種
+            m.get("edited") or not m.get("enabled", True) for m in self.cut_plan["marks"]
+            if m.get("source") == source))
+        text = cutmarks.combined_summary(self.cut_plan)
         if self.cut_plan["marks"] and not duration:
             text += "　還沒開影片：片尾的空白先不算"
         if not self.exporter.busy:  # 輸出中這一行寫進度，別蓋掉
@@ -1118,7 +1132,117 @@ class PlayerPanel(QWidget):
             change["enabled"] = bool(enabled)
             self.refresh_cut_marks()
 
+    # ---- 人工剪掉一段（E-10a）：I／O 標入出點、X 剪掉、Shift+X 恢復 -------------
+
+    def set_mark_in(self, seconds=None):
+        """I：在播放頭（或 seconds）標入點；出點在它前面就拿掉（範圍要從入點往後）。"""
+        if not self.media_path:
+            return
+        self.mark_in = self._mark_time(seconds)
+        if self.mark_out is not None and self.mark_out <= self.mark_in:
+            self.mark_out = None
+        self._refresh_in_out()
+
+    def set_mark_out(self, seconds=None):
+        """O：在播放頭（或 seconds）標出點；入點在它後面就拿掉。"""
+        if not self.media_path:
+            return
+        self.mark_out = self._mark_time(seconds)
+        if self.mark_in is not None and self.mark_in >= self.mark_out:
+            self.mark_in = None
+        self._refresh_in_out()
+
+    def clear_in_out(self):
+        """清掉入點與出點。"""
+        self.mark_in = self.mark_out = None
+        self._refresh_in_out()
+
+    def _mark_time(self, seconds):
+        t = self.player.position() / 1000.0 if seconds is None else float(seconds)
+        duration = self.media_duration()
+        return round(min(max(t, 0.0), duration) if duration else max(t, 0.0), 3)
+
+    def _refresh_in_out(self):
+        self.timeline.set_in_out(self.mark_in, self.mark_out)
+        self.inOutChanged.emit()
+
+    def marked_range(self):
+        """
+        X 要剪的範圍 (開始, 結束)：入出點都標了就是那一段；只標入點＝入點到播放頭；
+        只標出點＝播放頭到出點；都沒標回傳 None。
+        """
+        if self.mark_in is None and self.mark_out is None:
+            return None
+        now = self._mark_time(None)
+        start = now if self.mark_in is None else self.mark_in
+        end = now if self.mark_out is None else self.mark_out
+        return tuple(sorted((start, end)))
+
+    def cut_marked_range(self):
+        """X：把入出點之間剪掉（加一段手動剪點，可以復原），自動打開「預覽剪後」。回傳有沒有剪。"""
+        if not self.media_path:
+            return False
+        span = self.marked_range()
+        if span is None:
+            self.cut_label.setText("先用 I、O 在播放頭標入點與出點，再按 X 剪掉那一段")
+            return False
+        try:
+            new = cutmarks.add_manual_cut(self.manual_cuts, span[0], span[1], self.media_duration() or None)
+        except ValueError as exc:
+            self.cut_label.setText(str(exc))
+            return False
+        self.clear_in_out()
+        self._set_manual_cuts(new)
+        self.preview_cut_box.setChecked(True)  # 剪了就要聽得到剪完的樣子：播放跳過剪掉的地方
+        return True
+
+    def restore_marked_range(self):
+        """Shift+X：入出點之間如果有手動剪點，那一段恢復保留（可以復原）。回傳有沒有改。"""
+        span = self.marked_range()
+        if span is None:
+            self.cut_label.setText("先用 I、O 標出要恢復的範圍，再按 Shift+X")
+            return False
+        new = cutmarks.restore_manual_range(self.manual_cuts, *span)
+        if new == list(self.manual_cuts):
+            self.cut_label.setText("入出點之間沒有手動剪掉的地方")
+            return False
+        self.clear_in_out()
+        self._set_manual_cuts(new)
+        return True
+
+    def clear_manual_cuts(self):
+        """清掉全部手動剪點（可以復原）。"""
+        self._set_manual_cuts([])
+
+    def _set_manual_cuts(self, cuts):
+        """換一份手動剪點：記進復原紀錄（跟字幕、素材軌同一條 Ctrl+Z），重算剪點。"""
+        cuts = cutmarks.normalize_manual(cuts, self.media_duration() or None)
+        if cuts == list(self.manual_cuts):
+            return
+        self.history.record_cuts(self.manual_cuts, cuts)
+        self.manual_cuts = cuts
+        self.refresh_cut_marks()
+
+    def _step_cuts(self, redo):
+        """復原／重做一筆手動剪點的修改。"""
+        self.manual_cuts = cutmarks.normalize_manual(self.history.step_cuts(redo=redo))
+        self.refresh_cut_marks()
+
     def _on_cut_changed(self, index, start, end):
+        mark = self.cut_plan["marks"][index] if self.cut_plan and 0 <= index < len(self.cut_plan["marks"]) else None
+        if mark is not None and mark.get("source") == cutmarks.MANUAL:
+            # 手動剪點拖邊：直接改那一段的範圍（可以復原）；停用的狀態跟著新的 key 走
+            old = (mark["start"], mark["end"])
+            disabled = self.cut_overrides.pop(mark["key"], None)
+            new = [c for c in self.manual_cuts if tuple(c) != old] + [(float(start), float(end))]
+            new = cutmarks.normalize_manual(new, self.media_duration() or None)
+            if disabled:
+                at = cutmarks.manual_at(new, (float(start) + float(end)) / 2)
+                if at:
+                    self.cut_overrides[f"{cutmarks.MANUAL}:{at[0]:.3f}-{at[1]:.3f}"] = disabled
+            self._set_manual_cuts(new)
+            self.refresh_cut_marks()
+            return
         change = self._cut_override(index)
         if change is not None:
             change["start"], change["end"] = float(start), float(end)
@@ -1145,8 +1269,9 @@ class PlayerPanel(QWidget):
             "subtitles": self._subtitle_path,
             "cues": [dict(c) for c in self.cues],
             "tracks": copy.deepcopy(self.tracks),
-            "cuts": {"source": self.cut_combo.currentData() or "",
-                     "overrides": copy.deepcopy(self.cut_overrides)},
+            "cuts": dict({"source": self.cut_combo.currentData() or "",
+                          "overrides": copy.deepcopy(self.cut_overrides)},
+                         **({"manual": [list(c) for c in self.manual_cuts]} if self.manual_cuts else {})),
             "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3)},
             "style": clean_style(self._style),
             "bin": list(self.bin_paths),
@@ -1169,7 +1294,7 @@ class PlayerPanel(QWidget):
         if not self.media_path:
             return False
         return bool(self.tracks["overlays"] or self.tracks["music"] or self.main_adjust
-                    or any(self.cut_overrides.values()))
+                    or any(self.cut_overrides.values()) or self.manual_cuts)
 
     def save_project(self, path=None):
         """
@@ -1253,6 +1378,7 @@ class PlayerPanel(QWidget):
         self.tracks = copy.deepcopy(state["tracks"])
         self.set_main_adjust(state["adjust"])
         self.cut_overrides = copy.deepcopy(state["cuts"]["overrides"])
+        self.manual_cuts = cutmarks.normalize_manual(state["cuts"].get("manual") or [])
         seam = state["seam"]
         # 專案的轉場可以比選單給的長（最多 assemble.MAX_TRANSITION）：放得下才不會悄悄被改短
         self.seam_spin.setMaximum(max(self.seam_spin.maximum(), seam["duration"]))
@@ -1460,11 +1586,17 @@ class PlayerPanel(QWidget):
         if self.history.next_kind() == "tracks":
             self._step_tracks(redo=False)
             return
+        if self.history.next_kind() == "cuts":
+            self._step_cuts(redo=False)
+            return
         self._step(self.history.undo(self.cues))
 
     def redo(self):
         if self.history.next_kind(redo=True) == "tracks":
             self._step_tracks(redo=True)
+            return
+        if self.history.next_kind(redo=True) == "cuts":
+            self._step_cuts(redo=True)
             return
         self._step(self.history.redo(self.cues))
 

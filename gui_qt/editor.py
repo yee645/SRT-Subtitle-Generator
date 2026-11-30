@@ -58,7 +58,10 @@ SPLIT_KEY = "Ctrl+B"
 KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",),
         "prev_frame": ("Left",), "next_frame": ("Right",),
         "zoom_in": ("Ctrl+=", "Ctrl++"), "zoom_out": ("Ctrl+-",), "fit": ("Shift+Z",),
-        "export": ("Ctrl+E",), "save_project": ("Ctrl+Shift+S",)}
+        "export": ("Ctrl+E",), "save_project": ("Ctrl+Shift+S",),
+        # E-10a：人工剪掉一段（Premiere／剪映的入出點）：I 入點、O 出點、X 剪掉、Shift+X 恢復、Alt+X 清掉入出點
+        "mark_in": ("I",), "mark_out": ("O",), "cut_range": ("X",), "restore_range": ("Shift+X",),
+        "clear_in_out": ("Alt+X",)}
 # 選單列（E-6b）：(選單, [(項目, 目標, 快捷鍵提示) 或 None＝分隔線])。目標是元件路徑（按了＝按那顆，能不能按也照它）
 # 或 "@方法名稱"。快捷鍵只寫在選單上給人看，真正的按鍵在 _install_shortcuts（同一組鍵註冊兩次 Qt 會兩個都不觸發）。
 MENUS = (
@@ -69,6 +72,9 @@ MENUS = (
               ("匯出…", "export_button", "Ctrl+E"), None, ("關閉視窗", "@close", ""))),
     ("編輯", (("復原", "player_panel.undo_btn", "Ctrl+Z"), ("重做", "player_panel.redo_btn", "Ctrl+Shift+Z"), None,
               ("在播放頭分割", "split_tool", "Ctrl+B"), ("刪除選取", "delete_tool", "Delete"), None,
+              ("標入點", "@mark:in", "I"), ("標出點", "@mark:out", "O"), ("剪掉入點到出點", "@mark:cut", "X"),
+              ("恢復入點到出點", "@mark:restore", "Shift+X"), ("清掉入出點", "@mark:clear", "Alt+X"),
+              ("清掉全部手動剪點", "@mark:clear_cuts", ""), None,
               ("尋找取代", "@_find", "Ctrl+F"))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
               ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
@@ -175,6 +181,9 @@ FEATURE_MAP = (
     ("存字幕", "player_panel.save_btn", "timeline"),
     ("在播放頭分割字幕（E-2b）", "split_tool", "timeline"),
     ("刪除選取（字幕或素材；原本只刪素材）", "delete_tool", "timeline"),
+    ("標入點、出點（E-10a，新功能：I、O）", "mark_in_tool", "timeline"),
+    ("標出點（E-10a）", "mark_out_tool", "timeline"),
+    ("剪掉入點到出點那一段（E-10a，新功能：X；跟自動剪點一起決定預覽剪後與照剪點輸出）", "cut_range_tool", "timeline"),
     ("吸附開關（E-2b）", "snap_tool", "timeline"),
     ("縮放滑桿（E-2b）", "zoom_slider", "timeline"),
     ("時間軸縮放（拉遠、拉近、整支）", "player_panel.fit_btn", "timeline"),
@@ -991,6 +1000,18 @@ class EditorWindow(MainWindow):
         p.remove_track_btn.hide()
         for tool in (self.split_tool, self.delete_tool):
             bar.addWidget(tool)
+        bar.addWidget(self._separator())
+        # E-10a：人工剪掉一段（入點、出點、剪掉；Premiere／剪映的 I、O 與擷取）
+        self.mark_in_tool = self._tool("mark_in", "在播放頭標入點（I）", lambda: self.mark("in"), text="入點")
+        self.mark_out_tool = self._tool("mark_out", "在播放頭標出點（O）", lambda: self.mark("out"), text="出點")
+        self.cut_range_tool = self._tool(
+            "cut", "<p>剪掉入點到出點那一段（X）：播放時跳過、照剪點輸出照它剪，Ctrl+Z 可以復原。"
+                   "只標入點＝剪到播放頭；Shift+X 把那一段恢復。</p>", lambda: self.mark("cut"), text="剪掉")
+        self.mark_tools = (self.mark_in_tool, self.mark_out_tool, self.cut_range_tool)
+        for tool in self.mark_tools:
+            tool.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            bar.addWidget(tool)
+        p.inOutChanged.connect(self._update_timeline_tools)
         bar.addStretch(1)
         self.snap_tool = self._tool("magnet", "拖曳時貼到播放頭與鄰句的邊（關掉就自由拖）", lambda: None,
                                     checkable=True, text="吸附")
@@ -1063,6 +1084,9 @@ class EditorWindow(MainWindow):
         t = p.timeline
         self.split_tool.setEnabled((bool(p.cues) or t.track_selected is not None) and t.duration > 0)
         self.delete_tool.setEnabled(t.track_selected is not None or 0 <= t.selected < len(p.cues))
+        for tool in (self.mark_in_tool, self.mark_out_tool):
+            tool.setEnabled(t.duration > 0)
+        self.cut_range_tool.setEnabled(t.duration > 0 and p.marked_range() is not None)
 
     def split_at_playhead(self):
         """
@@ -1268,7 +1292,10 @@ class EditorWindow(MainWindow):
                    "forward": lambda: self.jkl("L"), "prev_frame": lambda: self.step_frame(-1),
                    "next_frame": lambda: self.step_frame(1), "zoom_in": p.timeline.zoom_in,
                    "zoom_out": p.timeline.zoom_out, "fit": p.timeline.zoom_to_fit, "export": self.open_export,
-                   "save_project": p.save_project_btn.click}
+                   "save_project": p.save_project_btn.click,
+                   "mark_in": lambda: self.mark("in"), "mark_out": lambda: self.mark("out"),
+                   "cut_range": lambda: self.mark("cut"), "restore_range": lambda: self.mark("restore"),
+                   "clear_in_out": lambda: self.mark("clear")}
         self.key_shortcuts = {}
         for name, keys in KEYS.items():
             for key in keys:
@@ -1448,6 +1475,56 @@ class EditorWindow(MainWindow):
         pl.setPosition(ms)
         self.player_panel.timeline.set_position(ms)
         return ms
+
+    def mark(self, action):
+        """
+        E-10a 人工剪掉一段：action 是 "in"／"out"（在播放頭標入點、出點）、"cut"（X：剪掉）、
+        "restore"（Shift+X：恢復）、"clear"（Alt+X：清掉入出點）、"clear_cuts"（清掉全部手動剪點）。
+        結果寫在狀態列；回傳有沒有做（沒開影片、範圍不對時是 False）。
+        """
+        p = self.player_panel
+        if not p.media_path or p.timeline.duration <= 0:
+            self.statusBar().showMessage("先開影片，才能標入出點、剪掉一段", 3000)
+            return False
+        if action in ("in", "out"):
+            (p.set_mark_in if action == "in" else p.set_mark_out)()
+            self.statusBar().showMessage(self._in_out_text(), 4000)
+            return True
+        if action == "clear":
+            p.clear_in_out()
+            self.statusBar().showMessage("入點、出點清掉了", 2000)
+            return True
+        if action == "clear_cuts":
+            if not p.manual_cuts:
+                self.statusBar().showMessage("沒有手動剪點", 2000)
+                return False
+            count = len(p.manual_cuts)
+            p.clear_manual_cuts()
+            self.statusBar().showMessage(f"清掉 {count} 段手動剪點（Ctrl+Z 可以復原）", 4000)
+            return True
+        span = p.marked_range()
+        done = p.cut_marked_range() if action == "cut" else p.restore_marked_range()
+        if not done:
+            self.statusBar().showMessage(p.cut_label.text(), 4000)
+            return False
+        verb = "剪掉" if action == "cut" else "恢復"
+        self.statusBar().showMessage(
+            f"{verb} {self._tc(span[0])}～{self._tc(span[1])}（{span[1] - span[0]:.2f} 秒；Ctrl+Z 可以復原）", 5000)
+        return True
+
+    @staticmethod
+    def _tc(seconds):
+        return playhead.format_timecode(int(round(float(seconds) * 1000)))
+
+    def _in_out_text(self):
+        p = self.player_panel
+        parts = [f"入點 {self._tc(p.mark_in)}" if p.mark_in is not None else "",
+                 f"出點 {self._tc(p.mark_out)}" if p.mark_out is not None else ""]
+        text = "、".join(x for x in parts if x) or "沒有入出點"
+        span = p.marked_range()
+        if span is not None:
+            text += f"　按 X 剪掉 {span[1] - span[0]:.2f} 秒"
+        return text
 
     def jkl(self, key):
         """J 倒退 1 秒、K 暫停（速度回 1 倍）、L 播放（在播再按一次快一級：1→2→4 倍）。回傳之後的速度或位置。"""
