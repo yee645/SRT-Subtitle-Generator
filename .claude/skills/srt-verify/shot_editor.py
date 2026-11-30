@@ -6,7 +6,7 @@
       /tmp/qtv12/bin/python3 .claude/skills/srt-verify/shot_editor.py dark <輸出前綴> [影片] [字幕]
 
 沒給影片就用 ffmpeg 產生 30 秒的測試片（彩條＋音）與一份 5 句的字幕，放在輸出前綴旁邊。
-輸出：<前綴>_empty.png、_media、_subtitles、_smart、_health、_cue、_track、_inout、_cut、_editmenu、_segments、_markers、_markerlist、_cutstrip、_cutstrip_preview、_reorder_preview、_export.png。截完用 Read 看，深淺兩色都要看。
+輸出：<前綴>_empty.png、_media、_subtitles、_smart、_health、_cue、_track、_inout、_cut、_editmenu、_segments、_markers、_markerlist、_cutstrip、_cutstrip_preview、_reorder_preview、_bin_buttons、_source_monitor、_export.png。截完用 Read 看，深淺兩色都要看。
 """
 import copy
 import os
@@ -166,6 +166,32 @@ def main():
     wait(300)
     win.preview_panel.grab().save(f"{out}_reorder_preview.png")
     p.reset_order()
+    # E-10f：來源監看（素材庫選影片按〔看素材〕、標入出點）
+    from PySide6.QtCore import QItemSelectionModel
+    from PySide6.QtCore import Qt as _Qt
+    for i in range(win.media_bin.list.count()):
+        item = win.media_bin.list.item(i)
+        if item.data(_Qt.UserRole) == media:
+            win.media_bin.list.clearSelection()
+            win.media_bin.list.selectionModel().select(win.media_bin.list.indexFromItem(item),
+                                                       QItemSelectionModel.Select)
+    wait(200)
+    win.left_stack.parentWidget().grab().save(f"{out}_bin_buttons.png")
+    if win.media_bin.preview_selected():
+        sm = win.source_monitor
+        for _ in range(60):
+            if sm.slider.maximum() > 0:
+                break
+            wait(100)
+        sm.seek(3.0)
+        wait(400)
+        sm.set_mark("in")
+        sm.seek(7.5)
+        wait(400)
+        sm.set_mark("out")
+        wait(300)
+        sm.grab().save(f"{out}_source_monitor.png")
+        sm.close()
     p._set_manual_cuts(saved_cuts)
     wait(100)
     # E-6b：檢視選單、專注預覽＋放大 2 倍

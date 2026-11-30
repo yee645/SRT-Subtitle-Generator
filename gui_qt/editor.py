@@ -34,6 +34,7 @@ from gui_qt import icons, theme
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
 from gui_qt.cut_strip import CutStrip
+from gui_qt.source_monitor import SourceMonitor
 from gui_qt.marker_list import MarkerList
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
@@ -148,6 +149,8 @@ FEATURE_MAP = (
     ("深淺色", "theme_tool", "top"),
     ("匯出", "export_button", "top"),
     ("素材庫（匯入一批、縮圖、拖到時間軸、加到播放頭、開成主片；E-4）", "media_bin", "left:media"),
+    ("來源監看（E-10f，新功能：素材庫〔看素材〕播素材本身、I／O 標一段、放到畫面軌或音樂軌的播放頭）",
+     "media_bin.preview_btn", "left:media"),
     ("開啟影片", "player_panel.open_btn", "left:media"),
     ("載入字幕", "player_panel.subs_btn", "left:media"),
     ("加入畫面", "player_panel.add_overlay_btn", "left:media"),
@@ -576,6 +579,8 @@ class EditorWindow(MainWindow):
         self.media_bin = MediaBin(p, icon_for=lambda name: icons.icon(
             name, theme.tokens(getattr(self, "_theme", "light"))["text.secondary"], size=40))
         p.timeline.durationChanged.connect(lambda _d: self.media_bin._update_buttons())
+        self.source_monitor = None  # E-10f：第一次〔看素材〕才建
+        self.media_bin.previewRequested.connect(self.open_source_monitor)
         m.addWidget(self.media_bin, 1)
         m.addWidget(_title("匯入", "sectionTitle"))
         for btn, icon_name in ((p.open_btn, "film"), (p.subs_btn, "subtitles"),
@@ -1103,6 +1108,18 @@ class EditorWindow(MainWindow):
         self.player_panel.player.setPosition(ms)
         self.player_panel.timeline.set_position(ms)
         self.cut_strip.set_position(seconds)
+
+    def open_source_monitor(self, path):
+        """〔看素材〕（E-10f）：在來源監看開這個檔（不動主片）。回傳開了沒有。"""
+        if self.source_monitor is None:
+            self.source_monitor = SourceMonitor(self.player_panel, self)
+            self.source_monitor.setStyleSheet(theme.stylesheet(self._theme))
+        if not self.source_monitor.load(path):
+            return False
+        self.source_monitor.show()
+        self.source_monitor.raise_()
+        self.source_monitor.activateWindow()
+        return True
 
     def move_segment(self, index, target):
         """剪後條拖曳放開（E-10e）：把剪後第 index 段搬到第 target 個，狀態列講搬了什麼、怎麼復原。"""
@@ -1674,6 +1691,8 @@ class EditorWindow(MainWindow):
         t = theme.tokens(self._theme)
         if hasattr(self, "cut_strip"):
             self.cut_strip.set_theme(self._theme)
+        if getattr(self, "source_monitor", None) is not None:
+            self.source_monitor.setStyleSheet(theme.stylesheet(self._theme))
         for btn, icon_name in self._icon_buttons:
             if btn is self.export_button:
                 btn.setIcon(icons.icon(icon_name, t["accent.text"], size=16))

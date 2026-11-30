@@ -979,9 +979,10 @@ class PlayerPanel(QWidget):
             self.tracks[kind][index] = dict(item)
         self.refresh_tracks()
 
-    def add_track(self, kind, path=None, at=None):
+    def add_track(self, kind, path=None, at=None, span=None):
         """
         在播放頭的位置（或 at 秒）加一段素材（kind："overlays"／"music"）。path 省略時先問要哪個檔。
+        span＝(開始, 結束)：只用素材的這一段（來源監看標的入出點，E-10f）；省略＝整段。
         回傳是否加成功；讀不出來（沒有畫面的檔放畫面軌、沒有聲音的檔放音樂軌、量不到
         長度）就說清楚、不加。
         """
@@ -1007,7 +1008,7 @@ class PlayerPanel(QWidget):
                 raise assemble_mod.AssembleError(f"{os.path.basename(path)} 沒有聲音，不能放音樂軌")
             seconds = assemble_mod.probe_seconds(path)
             make = assemble_mod.new_overlay if kind == "overlays" else assemble_mod.new_music
-            item = make(path, at, total, seconds)
+            item = mediabin.trim_item(make(path, at, total, seconds), span)
         except (assemble_mod.AssembleError, OSError) as exc:
             self._show_track_error(str(exc))
             return False
