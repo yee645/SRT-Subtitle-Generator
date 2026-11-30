@@ -496,7 +496,10 @@ class EditHistory:
         target.append(entry)
         value = entry[3] if redo else entry[2]
         if isinstance(value, dict):
-            return {"manual": list(value["manual"]), "splits": list(value["splits"])}
+            out = {"manual": list(value["manual"]), "splits": list(value["splits"])}
+            if value.get("order"):  # E-10e：有排序才帶（沒有＝照時間排）
+                out["order"] = list(value["order"])
+            return out
         return list(value)
 
     def next_kind(self, redo=False):
@@ -570,11 +573,12 @@ class EditHistory:
 
 def _copy_cuts(cuts):
     """
-    剪點的紀錄複本：手動剪點清單 [(開始, 結束)]（E-10a）；或 {"manual": 清單, "splits": 切點}（E-10b 主片切點一起記，
-    回傳 dict）。
+    剪點的紀錄複本：手動剪點清單 [(開始, 結束)]（E-10a）；或 {"manual": 清單, "splits": 切點, "order": 片段排序}（E-10b 主片切點、
+    E-10e 片段排序一起記，回傳 dict）。
     """
     if isinstance(cuts, dict):
-        return {"manual": _copy_cuts(cuts.get("manual")), "splits": tuple(float(t) for t in cuts.get("splits") or ())}
+        return {"manual": _copy_cuts(cuts.get("manual")), "splits": tuple(float(t) for t in cuts.get("splits") or ()),
+                "order": tuple(float(t) for t in cuts.get("order") or ())}
     return tuple((float(s), float(e)) for s, e in (cuts or ()))
 
 

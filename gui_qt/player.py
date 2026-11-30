@@ -258,6 +258,9 @@ class PlayerPanel(QWidget):
         self.manual_cuts = []
         self.mark_in = self.mark_out = None  # 入點、出點（秒；None＝沒標）
         self.main_splits = []  # E-10b：主片在畫面軌上的切點（秒），片段＝手動剪點以外再照切點切開
+        self.segment_order = []  # E-10e：片段重排的順序（每段的開頭秒數；照時間排＝空的）
+        self._preview_index = -1  # E-10e：重排過時，預覽剪後正在播第幾段
+        self._preview_reordered_before = False
         self._main_select = None  # 下次重算片段時要選哪一段（None＝照舊）
         self.markers = []  # E-10c：審片標記 [{"t": 秒, "note": 備註}]（playhead.normalize_markers）
         self._index = CueIndex([])
@@ -602,6 +605,7 @@ class PlayerPanel(QWidget):
         # 手動剪點與入出點是上一支的時間：換片子就清掉，紀錄也不能再套回來
         self.manual_cuts = []
         self.main_splits = []
+        self.segment_order = []
         self.history.forget("cuts")
         self.clear_in_out()
         self._set_markers([])  # 標記是上一支的時間
@@ -714,7 +718,11 @@ class PlayerPanel(QWidget):
             return False
         if self.player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
             return False  # 停著時照樣可以點進剪點裡看
-        action, seconds = cutmarks.preview_jump(ms / 1000.0, self._preview_keep)
+        if getattr(self, "_preview_reordered", False):  # E-10e：照重排的順序一段接一段
+            action, seconds, self._preview_index = cutmarks.ordered_jump(ms / 1000.0, self._preview_keep,
+                                                                         self._preview_index)
+        else:
+            action, seconds = cutmarks.preview_jump(ms / 1000.0, self._preview_keep)
         if action == "play":
             return False
         if action == "stop":
@@ -737,11 +745,19 @@ class PlayerPanel(QWidget):
         self._refresh_info()
 
     def _update_export_button(self):
-        ready = (self.cut_plan is not None and self.media_duration() > 0
-                 and any(m.get("enabled", True) for m in self.cut_plan["marks"]))
+        reordered = self.is_reordered()
+        ready = self.media_duration() > 0 and (reordered or (self.cut_plan is not None and any(
+            m.get("enabled", True) for m in self.cut_plan["marks"])))
         self.export_btn.setEnabled(ready and not self.exporter.busy)
         self.preview_cut_box.setEnabled(ready)
-        self._preview_keep = cutmarks.kept_segments(self.cut_plan["marks"], self.media_duration()) if ready else []
+        if reordered:  # E-10e：重排過就照新順序播
+            self._preview_keep = cutmarks.ordered_keep(self.order_pieces(), self.segment_order)
+        else:
+            self._preview_keep = cutmarks.kept_segments(self.cut_plan["marks"], self.media_duration()) if ready else []
+        if reordered and not self._preview_reordered_before:
+            self.preview_cut_box.setChecked(True)  # 剛重排：播放照新順序（跟剪了自動勾「預覽剪後」一樣）
+        self._preview_reordered_before = reordered
+        self._preview_reordered = bool(ready and reordered)
         self._refresh_seams()
         self.cutsChanged.emit()
         if hasattr(self, "preview_box") and not self.track_exporter.busy:  # 建構到一半時素材軌還沒建好
@@ -754,12 +770,15 @@ class PlayerPanel(QWidget):
         照啟用中的剪點輸出。output_path 省略時先問要存到哪。回傳是否開始輸出
         （結果由 _on_export_done／_on_export_failed 處理）。
         """
-        if self.exporter.busy or self.cut_plan is None:
+        if self.exporter.busy or (self.cut_plan is None and not self.is_reordered()):
             return False
         media = self.media_path  # 播的可能是代理檔，剪一律用原檔
         try:
-            plan = cutmarks.export_plan(self.cut_plan["marks"], self.media_duration(), self.cues)
+            plan = cutmarks.export_plan(self.cut_plan["marks"] if self.cut_plan else [], self.media_duration(), self.cues,
+                                        self.segment_order, self.main_splits)
             transition = self.seam_transition()
+            if plan["reordered"] and (transition or self.main_adjust):
+                raise ValueError(REORDER_MULTITRACK)
             if transition or self.main_adjust:
                 # 接縫有轉場或調過畫面：改用多軌的輸出（xfade、畫面濾鏡），字幕照同一套時間對齊
                 keep = assemble_mod.usable_keep(plan["keep"])
@@ -796,6 +815,8 @@ class PlayerPanel(QWidget):
         self.last_export = result
         note = f"已輸出 {os.path.basename(result['output'])}（剪掉 {result['cut_count']} 處、" \
                f"{result['removed_seconds']:.1f} 秒"
+        if result.get("reordered"):
+            note += "，照重排的片段順序"
         if result.get("seam") and result["seam"]["count"]:
             note += f"，{result['seam']['count']} 個接縫用{assemble_mod.TRANSITIONS[result['seam']['type']][0]}"
         if result.get("timeline") and result["timeline"]["main"][0].get("adjust"):
@@ -1065,6 +1086,8 @@ class PlayerPanel(QWidget):
             return False
         timeline, cues, info = self.timeline_for_export(), self.cues, {"cut_count": 0, "dropped": 0}
         try:
+            if self.is_reordered():
+                raise ValueError(REORDER_MULTITRACK)
             if self._track_cut_count():
                 plan = cutmarks.export_plan(self.cut_plan["marks"], self.media_duration(), self.cues)
                 keep = assemble_mod.usable_keep(plan["keep"])
@@ -1228,19 +1251,21 @@ class PlayerPanel(QWidget):
         """換一份手動剪點：記進復原紀錄（跟字幕、素材軌同一條 Ctrl+Z），重算剪點。"""
         self._set_edit(manual=cuts)
 
-    def _set_edit(self, manual=None, splits=None, select=None):
+    def _set_edit(self, manual=None, splits=None, select=None, order=None):
         """
-        換手動剪點及／或主片切點（省略＝不變），一起記成一筆復原紀錄，重算剪點與畫面軌的片段。
+        換手動剪點、主片切點及／或片段排序（省略＝不變），一起記成一筆復原紀錄，重算剪點與畫面軌的片段。
         select：重算後選主片的第幾段（-1＝取消；None＝照舊）。回傳有沒有變。
         """
         duration = self.media_duration() or None
         manual = cutmarks.normalize_manual(self.manual_cuts if manual is None else manual, duration)
         splits = cutmarks.normalize_splits(self.main_splits if splits is None else splits, duration)
-        if manual == list(self.manual_cuts) and splits == list(self.main_splits):
+        order = cutmarks.normalize_order(self.segment_order if order is None else order)
+        if (manual == list(self.manual_cuts) and splits == list(self.main_splits)
+                and order == list(self.segment_order)):
             return False
-        self.history.record_cuts({"manual": self.manual_cuts, "splits": self.main_splits},
-                                 {"manual": manual, "splits": splits})
-        self.manual_cuts, self.main_splits = manual, splits
+        self.history.record_cuts({"manual": self.manual_cuts, "splits": self.main_splits, "order": self.segment_order},
+                                 {"manual": manual, "splits": splits, "order": order})
+        self.manual_cuts, self.main_splits, self.segment_order = manual, splits, order
         self._main_select = select
         self.refresh_cut_marks()
         return True
@@ -1251,6 +1276,7 @@ class PlayerPanel(QWidget):
         if isinstance(value, dict):
             self.manual_cuts = cutmarks.normalize_manual(value["manual"])
             self.main_splits = cutmarks.normalize_splits(value["splits"])
+            self.segment_order = cutmarks.normalize_order(value.get("order") or ())
         else:
             self.manual_cuts = cutmarks.normalize_manual(value)
         self._main_select = -1
@@ -1259,12 +1285,39 @@ class PlayerPanel(QWidget):
     # ---- 審片標記（E-10c）：M 加標記、上一個／下一個、備註 -------------------
 
     def kept_view(self):
-        """剪後條要的：(保留片段, 片長, 有沒有啟用中的剪點)。沒有剪點時保留片段是空的。"""
+        """
+        剪後條要的：(保留片段, 片長, 要不要顯示)。保留片段照切點切開、照排序排（E-10e）；有啟用中的剪點、
+        或切開成兩段以上（可以拖曳重排）才顯示。沒有東西時保留片段是空的。
+        """
         duration = self.media_duration()
+        pieces = self.order_pieces()
+        if not pieces:
+            return [], duration, False
         marks = self.cut_plan["marks"] if self.cut_plan else []
-        on = [m for m in marks if m.get("enabled", True)]
-        keep = cutmarks.kept_segments(marks, duration) if (on and duration > 0) else []
-        return keep, duration, bool(on and keep)
+        on = any(m.get("enabled", True) for m in marks)
+        return cutmarks.ordered_keep(pieces, self.segment_order), duration, bool(on or len(pieces) > 1)
+
+    # ---- 片段排序（E-10e）：在剪後條拖曳片段換順序 ------------------------------
+
+    def order_pieces(self):
+        """排序的單位：保留片段（啟用中的剪點以外）再照主片切點切開，依時間排。還不知道片長：空的。"""
+        duration = self.media_duration()
+        if duration <= 0:
+            return []
+        marks = self.cut_plan["marks"] if self.cut_plan else []
+        return cutmarks.split_keep(cutmarks.kept_segments(marks, duration), self.main_splits)
+
+    def is_reordered(self):
+        return bool(self.segment_order) and cutmarks.is_reordered(self.order_pieces(), self.segment_order)
+
+    def move_segment(self, index, target):
+        """把剪後第 index 段搬到第 target 個（記進復原）。回傳有沒有變。"""
+        order = cutmarks.move_segment(self.order_pieces(), self.segment_order, index, target)
+        return self._set_edit(order=order)
+
+    def reset_order(self):
+        """片段照時間排回（記進復原）。回傳有沒有變。"""
+        return self._set_edit(order=[])
 
     def _set_markers(self, markers):
         self.markers = playhead.normalize_markers(markers, self.media_duration() or None)
@@ -1407,7 +1460,8 @@ class PlayerPanel(QWidget):
             "cuts": dict({"source": self.cut_combo.currentData() or "",
                           "overrides": copy.deepcopy(self.cut_overrides)},
                          **({"manual": [list(c) for c in self.manual_cuts]} if self.manual_cuts else {}),
-                         **({"splits": list(self.main_splits)} if self.main_splits else {})),
+                         **({"splits": list(self.main_splits)} if self.main_splits else {}),
+                         **({"order": list(self.segment_order)} if self.segment_order else {})),
             "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3)},
             "style": clean_style(self._style),
             "bin": list(self.bin_paths),
@@ -1432,7 +1486,7 @@ class PlayerPanel(QWidget):
             return False
         return bool(self.tracks["overlays"] or self.tracks["music"] or self.main_adjust
                     or any(self.cut_overrides.values()) or self.manual_cuts
-                    or self.main_splits or self.markers)
+                    or self.main_splits or self.segment_order or self.markers)
 
     def save_project(self, path=None):
         """
@@ -1518,6 +1572,7 @@ class PlayerPanel(QWidget):
         self.cut_overrides = copy.deepcopy(state["cuts"]["overrides"])
         self.manual_cuts = cutmarks.normalize_manual(state["cuts"].get("manual") or [])
         self.main_splits = cutmarks.normalize_splits(state["cuts"].get("splits") or [])
+        self.segment_order = cutmarks.normalize_order(state["cuts"].get("order") or [])
         self._set_markers(state.get("markers") or [])
         seam = state["seam"]
         # 專案的轉場可以比選單給的長（最多 assemble.MAX_TRANSITION）：放得下才不會悄悄被改短
@@ -2366,6 +2421,8 @@ class CutExporter(QObject):
 
 PROP_HINT = "（點時間軸上的素材可改屬性）"
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
+REORDER_MULTITRACK = ("片段重排過：接縫轉場、畫面調整、疊加與音樂素材的合成輸出還不能照新順序（之後的階段做）。"
+                      "要照新順序輸出請先改成硬切、不調畫面，或在剪後條按右鍵〔照時間排回〕")
 
 
 class TrackExporter(QObject):

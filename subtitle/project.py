@@ -12,7 +12,8 @@
 * `cuts`：剪點顯示哪一種（`cutmarks.SOURCES`），以及使用者對剪點的微調（停用、改範圍，照剪點的
   key 記）。剪點本身每次照字幕重算，所以只記微調。`manual`（E-10a，選填、不升版本，同 `bin`）是剪輯師
   自己用 I／O 標、X 剪掉的範圍 `[[開始, 結束], …]`，存的就是範圍本身；沒有手動剪點就不寫。`splits`（E-10b，
-  同樣選填）是主片在畫面軌上的切點 `[秒, …]`。
+  同樣選填）是主片在畫面軌上的切點 `[秒, …]`。`order`（E-10e，同樣選填）是片段重排後的順序，
+  存每一段保留片段的開頭秒數 `[秒, …]`；照時間排的不寫。
 * `seam`：剪點接縫的轉場（硬切／溶接／黑場與長度）。
 * `style`：字幕樣式（`exporter.clean_style` 的格式：位置、字型、字級、顏色、重點字、動態）。
   第 2 版才有；空的 `{}`＝專案沒記樣式（第 1 版存的），開的時候沿用目前的樣式。
@@ -170,7 +171,23 @@ def _cuts(cuts):
     splits = _main_splits(cuts.get("splits") or [])
     if splits:  # 選填（E-10b）：主片在畫面軌上的切點
         result["splits"] = splits
+    order = _segment_order(cuts.get("order") or [])
+    if order:  # 選填（E-10e）：片段重排的順序
+        result["order"] = order
     return result
+
+
+def _segment_order(order):
+    """片段排序（E-10e）：[保留片段的開頭秒數, …]，照想要的順序；每一個都要是 0 以上的數字。"""
+    if not isinstance(order, (list, tuple)):
+        raise ProjectError("片段排序要是清單")
+    times = []
+    for at, item in enumerate(order, 1):
+        t = _finite(item, f"片段排序的第 {at} 個")
+        if t < 0:
+            raise ProjectError(f"片段排序的第 {at} 個不能是負的（{t:g}）")
+        times.append(t)
+    return cutmarks.normalize_order(times)
 
 
 def _main_splits(splits):
