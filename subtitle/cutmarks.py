@@ -509,3 +509,98 @@ def combined_summary(result):
             text += f"（停用 {len(manual) - len(on)} 處）"
         parts.append(text)
     return "；".join(parts)
+
+
+# ===== 剪輯器 E-10b：主片在畫面軌切成片段 =====
+#
+# 主片的片段＝手動剪點以外的部分，再照切點（Ctrl+B）切開。刪一段＝把那段加成手動剪點；
+# 修剪一段的頭尾＝把多出來的加成剪點、或把剪掉的那部分恢復。所以播放跳過、輸出、復原、存專案都照手動剪點走。
+
+def normalize_splits(splits, duration=None):
+    """切點清單整理好：排序、去重（相距不到 MIN_CUT 的算同一個）、只留 0～片長之間（不含兩端）。"""
+    out = []
+    for t in sorted(float(s) for s in splits or ()):
+        if t <= MIN_CUT or (duration and t >= float(duration) - MIN_CUT):
+            continue
+        if out and t - out[-1] < MIN_CUT:
+            continue
+        out.append(round(t, 3))
+    return out
+
+
+def main_segments(duration, manual=(), splits=()):
+    """
+    主片在畫面軌上的片段 [(開始, 結束), …]：0～片長扣掉手動剪點，再照切點切開。
+    片長還不知道（0）時回傳空清單。
+    """
+    duration = float(duration or 0.0)
+    if duration <= 0:
+        return []
+    keep = kept_segments(manual_marks(manual), duration)
+    cuts = normalize_splits(splits, duration)
+    out = []
+    for start, end in keep:
+        inner = [t for t in cuts if start + MIN_CUT <= t <= end - MIN_CUT]
+        edges = [start] + inner + [end]
+        out.extend((round(a, 3), round(b, 3)) for a, b in zip(edges, edges[1:]) if b - a > _EPS)
+    return out
+
+
+def segment_index_at(segments, seconds):
+    """第 seconds 秒落在第幾段（頭算這一段，尾算下一段）；不在任何一段裡（剪掉的地方）回傳 -1。"""
+    t = float(seconds)
+    for i, (start, end) in enumerate(segments):
+        if start - _EPS <= t < end - _EPS or (i == len(segments) - 1 and abs(t - end) <= _EPS):
+            return i
+    return -1
+
+
+def add_split(splits, seconds, duration=None, manual=()):
+    """
+    在 seconds 切一刀，回傳新切點清單。落在剪掉的地方、離片段的頭尾不到 MIN_CUT 秒、已經有切點時 ValueError。
+    """
+    t = float(seconds)
+    segments = main_segments(duration, manual, splits) if duration else []
+    if duration:
+        at = segment_index_at(segments, t)
+        if at < 0:
+            raise ValueError("播放頭在剪掉的地方：沒有東西可以切")
+        start, end = segments[at]
+        if t - start < MIN_CUT or end - t < MIN_CUT:
+            raise ValueError("太靠近片段的頭或尾：往中間移一點再切")
+    new = normalize_splits(list(splits or ()) + [t], duration)
+    if len(new) == len(normalize_splits(splits, duration)):
+        raise ValueError("這裡已經切過了")
+    return new
+
+
+def delete_segment(manual, segment, duration=None):
+    """刪掉一段主片（把它加成手動剪點），回傳新的手動剪點。"""
+    return add_manual_cut(manual, segment[0], segment[1], duration)
+
+
+def trim_segment(manual, segment, edge, seconds, duration=None, neighbors=(None, None)):
+    """
+    把一段主片的 edge（"start"／"end"）拖到 seconds，回傳新的手動剪點：往裡縮＝多剪掉一截，往外拉＝把剪掉的恢復。
+    不能拖過相鄰的片段（neighbors＝(前一段的結束, 後一段的開始)，None＝沒有）、不出 0～片長、至少留 MIN_CUT 秒。
+    """
+    start, end = float(segment[0]), float(segment[1])
+    t = float(seconds)
+    prev_end, next_start = neighbors
+    if edge == "start":
+        low = 0.0 if prev_end is None else float(prev_end)
+        t = min(max(t, low), end - MIN_CUT)
+        if t > start:
+            return add_manual_cut(manual, start, t, duration)
+        return restore_manual_range(manual, t, start) if t < start else normalize_manual(manual, duration)
+    if edge == "end":
+        high = float(duration) if duration else None
+        if next_start is not None:
+            high = float(next_start) if high is None else min(high, float(next_start))
+        t = max(t, start + MIN_CUT)
+        if high is not None:
+            t = min(t, high)
+        if t < end:
+            return add_manual_cut(manual, t, end, duration)
+        return restore_manual_range(manual, end, t) if t > end else normalize_manual(manual, duration)
+    raise ValueError(f"edge 只能是 'start' 或 'end'：{edge!r}")

@@ -244,6 +244,9 @@ def _palette_colors(view):
         # 入出點（E-10a）：強調色的淡底蓋住整個範圍，入點、出點畫實線
         "in_out": alpha(t["accent"], 46 if dark else 34),
         "in_out_edge": t["accent"],
+        # 主片片段（E-10b）：片段之間用面板底色隔開（看得出切在哪），選取中的那段畫字的主色粗框
+        "main_gap": t["bg.panel"],
+        "main_sel": t["text.primary"],
     }
 
 
@@ -370,6 +373,8 @@ class TimelineView(QGraphicsView):
 
     seekRequested = Signal(int)
     cueSelected = Signal(int)                    # 第幾句（set_cues 傳進來的清單位置）；-1＝取消選取
+    mainSegmentSelected = Signal(int)            # 畫面軌上主片的第幾段（E-10b）；-1＝取消選取
+    mainSegmentTrimmed = Signal(int, str, float)  # 主片第幾段的哪一邊（"start"／"end"）拖到第幾秒（E-10b）
     cueTimesChanged = Signal(int, float, float)  # 第幾句、新的開始、新的結束（秒）
     cutMarkToggled = Signal(int, bool)           # 第幾段剪點（set_cut_marks 的順序）、是否啟用
     cutMarkChanged = Signal(int, float, float)   # 第幾段剪點、拖完的開始、結束（秒）
@@ -455,6 +460,11 @@ class TimelineView(QGraphicsView):
         self._track_trim = None
         self.in_out = (None, None)  # 入點、出點（秒；None＝沒標），E-10a
         self.in_out_items = []
+        self.main_segments = []     # 主片在畫面軌上的片段 [(開始, 結束)]（E-10b；cutmarks.main_segments）
+        self.main_selected = -1
+        self.main_items = []
+        # 修主片片段的頭尾：(第幾段, "start"/"end", 原本的開始, 原本的結束, 按下的秒數)
+        self._main_trim = None
         self.playhead = QGraphicsLineItem()
         self.playhead.setZValue(10)
         self.scene_.addItem(self.playhead)
@@ -557,6 +567,69 @@ class TimelineView(QGraphicsView):
             line.setData(0, kind)
             self.scene_.addItem(line)
             self.in_out_items.append(line)
+
+    def set_main_segments(self, segments, selected=None):
+        """
+        換主片在畫面軌上的片段（E-10b）。selected 給了就改選那一段（-1＝取消）；沒給時原本選的那段不在了就取消。
+        """
+        self.main_segments = [(float(a), float(b)) for a, b in (segments or ())]
+        self._main_trim = None
+        index = self.main_selected if selected is None else int(selected)
+        self.select_main_segment(index if 0 <= index < len(self.main_segments) else -1)
+
+    def select_main_segment(self, index):
+        """選取主片的第 index 段（-1＝取消）。選了就是「最後選的」（〔刪除〕、Ctrl+B 跟著它）。"""
+        new = index if 0 <= index < len(self.main_segments) else -1
+        changed = new != self.main_selected
+        self.main_selected = new
+        if new >= 0:
+            # 一次只選一種（字幕、素材、主片片段）：屬性面板與〔刪除〕不會對到別的東西
+            if self.selected >= 0:
+                self.select_cue(-1, seek=False)
+            if self.track_selected is not None:
+                self.select_track_item("", -1, seek=False)
+            self.last_pick = "main"
+        self._build_main()
+        if changed:
+            self.mainSegmentSelected.emit(new)
+
+    def main_rects(self):
+        """每一段主片在畫面軌上的框（測試用）：[(QRectF, 是否選取中)]。"""
+        return [(item.rect(), item.data(0)) for item in self.main_items]
+
+    def main_hit(self, view_pos):
+        """視窗座標落在畫面軌主片的哪一段、哪裡：(第幾段, "start"/"end"/"body")；不在片段上（剪掉的地方）是 None。"""
+        scene = self.mapToScene(int(view_pos.x()), int(view_pos.y()))
+        if not self.row_y["thumbs"] <= scene.y() <= self.row_y["thumbs"] + self.row_h["thumbs"]:
+            return None
+        t = scene.x() / self.px_per_sec
+        tol = EDGE_PX / self.px_per_sec
+        hits = []
+        for index, (start, end) in enumerate(self.main_segments):
+            part = cueedit.edge_at(start, end, t, tol)
+            if part is not None:
+                hits.append((part == cueedit.BODY, not start <= t <= end, index, part))
+        if not hits:
+            return None
+        hits.sort()
+        return hits[0][2], hits[0][3]
+
+    def _build_main(self):
+        for item in self.main_items:
+            self.scene_.removeItem(item)
+        self.main_items = []
+        pps = self.px_per_sec
+        y, h = self.row_y["thumbs"], self.row_h["thumbs"]
+        for index, (start, end) in enumerate(self.main_segments):
+            selected = index == self.main_selected
+            box = QGraphicsRectItem(start * pps + 1, y + 1, max((end - start) * pps - 2, 1.0), h - 2)
+            box.setBrush(QBrush(Qt.NoBrush))
+            box.setPen(QPen(self.colors["main_sel" if selected else "main_gap"], 2.5 if selected else 2))
+            box.setZValue(7 if selected else 6)
+            box.setAcceptedMouseButtons(Qt.NoButton)
+            box.setData(0, selected)
+            self.scene_.addItem(box)
+            self.main_items.append(box)
 
     def set_seam_overlaps(self, spans, label=""):
         """
@@ -780,6 +853,9 @@ class TimelineView(QGraphicsView):
         self.track_selected = new
         if new:
             self.last_pick = "track"
+            if self.main_selected >= 0:
+                self.select_main_segment(-1)
+                self.last_pick = "track"
         self._build_tracks()
         if self.selected >= 0:
             self._build_cues()  # 字幕那邊的選取框跟著變實心或虛線（E-9c）
@@ -833,6 +909,9 @@ class TimelineView(QGraphicsView):
         self.selected = index
         if index >= 0:
             self.last_pick = "cue"
+            if self.main_selected >= 0:
+                self.select_main_segment(-1)  # 主片片段與字幕不同時選著（E-10b）：〔刪除〕不會刪錯
+                self.last_pick = "cue"
         self._build_cues()
         if self.track_selected is not None:
             self._build_tracks()  # 素材那邊的選取框跟著變實心或虛線（E-9c）
@@ -1063,6 +1142,20 @@ class TimelineView(QGraphicsView):
                 self.setFocus(Qt.MouseFocusReason)  # 讓 Esc 與 ←／→ 收得到
                 event.accept()
                 return
+            main = self.main_hit(pos)
+            if main is not None:
+                # 畫面軌的主片（E-10b）：點一下選那一段（照樣跳到點的地方）；抓邊＝拖曳修頭尾
+                index, part = main
+                self.select_main_segment(index)
+                if part != cueedit.BODY:
+                    start, end = self.main_segments[index]
+                    pressed = self.mapToScene(int(pos.x()), 0).x() / self.px_per_sec
+                    self._main_trim = (index, part, start, end, pressed)
+                    self.setFocus(Qt.MouseFocusReason)
+                    event.accept()
+                    return
+            elif self._in_thumb_row(pos) and self.main_selected >= 0:
+                self.select_main_segment(-1)  # 點在剪掉的地方：取消選取
             if self._in_cue_row(pos):
                 self.select_cue(-1, seek=False)
             self._dragging = True
@@ -1073,6 +1166,18 @@ class TimelineView(QGraphicsView):
 
     def mouseMoveEvent(self, event):  # noqa: N802
         pos = event.position()
+        if self._main_trim:
+            index, part, start0, end0, pressed = self._main_trim
+            pps = self.px_per_sec
+            delta = self.mapToScene(int(pos.x()), 0).x() / pps - pressed
+            base = start0 if part == cueedit.START else end0
+            t = cueedit.snap(base + delta, [self.position_ms / 1000.0], self.snap_tolerance())
+            t = min(max(t, 0.0), self.duration or t)
+            start, end = (min(t, end0 - 0.05), end0) if part == cueedit.START else (start0, max(t, start0 + 0.05))
+            self.main_segments[index] = (start, end)
+            self._build_main()
+            event.accept()
+            return
         if self._track_trim:
             kind, index, part, item0, edge0, pressed = self._track_trim
             pps = self.px_per_sec
@@ -1153,7 +1258,10 @@ class TimelineView(QGraphicsView):
         cut = self.cut_hit(pos)
         hit = self.cue_hit(pos)
         track = self.track_part(pos)
-        if track is not None:
+        main = self.main_hit(pos)
+        if main is not None and main[1] != cueedit.BODY:
+            self.viewport().setCursor(Qt.SizeHorCursor)  # 主片片段的邊：拖曳修頭尾（E-10b）
+        elif track is not None:
             self.viewport().setCursor(Qt.OpenHandCursor if track[2] == cueedit.BODY
                                       else Qt.SizeHorCursor)
         elif cut is not None:
@@ -1169,6 +1277,14 @@ class TimelineView(QGraphicsView):
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         self._dragging = False
+        if self._main_trim:
+            index, part, start0, end0, _pressed = self._main_trim
+            self._main_trim = None
+            start, end = self.main_segments[index]
+            if (start, end) != (start0, end0):
+                self.mainSegmentTrimmed.emit(index, part, start if part == cueedit.START else end)
+            event.accept()
+            return
         if self._track_trim:
             kind, index, _part, item0, _edge0, _pressed = self._track_trim
             self._track_trim = None
@@ -1222,6 +1338,14 @@ class TimelineView(QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key_Escape and self._main_trim:
+            # 修主片頭尾修到一半反悔：放回原樣，什麼都不送出
+            index, _part, start0, end0, _pressed = self._main_trim
+            self._main_trim = None
+            self.main_segments[index] = (start0, end0)
+            self._build_main()
+            event.accept()
+            return
         if event.key() == Qt.Key_Escape and self._track_trim:
             # 修頭尾修到一半反悔：放回原樣，什麼都不送出
             kind, index, _part, item0, _edge0, _pressed = self._track_trim
@@ -1287,6 +1411,10 @@ class TimelineView(QGraphicsView):
         y = self.mapToScene(int(view_pos.x()), int(view_pos.y())).y()
         return any(self.row_y[k] <= y <= self.row_y[k] + self.row_h[k] for k in assemble_mod.TRACK_KINDS)
 
+    def _in_thumb_row(self, view_pos):
+        y = self.mapToScene(int(view_pos.x()), int(view_pos.y())).y()
+        return self.row_y["thumbs"] <= y <= self.row_y["thumbs"] + self.row_h["thumbs"]
+
     def _in_cue_row(self, view_pos):
         y = self.mapToScene(int(view_pos.x()), int(view_pos.y())).y()
         return self.row_y["cues"] <= y <= self.row_y["cues"] + self.row_h["cues"]
@@ -1311,6 +1439,7 @@ class TimelineView(QGraphicsView):
         self._build_seams()
         self._build_tracks()
         self._build_in_out()
+        self._build_main()
         self.set_position(self.position_ms, follow=False)
 
     def _build_cues(self):

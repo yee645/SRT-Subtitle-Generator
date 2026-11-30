@@ -11,7 +11,8 @@
 * `tracks`：素材軌（`assemble` 的格式：疊加畫面、背景音樂與各段的屬性、調整）。
 * `cuts`：剪點顯示哪一種（`cutmarks.SOURCES`），以及使用者對剪點的微調（停用、改範圍，照剪點的
   key 記）。剪點本身每次照字幕重算，所以只記微調。`manual`（E-10a，選填、不升版本，同 `bin`）是剪輯師
-  自己用 I／O 標、X 剪掉的範圍 `[[開始, 結束], …]`，存的就是範圍本身；沒有手動剪點就不寫。
+  自己用 I／O 標、X 剪掉的範圍 `[[開始, 結束], …]`，存的就是範圍本身；沒有手動剪點就不寫。`splits`（E-10b，
+  同樣選填）是主片在畫面軌上的切點 `[秒, …]`。
 * `seam`：剪點接縫的轉場（硬切／溶接／黑場與長度）。
 * `style`：字幕樣式（`exporter.clean_style` 的格式：位置、字型、字級、顏色、重點字、動態）。
   第 2 版才有；空的 `{}`＝專案沒記樣式（第 1 版存的），開的時候沿用目前的樣式。
@@ -165,7 +166,23 @@ def _cuts(cuts):
     manual = _manual_cuts(cuts.get("manual") or [])
     if manual:  # 選填（E-10a）：沒有手動剪點就不寫，舊專案與舊程式都照舊
         result["manual"] = manual
+    splits = _main_splits(cuts.get("splits") or [])
+    if splits:  # 選填（E-10b）：主片在畫面軌上的切點
+        result["splits"] = splits
     return result
+
+
+def _main_splits(splits):
+    """主片切點（E-10b）：[秒, …]，每一個都要是 0 以上的數字；整理成排序、去重過的清單。"""
+    if not isinstance(splits, (list, tuple)):
+        raise ProjectError("主片切點要是清單")
+    times = []
+    for at, item in enumerate(splits, 1):
+        t = _finite(item, f"第 {at} 個主片切點")
+        if t < 0:
+            raise ProjectError(f"第 {at} 個主片切點不能是負的（{t:g}）")
+        times.append(t)
+    return cutmarks.normalize_splits(times)
 
 
 def _manual_cuts(manual):

@@ -993,8 +993,9 @@ class EditorWindow(MainWindow):
             bar.addWidget(self._iconify(btn, icon_name, text, role="ghost"))
         bar.addWidget(self._separator())
         # E-2b：分割、刪除（字幕或素材）、吸附、縮放滑桿（照剪映的工具列）
-        self.split_tool = self._tool("split", "在播放頭把字幕切成兩句（Ctrl+B）", self.split_at_playhead, text="分割")
-        self.delete_tool = self._tool("delete", "刪除時間軸上選取的字幕或素材（Delete）", self.delete_selection,
+        self.split_tool = self._tool("split", "<p>在播放頭分割（Ctrl+B）：選著素材切素材、選著畫面軌的主片切主片，"
+                                              "不然切字幕</p>", self.split_at_playhead, text="分割")
+        self.delete_tool = self._tool("delete", "刪除時間軸上選取的字幕、素材或主片片段（Delete）", self.delete_selection,
                                       text="刪除")
         p.remove_track_btn.setParent(self.legacy_central)  # 換成 delete_tool（同一個動作再加上刪字幕）
         p.remove_track_btn.hide()
@@ -1033,7 +1034,8 @@ class EditorWindow(MainWindow):
                                (p.fit_btn, "fit")):
             bar.addWidget(btn if icon_name is None else self._iconify(btn, icon_name, "", role="ghost"))
         col.addLayout(bar)
-        for signal in (p.timeline.cueSelected, p.timeline.trackItemSelected, p.cuesChanged, p.timeline.durationChanged):
+        for signal in (p.timeline.cueSelected, p.timeline.trackItemSelected, p.cuesChanged, p.timeline.durationChanged,
+                       p.timeline.mainSegmentSelected):
             signal.connect(self._update_timeline_tools)
         self._update_timeline_tools()
         # E-2：軌道加高、列上不寫說明（改寫在軌道標頭的提示裡）、左邊一欄軌道標頭
@@ -1082,18 +1084,29 @@ class EditorWindow(MainWindow):
         """分割：有字幕或選了素材就能按（切不了會講原因）；刪除：時間軸上選了字幕或素材才能按。"""
         p = self.player_panel
         t = p.timeline
-        self.split_tool.setEnabled((bool(p.cues) or t.track_selected is not None) and t.duration > 0)
-        self.delete_tool.setEnabled(t.track_selected is not None or 0 <= t.selected < len(p.cues))
+        self.split_tool.setEnabled((bool(p.cues) or t.track_selected is not None or t.main_selected >= 0)
+                                   and t.duration > 0)  # 選著畫面軌的主片時切主片（E-10b）
+        self.delete_tool.setEnabled(t.track_selected is not None or 0 <= t.selected < len(p.cues)
+                                    or t.main_selected >= 0)
         for tool in (self.mark_in_tool, self.mark_out_tool):
             tool.setEnabled(t.duration > 0)
         self.cut_range_tool.setEnabled(t.duration > 0 and p.marked_range() is not None)
 
     def split_at_playhead(self):
         """
-        〔分割〕、Ctrl+B：最後點的是素材就切那段素材（E-3b），不然切字幕。切不了就在狀態列講原因。
-        回傳切的是第幾句（或第幾段素材；切不了是 -1）。
+        〔分割〕、Ctrl+B：最後點的是素材就切那段素材（E-3b）；最後點的是畫面軌的主片（選著一段）就切主片
+        （E-10b）；不然切字幕。切不了就在狀態列講原因。回傳切的是第幾句（或第幾段素材、主片；切不了是 -1）。
         """
         p = self.player_panel
+        if p.timeline.last_pick == "main" and p.timeline.main_selected >= 0:
+            try:
+                index = p.split_main_at_playhead()
+            except ValueError as exc:
+                self.statusBar().showMessage(f"不能分割：{exc}", 5000)
+                return -1
+            self.statusBar().showMessage(f"已把主片切開，選著第 {index + 1} 段（Delete 刪掉這段、拖邊修剪；"
+                                         "Ctrl+Z 可以復原）", 5000)
+            return index
         sel = p.timeline.track_selected
         if sel and p.timeline.last_pick == "track" and 0 <= sel[1] < len(p.tracks.get(sel[0], ())):
             try:
@@ -1119,6 +1132,8 @@ class EditorWindow(MainWindow):
             self.statusBar().showMessage("已刪除選取的字幕（Ctrl+Z 可以復原）", 5000)
         elif what == "track":
             self.statusBar().showMessage("已刪除選取的素材", 5000)
+        elif what == "main":
+            self.statusBar().showMessage("已刪掉主片的那一段：播放跳過、輸出照剪（Ctrl+Z 可以復原）", 5000)
         self._update_timeline_tools()
         return what
 

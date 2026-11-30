@@ -255,6 +255,8 @@ class PlayerPanel(QWidget):
         # E-10a：剪輯師自己剪掉的範圍 [(開始, 結束)]（cutmarks.normalize_manual），一直生效
         self.manual_cuts = []
         self.mark_in = self.mark_out = None  # 入點、出點（秒；None＝沒標）
+        self.main_splits = []  # E-10b：主片在畫面軌上的切點（秒），片段＝手動剪點以外再照切點切開
+        self._main_select = None  # 下次重算片段時要選哪一段（None＝照舊）
         self._index = CueIndex([])
         self._subtitle_path = ""
         self._shown = ("", None, 1.0)  # 疊加層目前畫的是什麼：(文字, 片段, 縮放)
@@ -555,6 +557,7 @@ class PlayerPanel(QWidget):
         self.timeline.filesDropped.connect(self.drop_files)
         self.timeline.cutMarkToggled.connect(self._on_cut_toggled)
         self.timeline.cutMarkChanged.connect(self._on_cut_changed)
+        self.timeline.mainSegmentTrimmed.connect(self._on_main_trimmed)
         self.proxy_box.toggled.connect(self._on_proxy_toggled)
         self.proxy_maker.progress.connect(self._on_proxy_progress)
         self.proxy_maker.ready.connect(self._on_proxy_ready)
@@ -595,6 +598,7 @@ class PlayerPanel(QWidget):
         self.history.forget("tracks")  # 素材軌照上一支的片長放的：舊的紀錄不能再套回來
         # 手動剪點與入出點是上一支的時間：換片子就清掉，紀錄也不能再套回來
         self.manual_cuts = []
+        self.main_splits = []
         self.history.forget("cuts")
         self.clear_in_out()
 
@@ -660,6 +664,7 @@ class PlayerPanel(QWidget):
         manual_keys = {m["key"] for m in cutmarks.manual_marks(self.manual_cuts)}
         self.cut_overrides = {k: v for k, v in self.cut_overrides.items()
                               if not k.startswith(f"{cutmarks.MANUAL}:") or k in manual_keys}
+        self._refresh_main_segments()
         if not source and not self.manual_cuts:
             self.cut_plan = None
             self.timeline.set_cut_marks([])
@@ -1216,17 +1221,88 @@ class PlayerPanel(QWidget):
 
     def _set_manual_cuts(self, cuts):
         """換一份手動剪點：記進復原紀錄（跟字幕、素材軌同一條 Ctrl+Z），重算剪點。"""
-        cuts = cutmarks.normalize_manual(cuts, self.media_duration() or None)
-        if cuts == list(self.manual_cuts):
-            return
-        self.history.record_cuts(self.manual_cuts, cuts)
-        self.manual_cuts = cuts
+        self._set_edit(manual=cuts)
+
+    def _set_edit(self, manual=None, splits=None, select=None):
+        """
+        換手動剪點及／或主片切點（省略＝不變），一起記成一筆復原紀錄，重算剪點與畫面軌的片段。
+        select：重算後選主片的第幾段（-1＝取消；None＝照舊）。回傳有沒有變。
+        """
+        duration = self.media_duration() or None
+        manual = cutmarks.normalize_manual(self.manual_cuts if manual is None else manual, duration)
+        splits = cutmarks.normalize_splits(self.main_splits if splits is None else splits, duration)
+        if manual == list(self.manual_cuts) and splits == list(self.main_splits):
+            return False
+        self.history.record_cuts({"manual": self.manual_cuts, "splits": self.main_splits},
+                                 {"manual": manual, "splits": splits})
+        self.manual_cuts, self.main_splits = manual, splits
+        self._main_select = select
         self.refresh_cut_marks()
+        return True
 
     def _step_cuts(self, redo):
-        """復原／重做一筆手動剪點的修改。"""
-        self.manual_cuts = cutmarks.normalize_manual(self.history.step_cuts(redo=redo))
+        """復原／重做一筆手動剪點（與主片切點）的修改。"""
+        value = self.history.step_cuts(redo=redo)
+        if isinstance(value, dict):
+            self.manual_cuts = cutmarks.normalize_manual(value["manual"])
+            self.main_splits = cutmarks.normalize_splits(value["splits"])
+        else:
+            self.manual_cuts = cutmarks.normalize_manual(value)
+        self._main_select = -1
         self.refresh_cut_marks()
+
+    # ---- 主片在畫面軌切成片段（E-10b）：Ctrl+B 切、點選、Delete 刪整段、拖邊修剪 -------------
+
+    def main_segments(self):
+        """主片目前的片段 [(開始, 結束)]（手動剪點以外，再照切點切開）。"""
+        return cutmarks.main_segments(self.media_duration(), self.manual_cuts, self.main_splits)
+
+    def _refresh_main_segments(self):
+        select, self._main_select = self._main_select, None
+        self.timeline.set_main_segments(self.main_segments(), selected=select)
+
+    def split_main_at_playhead(self):
+        """在播放頭把主片切成兩段（可以復原），選後半段。回傳後半段是第幾段；切不了拋 ValueError（講原因）。"""
+        if not self.media_path or self.media_duration() <= 0:
+            raise ValueError("先開影片")
+        t = self.player.position() / 1000.0
+        splits = cutmarks.add_split(self.main_splits, t, self.media_duration(), self.manual_cuts)
+        after = cutmarks.segment_index_at(
+            cutmarks.main_segments(self.media_duration(), self.manual_cuts, splits), t)
+        self._set_edit(splits=splits, select=after)
+        return after
+
+    def delete_main_segment(self, index=None):
+        """刪掉主片的第 index 段（省略＝選取中的那段；可以復原），自動打開預覽剪後。回傳刪掉的 (開始, 結束)；沒有就 None。"""
+        index = self.timeline.main_selected if index is None else index
+        segments = self.main_segments()
+        if not 0 <= index < len(segments):
+            return None
+        segment = segments[index]
+        try:
+            manual = cutmarks.delete_segment(self.manual_cuts, segment, self.media_duration() or None)
+        except ValueError:
+            return None
+        self._set_edit(manual=manual, select=-1)
+        self.preview_cut_box.setChecked(True)
+        return segment
+
+    def _on_main_trimmed(self, index, edge, seconds):
+        """畫面軌上拖主片片段的邊：往裡縮＝多剪一截，往外拉＝把剪掉的恢復（不能蓋過相鄰的片段）。"""
+        segments = self.main_segments()
+        if not 0 <= index < len(segments):
+            self._refresh_main_segments()
+            return
+        start, end = segments[index]
+        prev_end = segments[index - 1][1] if index > 0 else None
+        next_start = segments[index + 1][0] if index + 1 < len(segments) else None
+        manual = cutmarks.trim_segment(self.manual_cuts, (start, end), edge, seconds, self.media_duration() or None,
+                                       (prev_end, next_start))
+        # 修完照樣選著這段：沒動的那一邊裡面一點點，一定還在這段裡
+        keep_at = end - 0.001 if edge == "start" else start + 0.001
+        new_segments = cutmarks.main_segments(self.media_duration(), manual, self.main_splits)
+        if not self._set_edit(manual=manual, select=cutmarks.segment_index_at(new_segments, keep_at)):
+            self._refresh_main_segments()  # 沒變（拖回原處或碰到界線）：把拖曳中的樣子放回去
 
     def _on_cut_changed(self, index, start, end):
         mark = self.cut_plan["marks"][index] if self.cut_plan and 0 <= index < len(self.cut_plan["marks"]) else None
@@ -1271,7 +1347,8 @@ class PlayerPanel(QWidget):
             "tracks": copy.deepcopy(self.tracks),
             "cuts": dict({"source": self.cut_combo.currentData() or "",
                           "overrides": copy.deepcopy(self.cut_overrides)},
-                         **({"manual": [list(c) for c in self.manual_cuts]} if self.manual_cuts else {})),
+                         **({"manual": [list(c) for c in self.manual_cuts]} if self.manual_cuts else {}),
+                         **({"splits": list(self.main_splits)} if self.main_splits else {})),
             "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3)},
             "style": clean_style(self._style),
             "bin": list(self.bin_paths),
@@ -1294,7 +1371,8 @@ class PlayerPanel(QWidget):
         if not self.media_path:
             return False
         return bool(self.tracks["overlays"] or self.tracks["music"] or self.main_adjust
-                    or any(self.cut_overrides.values()) or self.manual_cuts)
+                    or any(self.cut_overrides.values()) or self.manual_cuts
+                    or self.main_splits)
 
     def save_project(self, path=None):
         """
@@ -1379,6 +1457,7 @@ class PlayerPanel(QWidget):
         self.set_main_adjust(state["adjust"])
         self.cut_overrides = copy.deepcopy(state["cuts"]["overrides"])
         self.manual_cuts = cutmarks.normalize_manual(state["cuts"].get("manual") or [])
+        self.main_splits = cutmarks.normalize_splits(state["cuts"].get("splits") or [])
         seam = state["seam"]
         # 專案的轉場可以比選單給的長（最多 assemble.MAX_TRANSITION）：放得下才不會悄悄被改短
         self.seam_spin.setMaximum(max(self.seam_spin.maximum(), seam["duration"]))
@@ -1543,10 +1622,12 @@ class PlayerPanel(QWidget):
     def delete_selection(self):
         """
         刪掉時間軸上選取的東西（剪輯器版面的〔刪除〕、Delete）。字幕與素材可以同時選著，刪最後選的那個；
-        字幕可以復原。回傳刪了什麼："track"／"cue"；什麼都沒選（或輸出中不能刪素材）回傳 None。
+        字幕可以復原。回傳刪了什麼："track"／"cue"／"main"（主片片段，E-10b）；什麼都沒選（或輸出中不能刪素材）回傳 None。
         """
         index = self.timeline.selected
         cue_ok = 0 <= index < len(self.cues)
+        if self.timeline.last_pick == "main" and self.timeline.main_selected >= 0:
+            return "main" if self.delete_main_segment() else None
         if self.timeline.track_selected and not (cue_ok and self.timeline.last_pick == "cue"):
             return "track" if self.remove_selected_track() else None
         if cue_ok:
