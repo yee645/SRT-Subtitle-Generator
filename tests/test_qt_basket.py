@@ -139,7 +139,8 @@ else:
     check("〔加進切片籃〕：加在最後", p.basket == [{"start": 0.5, "end": 2.5, "name": ""}], str(p.basket))
     check("加完：入出點清掉、選到新的那段、清單出現", p.mark_in is None and p.mark_out is None
           and bl.list.currentRow() == 0 and bl.list.isVisibleTo(bl) and not bl.empty_label.isVisibleTo(bl))
-    check("清單一行有長度", "2.0 秒" in bl.list.item(0).text(), bl.list.item(0).text())
+    check("清單：名字一行、起訖與長度另一行（窄的面板長度不會被截掉）",
+          bl.list.item(0).text().split("\n")[1].strip() == "00:00.5–00:02.5（2.0 秒）", bl.list.item(0).text())
     check("下面那一行：加了哪段、共幾段幾秒", "片段01" in bl.note_label.text() and "共 1 段" in bl.note_label.text())
     mark(3.5, 5.0)
     QTest.keyClick(p.timeline, Qt.Key_B)
