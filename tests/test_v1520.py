@@ -406,6 +406,10 @@ if old_app_src is not None:
         # chaptercheck 的規則檢查），純計算、零 GUI 依賴、不 import config（全新檔案）。寫檔與介面在
         # gui_qt/player.py、basket_list.py、marker_list.py，test_markexport.py 驗規則。
         "subtitle/markexport.py",
+        # 剪輯器 E-11f：輸出規格（解析度、幀率、品質、聲音位元率）→ ffmpeg 的縮放／幀率濾鏡與 CRF、位元率參數，
+        # 預設不改任何參數；純計算、零 GUI 依賴、不 import config（全新檔案）。用在 assemble.render(spec=…)，
+        # 選單在 gui_qt/player.py，test_outputspec.py 驗規則。
+        "subtitle/outputspec.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

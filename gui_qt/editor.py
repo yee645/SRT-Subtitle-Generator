@@ -198,6 +198,7 @@ FEATURE_MAP = (
     ("切片籃（E-11e1，新功能：I／O 標好按 B 加進來、取名、排順序、一次輸出多支）", "basket_list", "inspector"),
     ("審片段落加進切片籃（E-11e2，新功能：選取的段落一段一支）", "review_panel.basket_btn", "left:smart"),
     ("切片籃匯出 EDL（E-11e3，新功能：Premiere／Resolve）", "basket_list.edl_btn", "inspector"),
+    ("輸出規格（E-11f，新功能：尺寸、幀率、品質、聲音）", "player_panel.spec_label", "export"),
     ("審片標記匯出章節與 EDL（E-11e3，新功能：YouTube 章節、Resolve 標記）", "marker_list.chapters_btn", "inspector"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),
     ("剪後條（E-10d，新功能：剪掉的地方收起來看剪完多長、接幾刀，點了跳過去；E-10e 拖一塊換片段順序）", "cut_strip", "preview"),
@@ -1421,7 +1422,14 @@ class EditorWindow(MainWindow):
             videos.addWidget(self._iconify(btn, icon_name))
         videos.addWidget(p.burn_box)
         videos.addStretch(1)
-        section("video", "剪好的影片", EXPORT_NOTES["video"], videos)
+        # E-11f：輸出規格（解析度、幀率、品質、聲音），預設照原片
+        spec_row = QHBoxLayout()
+        spec_row.setSpacing(6)
+        for field, label in (("resolution", "尺寸"), ("fps", "幀率"), ("quality", "品質"), ("audio", "聲音")):
+            spec_row.addWidget(QLabel(label))
+            spec_row.addWidget(p.spec_boxes[field])
+        spec_row.addStretch(1)
+        section("video", "剪好的影片", EXPORT_NOTES["video"], videos, spec_row, p.spec_label)
         out.single_heading.hide()  # 這一段的標題、說明就是它
         out.single_note.hide()
         self.export_pack_btn = QPushButton("多語字幕包…")
