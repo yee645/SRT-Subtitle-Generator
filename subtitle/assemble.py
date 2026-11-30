@@ -920,9 +920,13 @@ def cut_preview(timeline: dict, keep, transition=None, cues=()) -> dict:
     剪後檢視（E-10g）要畫的東西：跟輸出用同一套（`apply_cuts`、`cut_cues`），看到的就是輸出的樣子。
     回傳 {"length": 剪後總長, "main": [(開始, 結束, 原片開始, 原片結束)], "overlays": [(開始, 結束, 檔名)],
     "music": [(開始, 結束, 檔名)], "cues": [(開始, 結束, 文字)], "seams": [接縫在剪後的秒數]}，秒數都是剪後的。
+    另外 "cue_index"／"overlays_index"／"music_index"（E-10g2）：跟 cues／overlays／music 一一對應，
+    是那一塊在原本清單裡的第幾個（剪後檢視點了選取、拖了改時間要對回去；一段素材被剪成兩截時兩塊同一個號碼）。
     keep 照輸出的順序（可以是重排過的）；剪完什麼都不剩時拋 AssembleError。
     """
     keep = usable_keep(keep)
+    timeline = dict(timeline, **{kind: [dict(item, _i=i) for i, item in enumerate(timeline.get(kind) or [])]
+                                 for kind in ("overlays", "music")})
     cut = apply_cuts(timeline, keep, transition)
     seams = seam_durations(timeline, keep, transition)
     main, position = [], 0.0
@@ -933,17 +937,21 @@ def cut_preview(timeline: dict, keep, transition=None, cues=()) -> dict:
     length = round(position, 3)
 
     def spans(kind):
-        out = []
+        out, index = [], []
         for item in cut.get(kind) or []:
             a, b = item_span(kind, item, length)
             if b - a > 1e-9:
                 out.append((a, b, os.path.basename(item.get("path", ""))))
-        return out
+                index.append(item["_i"])
+        return out, index
 
-    new_cues, _dropped = cut_cues(list(cues or ()), keep, seams)
-    return {"length": length, "main": main, "overlays": spans("overlays"), "music": spans("music"),
+    overlays, overlays_index = spans("overlays")
+    music, music_index = spans("music")
+    new_cues, _dropped = cut_cues([dict(c, _i=i) for i, c in enumerate(cues or ())], keep, seams)
+    return {"length": length, "main": main, "overlays": overlays, "music": music,
             "cues": [(c["start"], c["end"], c.get("text", "")) for c in new_cues],
-            "seams": [m[0] for m in main[1:]]}
+            "seams": [m[0] for m in main[1:]], "cue_index": [c["_i"] for c in new_cues],
+            "overlays_index": overlays_index, "music_index": music_index}
 
 
 # ===== 真的輸出 ===========================================================

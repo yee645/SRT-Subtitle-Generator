@@ -198,7 +198,8 @@ FEATURE_MAP = (
     ("標出點（E-10a）", "mark_out_tool", "timeline"),
     ("剪掉入點到出點那一段（E-10a，新功能：X；跟自動剪點一起決定預覽剪後與照剪點輸出）", "cut_range_tool", "timeline"),
     ("吸附開關（E-2b）", "snap_tool", "timeline"),
-    ("剪後檢視（E-10g，新功能：整條時間軸換成剪後的座標，跟輸出一樣；點了跳過去）", "ripple_tool", "timeline"),
+    ("剪後檢視（E-10g，新功能：整條時間軸換成剪後的座標，跟輸出一樣；點了跳過去。E-10g2：字幕、素材可以選、拖曳改時間）",
+     "ripple_tool", "timeline"),
     ("縮放滑桿（E-2b）", "zoom_slider", "timeline"),
     ("時間軸縮放（拉遠、拉近、整支）", "player_panel.fit_btn", "timeline"),
     ("時間軸（字幕、波形、縮圖、剪點、素材軌）", "player_panel.timeline", "timeline"),
@@ -1052,7 +1053,7 @@ class EditorWindow(MainWindow):
         bar.addWidget(self.snap_tool)
         # E-10g：剪後檢視（整條時間軸換成剪後的座標，跟輸出一樣）
         self.ripple_tool = self._tool("cut", "<p>剪後檢視：整條時間軸換成剪後的座標（剪掉的收起來、片段照排序接好，"
-                                             "字幕與素材跟著位移，跟輸出一樣）。只能看、點了跳過去；再按一次回原片時間軸。"
+                                             "字幕與素材跟著位移，跟輸出一樣）。點了跳過去；字幕、素材可以選、左右拖改時間；再按一次回原片時間軸。"
                                              "有剪點或重排過才能用。</p>",
                                       lambda: None, checkable=True, text="剪後檢視")
         self.ripple_tool.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -1103,6 +1104,12 @@ class EditorWindow(MainWindow):
         self.timeline_stack.addWidget(tracks)
         self.ripple_view = RippleView()
         self.ripple_view.seekRequested.connect(self._seek_from_strip)
+        self.ripple_view.itemSelected.connect(self._ripple_selected)
+        self.ripple_view.itemMoved.connect(self.ripple_move)
+        p.timeline.cueSelected.connect(lambda i: self.ripple_view.select("cues", i) if i >= 0
+                                       else self._ripple_unselect("cues"))
+        p.timeline.trackItemSelected.connect(lambda k, i: self.ripple_view.select(k, i) if i >= 0
+                                             else self._ripple_unselect(("overlays", "music")))
         self.timeline_stack.addWidget(self.ripple_view)
         for signal in (p.cutsChanged, p.cuesChanged, p.pictureChanged):
             signal.connect(self._sync_ripple)
@@ -1139,8 +1146,8 @@ class EditorWindow(MainWindow):
             on = False
         elif on:
             self._sync_ripple()
-            self.statusBar().showMessage("剪後檢視：跟輸出一樣的樣子，點了跳過去；要拖曳改時間請再按〔剪後檢視〕回原片時間軸",
-                                         6000)
+            self.statusBar().showMessage("剪後檢視：跟輸出一樣的樣子。點了跳過去；字幕、素材可以選、左右拖改時間；"
+                                         "改剪點請再按〔剪後檢視〕回原片時間軸", 6000)
         self._sync_timeline_empty()
         return on
 
@@ -1159,6 +1166,51 @@ class EditorWindow(MainWindow):
         except ValueError as exc:  # AssembleError 也是 ValueError（例如剪完什麼都不剩）
             self.ripple_view.set_model(None, str(exc))
         self.ripple_view.set_position(p.player.position() / 1000.0)
+
+    def _ripple_unselect(self, keys):
+        """時間軸那邊取消選取：剪後檢視選的是同一類才跟著取消。"""
+        sel = self.ripple_view.selected
+        if sel is not None and sel[0] in keys:
+            self.ripple_view.select(None, -1)
+
+    def _ripple_selected(self, key, index):
+        """剪後檢視點了字幕或素材（E-10g2）：時間軸那邊跟著選（屬性面板跟著換），不跳播放頭。"""
+        timeline = self.player_panel.timeline
+        if key == "cues":
+            timeline.select_cue(index, seek=False)
+        else:
+            timeline.select_track_item(key, index, seek=False)
+
+    def ripple_move(self, key, index, delta):
+        """
+        剪後檢視拖了字幕或素材（E-10g2）：原片時間移 delta 秒，走跟原片時間軸拖曳同一條路寫回
+        （可以 Ctrl+Z；素材照原本的規則夾在片長內）。回傳有沒有改。
+        """
+        p = self.player_panel
+        if key == "cues":
+            if not 0 <= index < len(p.cues):
+                return False
+            start, end = float(p.cues[index]["start"]), float(p.cues[index]["end"])
+            delta = min(max(delta, -start), max(p.media_duration() - end, 0.0))  # 不拖出片頭片尾
+            if not delta:
+                return False
+            p._on_cue_times(index, round(start + delta, 3), round(end + delta, 3))
+            p.timeline.set_cues(p.cues, keep_selection=True)
+            p.timeline.select_cue(index, seek=False)
+            what = f"字幕「{str(p.cues[index].get('text', ''))[:12]}」"
+        elif key in ("overlays", "music"):
+            items = p.tracks.get(key, ())
+            if not 0 <= index < len(items) or p.track_exporter.busy:
+                return False
+            p._on_track_moved(key, index, float(items[index].get("at", 0.0)) + delta)
+            p.timeline.select_track_item(key, index, seek=False)
+            what = "疊加素材" if key == "overlays" else "背景音樂"
+        else:
+            return False
+        self._sync_ripple()  # 剪後檢視的選取（按下時選的）不動
+        self.statusBar().showMessage(f"剪後檢視：{what}往{'後' if delta > 0 else '前'}移了 {abs(delta):.2f} 秒"
+                                     "（原片時間；Ctrl+Z 可以復原）", 5000)
+        return True
 
     def open_source_monitor(self, path):
         """〔看素材〕（E-10f）：在來源監看開這個檔（不動主片）。回傳開了沒有。"""
