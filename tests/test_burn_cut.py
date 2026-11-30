@@ -115,6 +115,7 @@ else:
     faded = dict(tl, fade_out=1.0)
     cmd = " ".join(assemble.build_command(assemble.normalize(faded), "o.mp4", media, None, None, "ass='s.ass'"))
     check("燒字幕在淡出之前（淡出時字幕跟著暗）", cmd.index("ass='s.ass'[vsub]") < cmd.index("fade=t=out"), cmd)
+    check("燒字幕濾鏡只套一次", cmd.count("ass='s.ass'") == 1, cmd)
     cmd = " ".join(assemble.build_command(assemble.normalize(dict(tl)), "o.mp4", media))
     check("不燒：指令裡沒有 ass 濾鏡", "ass=" not in cmd)
     shutil.rmtree(tmp, ignore_errors=True)
