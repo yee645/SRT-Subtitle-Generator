@@ -5,7 +5,8 @@
 阿凱、阿哲（切片師）：現在每切一支要剪頭尾、輸出、清剪點重來。切片籃照 Premiere 的「子片段／匯出佇列」：
 標入點、出點 → 加進切片籃（可以取名字），一段一段累積，最後一次輸出成多支檔（每支旁邊附對齊好的字幕）。
 
-一段＝{"start": 秒, "end": 秒, "name": 名字（可以空白，輸出時用「片段01」）}，時間是主片的秒數。
+一段＝{"start": 秒, "end": 秒, "name": 名字（可以空白，輸出時用「片段01」）}，時間是主片的秒數；
+E-11e2 加選填的 "vertical": True（這一段輸出成 9:16 直式，照智慧剪輯「直式短片」的設定），橫式的不寫。
 存在專案的 "basket"（選填，沒有就不寫，舊專案與舊程式照舊）。插入（E-10f2）時照 `insertclip.shift_time` 推。
 
 只放資料與純計算（零 GUI 依賴、不 import config）；介面在 `gui_qt/basket_list.py`，輸出在 `gui_qt/player.py`。
@@ -15,6 +16,8 @@ import os
 import re
 
 MIN_CLIP = 0.1  # 一段至少多長（秒）
+KEYS = {"start", "end", "name", "vertical"}
+VERTICAL_TAG = "直式"  # 直式那幾支的檔名後面加「_直式」，跟同一段的橫式分得開
 _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 
 
@@ -34,8 +37,8 @@ def _seconds(value, what):
 
 def normalize_item(item, duration=None, what="這一段"):
     """檢查一段、整理成 {"start", "end", "name"}（時間到毫秒、夾在片長內）；不合理丟 BasketError。"""
-    if not isinstance(item, dict) or "start" not in item or "end" not in item or set(item) - {"start", "end", "name"}:
-        raise BasketError(f"{what}要是 {{\"start\", \"end\", \"name\"}}")
+    if not isinstance(item, dict) or "start" not in item or "end" not in item or set(item) - KEYS:
+        raise BasketError(f"{what}要是 {{\"start\", \"end\", \"name\"}}（可以加 \"vertical\"）")
     start = max(_seconds(item["start"], f"{what}的開始"), 0.0)
     end = _seconds(item["end"], f"{what}的結束")
     if duration:
@@ -45,7 +48,13 @@ def normalize_item(item, duration=None, what="這一段"):
     name = item.get("name", "")
     if not isinstance(name, str):
         raise BasketError(f"{what}的名字要是文字")
-    return {"start": round(start, 3), "end": round(end, 3), "name": " ".join(name.split())}
+    vertical = item.get("vertical", False)
+    if not isinstance(vertical, bool):
+        raise BasketError(f"{what}的直式要是 true／false")
+    out = {"start": round(start, 3), "end": round(end, 3), "name": " ".join(name.split())}
+    if vertical:  # 選填（E-11e2）：橫式的不寫，E-11e1 的專案照舊
+        out["vertical"] = True
+    return out
 
 
 def normalize(items, duration=None):
@@ -74,6 +83,54 @@ def rename(items, index, name):
     out = [dict(x) for x in items]
     if 0 <= index < len(out):
         out[index]["name"] = " ".join(str(name or "").split())
+    return out
+
+
+def set_vertical(items, index, on):
+    """第 index 段改成直式（on）或橫式。"""
+    out = [dict(x) for x in items]
+    if 0 <= index < len(out):
+        out[index].pop("vertical", None)
+        if on:
+            out[index]["vertical"] = True
+    return out
+
+
+def add_many(items, ranges, duration=None):
+    """
+    一次加好幾段（E-11e2：從標記、從審片選取的段落）：ranges＝[(開始, 結束, 名字), …]。太短的、跟切片籃
+    裡已經有的一模一樣（起訖相同）的跳過。回傳 (新清單, 加了幾段, 跳過幾段)。
+    """
+    out = [dict(x) for x in items]
+    seen = {(x["start"], x["end"]) for x in out}
+    added = skipped = 0
+    for start, end, name in ranges:
+        try:
+            a, b = sorted((_seconds(start, "開始"), _seconds(end, "結束")))
+            item = normalize_item({"start": a, "end": b, "name": name or ""}, duration)
+        except BasketError:
+            skipped += 1
+            continue
+        if (item["start"], item["end"]) in seen:
+            skipped += 1
+            continue
+        seen.add((item["start"], item["end"]))
+        out.append(item)
+        added += 1
+    return out, added, skipped
+
+
+def marker_ranges(markers, duration):
+    """
+    審片標記（M）→ 段落：每個標記到下一個標記（最後一個到片尾），名字用標記的備註。第一個標記之前的不算
+    （標記是「從這裡開始」）。回傳 [(開始, 結束, 名字), …]。
+    """
+    times = sorted((float(m["t"]), str(m.get("note") or "")) for m in markers or ())
+    out = []
+    for n, (t, note) in enumerate(times):
+        end = times[n + 1][0] if n + 1 < len(times) else float(duration or 0)
+        if end - t >= MIN_CLIP - 1e-9:
+            out.append((t, end, note))
     return out
 
 
@@ -111,7 +168,8 @@ def label(items, index, two_lines=False):
     item = items[index]
     length = item["end"] - item["start"]
     span = f"{_clock(item['start'])}–{_clock(item['end'])}（{length:.1f} 秒）"
-    head = f"{index + 1:02d}　{display_name(items, index)}"
+    # 〔直式〕放在名字前面：長名字在窄的面板被截成「…」時照樣看得到
+    head = f"{index + 1:02d}　{'〔直式〕' if item.get('vertical') else ''}{display_name(items, index)}"
     return f"{head}\n　　{span}" if two_lines else f"{head}　{span}"
 
 
@@ -133,6 +191,8 @@ def output_paths(items, folder, base, exists=os.path.exists):
     out = []
     for index in range(len(items)):
         stem = f"{base}_{safe_name(display_name(items, index)) or default_name(index)}"
+        if items[index].get("vertical"):
+            stem += f"_{VERTICAL_TAG}"
         path = os.path.join(folder, stem + ".mp4")
         n = 2
         while path in taken or exists(path):

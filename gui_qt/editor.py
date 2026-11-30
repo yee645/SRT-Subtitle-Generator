@@ -194,6 +194,7 @@ FEATURE_MAP = (
     ("疊加素材的畫面調整（E-8d 攤在屬性面板）", "overlay_picture", "inspector"),
     ("審片標記清單（E-10c，新功能：M 加、Shift+M／Ctrl+Shift+M 跳、寫備註）", "marker_list", "inspector"),
     ("切片籃（E-11e1，新功能：I／O 標好按 B 加進來、取名、排順序、一次輸出多支）", "basket_list", "inspector"),
+    ("審片段落加進切片籃（E-11e2，新功能：選取的段落一段一支）", "review_panel.basket_btn", "left:smart"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),
     ("剪後條（E-10d，新功能：剪掉的地方收起來看剪完多長、接幾刀，點了跳過去；E-10e 拖一塊換片段順序）", "cut_strip", "preview"),
     ("字幕的文字（逐句校對的編輯框，E-3a 搬到屬性面板）", "cue_panel.editor", "inspector"),
@@ -635,6 +636,7 @@ class EditorWindow(MainWindow):
         # 封面候選：設定與縮圖列原本左右並排（兩邊的最窄寬度加起來 519px），左側面板放不下——改成上下排（E-9j）
         rp.thumb_cols.setDirection(QBoxLayout.TopToBottom)
         # 還沒分析時段落色條與圖例是空的，〔開始分析〕下面空出一大塊：有結果才露出來（E-9p；四頁籤照舊）
+        rp.basket_btn.setVisible(True)  # 選取的段落加進切片籃（E-11e2；四頁籤沒有切片籃）
         self.smart_result_rows = (rp.strip, rp.stats_label.parentWidget())
         rp.itemsChanged.connect(self._sync_smart_empty)
         self._sync_smart_empty()

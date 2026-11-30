@@ -98,7 +98,8 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin
-from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, picture, playhead
+from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, picture, playhead, shorts
+from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
 from subtitle.cuetime import CueIndex
@@ -1556,6 +1557,37 @@ class PlayerPanel(QWidget):
         self._set_basket(clipbasket.move(self.basket, index, target))
         return True
 
+    def set_basket_vertical(self, index, on):
+        """E-11e2：這一段輸出成直式（9:16）或橫式。"""
+        if not 0 <= index < len(self.basket):
+            return False
+        self._set_basket(clipbasket.set_vertical(self.basket, index, on))
+        return True
+
+    def add_ranges_to_basket(self, ranges, where):
+        """
+        一次加好幾段（E-11e2）：ranges＝[(開始, 結束, 名字), …]，where 是「從標記」這種講法。太短的、已經有的跳過。
+        回傳加了幾段（結果寫在 basket_note）。
+        """
+        if not self.media_path:
+            self._set_basket(self.basket, "先開啟影片")
+            return 0
+        items, added, skipped = clipbasket.add_many(self.basket, ranges, self.media_duration() or None)
+        skip = f"（跳過 {skipped} 段：太短或已經在切片籃裡）" if skipped else ""
+        if not added:
+            self._set_basket(self.basket, f"{where}沒有可以加的段落{skip}")
+            return 0
+        self._set_basket(items, f"{where}加了 {added} 段{skip}：切片籃共 {len(items)} 段、"
+                                f"{clipbasket.total_seconds(items):.1f} 秒")
+        return added
+
+    def add_markers_to_basket(self):
+        """〔從標記加〕：每個審片標記到下一個（最後一個到片尾），名字用標記的備註。回傳加了幾段。"""
+        if self.media_path and not self.markers:
+            self._set_basket(self.basket, "還沒有審片標記：播放時在要切的地方按 M")
+            return 0
+        return self.add_ranges_to_basket(clipbasket.marker_ranges(self.markers, self.media_duration()), "從標記")
+
     def go_to_basket(self, index):
         """點一段：播放頭跳到開頭，入出點標回那一段（要改範圍就重標、刪掉舊的再加）。回傳有沒有跳。"""
         if not 0 <= index < len(self.basket):
@@ -1585,8 +1617,11 @@ class PlayerPanel(QWidget):
         base = os.path.splitext(os.path.basename(self.media_path))[0]
         paths = clipbasket.output_paths(self.basket, folder, base)
         cues = [dict(c) for c in self.cues if str(c.get("text", "")).strip()]
+        vertical = shorts.resolve_shorts_settings(self._config)  # 直式照智慧剪輯「直式短片」的設定（E-11e2）
         jobs = [{"timeline": clipbasket.clip_timeline(self.media_path, item, self.main_adjust),
-                 "output": path, "cues": clipbasket.clip_cues(cues, item)}
+                 "output": path, "cues": clipbasket.clip_cues(cues, item),
+                 **({"vertical": dict(vertical, media=self.media_path, start=item["start"], end=item["end"],
+                                      source_cues=cues)} if item.get("vertical") else {})}
                 for item, path in zip(self.basket, paths)]
         self.basket_exporter.start(jobs, self.burn_style())
         self._set_basket(self.basket, f"正在輸出切片籃…0%（共 {len(jobs)} 支）")
@@ -2855,9 +2890,21 @@ class BasketExporter(QObject):
                     self.progress.emit(((_n - 1) + max(0.0, min(float(ratio), 1.0))) / total, f"[{_n}/{total}] {_name}")
 
                 cues = job["cues"]
-                assemble_mod.render(job["timeline"], job["output"], report,
-                                    burn_cues=cues if burn_style is not None and cues else None,
-                                    burn_style=burn_style if cues else None)
+                vertical = job.get("vertical")
+                if vertical:  # E-11e2：直式照智慧剪輯「直式短片」的版式、焦點、安全區、響度（同 ShortsWorker）
+                    burn = burn_style is not None and bool(cues)
+                    shorts.cut_vertical_clip(
+                        vertical["media"], vertical["start"], vertical["end"], job["output"], mode=vertical["mode"],
+                        focus_x=vertical["focus_x"], style=burn_style if burn else None,
+                        cues=vertical["source_cues"] if burn else None,
+                        loudnorm_target=DEFAULT_TARGET_LUFS if vertical["loudnorm"] else None,
+                        safe_zone_enabled=vertical["safe_zone_enabled"], safe_zone_top=vertical["safe_zone_top"],
+                        safe_zone_bottom=vertical["safe_zone_bottom"], safe_zone_side=vertical["safe_zone_side"],
+                        progress_cb=report)
+                else:
+                    assemble_mod.render(job["timeline"], job["output"], report,
+                                        burn_cues=cues if burn_style is not None and cues else None,
+                                        burn_style=burn_style if cues else None)
                 if cues:
                     cueedit.save_cues(cues, os.path.splitext(job["output"])[0] + ".srt")
                 outputs.append(job["output"])
