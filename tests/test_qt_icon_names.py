@@ -67,6 +67,8 @@ else:
     wait(100)
     p = win.player_panel
     icon_only = [b for b in win.findChildren(QAbstractButton) if b.isVisible() and not b.text().strip()]
+    # E-11g：右上角四顆圖示旁加了字（金鑰、查譯、說明、深淺色），名字照舊用提示，一起檢查
+    icon_only += [win.transcription_tool, win.lookup_tool, win.guide_tool, win.theme_tool]
     check("（準備）找得到只有圖示的按鈕", len(icon_only) >= 13, str(len(icon_only)))
     missing = [b.toolTip()[:20] for b in icon_only if not b.accessibleName()]
     check("每一顆只有圖示的按鈕都有名字", not missing, str(missing))

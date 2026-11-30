@@ -361,11 +361,11 @@ class _IconNames(QObject):
     （播放／暫停、切換深淺色會換提示）（E-9l）。之後才變成只有圖示的按鈕不管，那時它本來就有字。
     """
 
-    def __init__(self, root, skip=()):
+    def __init__(self, root, skip=(), also=()):
         super().__init__(root)
         self.buttons = []
         for btn in root.findChildren(QAbstractButton):
-            if btn.text().strip() or any(s.isAncestorOf(btn) for s in skip):
+            if (btn.text().strip() and btn not in also) or any(s.isAncestorOf(btn) for s in skip):
                 continue
             self.buttons.append(btn)
             btn.installEventFilter(self)
@@ -490,7 +490,9 @@ class EditorWindow(MainWindow):
         self.statusBar().showMessage(STATUS_INTRO)
         self._quiet_panel_notes()  # 要在換成剪輯器的說法之後：分頁的提示 relabel_tree 不管
         self.explain_terms()  # E-11g：提示裡的術語補一行白話（要在提示都定好之後）
-        self.icon_names = _IconNames(self, skip=(self.legacy_central,))  # 只有圖示的按鈕給螢幕閱讀器一個名字（E-9l）
+        # E-11g 右上角四顆加了字，名字仍照提示（「切換為淺色」比「深淺色」清楚）
+        self.icon_names = _IconNames(self, skip=(self.legacy_central,),
+                                     also=(self.transcription_tool, self.lookup_tool, self.guide_tool, self.theme_tool))  # 只有圖示的按鈕給螢幕閱讀器一個名字（E-9l）
         # 開窗時焦點放在時間軸區（照主流剪輯軟體）：剛開窗還沒有片子，是空狀態的〔開啟影片…〕；開了片子它藏起來，
         # Qt 照焦點順序交給時間軸。不設的話 Qt 會落在第一顆能拿焦點的元件——狀態列角落的〔改用四頁籤版面…〕（E-9m）
         self.timeline_open_btn.setFocus(Qt.OtherFocusReason)
@@ -1252,7 +1254,7 @@ class EditorWindow(MainWindow):
         """〔看素材〕（E-10f）：在來源監看開這個檔（不動主片）。回傳開了沒有。"""
         if self.source_monitor is None:
             self.source_monitor = SourceMonitor(self.player_panel, self)
-            self.source_monitor.setStyleSheet(theme.stylesheet(self._theme, self.font_scale))
+            self.source_monitor.setStyleSheet(self._stylesheet())
         if not self.source_monitor.load(path):
             return False
         self.source_monitor.show()
@@ -1869,7 +1871,7 @@ class EditorWindow(MainWindow):
         self._theme = name if name in ("dark", "light") else "light"
         app = QApplication.instance()
         app.setPalette(theme.palette(self._theme))
-        self.setStyleSheet(theme.stylesheet(self._theme, self.font_scale))
+        self.setStyleSheet(self._stylesheet())
         self._fit_font_scale()
         if hasattr(self, "_timecode_side"):
             self._fit_timecode()  # 樣式表換了，時間碼的字寬跟著重量
@@ -1879,7 +1881,7 @@ class EditorWindow(MainWindow):
         if hasattr(self, "ripple_view"):
             self.ripple_view.set_theme(self._theme)
         if getattr(self, "source_monitor", None) is not None:
-            self.source_monitor.setStyleSheet(theme.stylesheet(self._theme, self.font_scale))
+            self.source_monitor.setStyleSheet(self._stylesheet())
         for btn, icon_name in self._icon_buttons:
             if btn is self.export_button:
                 btn.setIcon(icons.icon(icon_name, t["accent.text"], size=16))
@@ -1939,6 +1941,12 @@ class EditorWindow(MainWindow):
             act.setChecked(k == key)
         return key
 
+    def _stylesheet(self):
+        """E-11g：標準字級照以前呼叫 theme.stylesheet(主題)，放大才多帶字級。"""
+        if self.font_scale == "standard":
+            return theme.stylesheet(self._theme)
+        return theme.stylesheet(self._theme, self.font_scale)
+
     def _fit_font_scale(self):
         """
         E-11g：字放大了，左邊圖示列與左右兩個面板跟著放寬（照字級倍數），中間預覽讓出來；
@@ -1948,7 +1956,10 @@ class EditorWindow(MainWindow):
         rail_w = int(round(RAIL_WIDTH * factor))
         if hasattr(self, "rail"):
             self.rail.setFixedWidth(rail_w)
-        if not hasattr(self, "hsplit"):
+        # 只有字級換了才動面板寬度（換主題、字級沒變不動，不搶各頁自己要的寬度）
+        changed = self.font_scale != getattr(self, "_fitted_scale", "standard")
+        self._fitted_scale = self.font_scale
+        if not hasattr(self, "hsplit") or not changed:
             return rail_w, 0, 0
         left_w, inspector_w = int(round(LEFT_WIDTH * factor)), int(round(INSPECTOR_WIDTH * factor))
         sizes = self.hsplit.sizes()
@@ -1962,7 +1973,10 @@ class EditorWindow(MainWindow):
     def explain_terms(self):
         """E-11g：所有元件的提示裡出現術語（代理檔、入點、LUFS、ASS、燒錄…）就補一行白話。回傳補了幾個。"""
         count = 0
+        skip = set(getattr(self, "page_info", {}).values())  # 頁首〔說明〕是整段說明，不再補
         for w in [self, *self.findChildren(QWidget)]:
+            if w in skip:
+                continue
             tip = w.toolTip()
             label = w.text() if hasattr(w, "text") and callable(w.text) else ""
             new = plainterms.annotate(tip, label if isinstance(label, str) else "")
