@@ -180,6 +180,8 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
                 jumpcut.apply_jumpcut(src, CUES, out)
             elif source == "retakes":
                 retakes.apply_retake_removal(src, CUES, retakes.find_retakes(CUES), out)
+            elif source == "talk":  # E-11c：剪口播沒有一般版的剪法，照剪輯器的〔照剪點輸出〕剪
+                cutmarks.render(src, cutmarks.export_plan(plan["marks"], duration, CUES), out)
             else:
                 items = review.analyze(cutmarks.words_from_cues(CUES), media_duration=duration,
                                        settings=review.resolve_settings())
@@ -187,7 +189,7 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
             got = probe_duration(out)
             want = duration - plan["removed_seconds"]
             results.append((source, round(got, 3), round(want, 3), len(plan["marks"])))
-        check("真的剪：三種來源剪完的長度＝片長－剪點總長（誤差 0.15 秒內），每種都有剪點",
+        check("真的剪：每種來源剪完的長度＝片長－剪點總長（誤差 0.15 秒內），每種都有剪點",
               all(abs(g - w) <= 0.15 and n > 0 for _s, g, w, n in results), str(results))
     finally:
         shutil.rmtree(work, ignore_errors=True)

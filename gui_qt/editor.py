@@ -84,7 +84,7 @@ MENUS = (
               ("在播放頭分割", "split_tool", "Ctrl+B"), ("刪除選取", "delete_tool", "Delete"), None,
               ("標入點", "@mark:in", "I"), ("標出點", "@mark:out", "O"), ("剪掉入點到出點", "@mark:cut", "X"),
               ("恢復入點到出點", "@mark:restore", "Shift+X"), ("清掉入出點", "@mark:clear", "Alt+X"),
-              ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("片段照時間排回", "@reset_order", ""), None,
+              ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("一鍵剪口播", "player_panel.talk_btn", ""), ("片段照時間排回", "@reset_order", ""), None,
               ("加審片標記", "@add_marker", "M"), ("下一個標記", "@step_marker:1", "Shift+M"),
               ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
               ("尋找取代", "@_find", "Ctrl+F"))),
@@ -177,6 +177,8 @@ FEATURE_MAP = (
     ("影片與字幕狀態（改過幾處沒存）", "player_panel.info_label", "inspector"),
     ("畫面調整（E-8d 攤在屬性面板，不另開小視窗）", "main_picture", "inspector"),
     ("編輯用代理檔", "player_panel.proxy_box", "inspector"),
+    ("一鍵剪口播（E-11c：停頓＋重講＋口頭禪一次標好、勾預覽剪後）", "player_panel.talk_btn", "inspector"),
+    ("停頓門檻（E-11c：原本只在一般版設定「最短停頓秒數」）", "player_panel.gap_spin", "inspector"),
     ("剪點種類", "player_panel.cut_combo", "inspector"),
     ("預覽剪後", "player_panel.preview_cut_box", "inspector"),
     ("接縫轉場", "player_panel.seam_combo", "inspector"),
@@ -831,6 +833,13 @@ class EditorWindow(MainWindow):
         col.addWidget(self.main_picture)
         col.addWidget(p.proxy_box)
         col.addWidget(_title("剪點", "sectionTitle"))
+        col.addWidget(p.talk_btn)
+        gap = QHBoxLayout()
+        gap_label = QLabel("停頓門檻")
+        gap_label.setToolTip(p.gap_spin.toolTip())
+        gap.addWidget(gap_label, 1)
+        gap.addWidget(p.gap_spin)
+        col.addLayout(gap)
         col.addWidget(p.cut_combo)
         p.cut_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         col.addWidget(_secondary(p.cut_label))

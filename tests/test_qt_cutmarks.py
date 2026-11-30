@@ -187,8 +187,10 @@ else:
     win.show()
     panel = win.player_panel
     combo = panel.cut_combo
-    check("選單：不顯示＋三種來源（名稱與 cutmarks 一致），預設不顯示",
-          [combo.itemText(i) for i in range(combo.count())] == ["不顯示", "停頓跳剪", "重複片段", "審片建議"]
+    # E-11c：多了「剪口播」排第一個（原本是「不顯示＋三種來源」）
+    check("選單：不顯示＋剪口播＋三種來源（名稱與 cutmarks 一致），預設不顯示",
+          [combo.itemText(i) for i in range(combo.count())]
+          == ["不顯示", "剪口播", "停頓跳剪", "重複片段", "審片建議"]
           and combo.currentIndex() == 0 and panel.cut_plan is None,
           str([combo.itemText(i) for i in range(combo.count())]))
     panel.load_subtitles(srt)

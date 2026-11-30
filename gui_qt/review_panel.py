@@ -96,7 +96,7 @@ FILTERS = (("all", "全部"), ("highlight", "只看精彩"), ("review", "只看�
 COLUMNS = ("保留", "#", "時間", "秒數", "標記", "內容")
 LEGEND = ("highlight", "normal", "review", "silence")
 # (設定鍵, 標籤, 最小, 最大, 一步, 小數位, 單位)：範圍跟一般版、跟 review.resolve_settings 的夾限一樣
-SPINS = (("silence_gap", "冷場門檻", 0.5, 10.0, 0.5, 1, " 秒"), ("segment_gap", "段落切分停頓", 0.4, 5.0, 0.2, 1, " 秒"),
+SPINS = (("silence_gap", "審片冷場門檻", 0.5, 10.0, 0.5, 1, " 秒"), ("segment_gap", "段落切分停頓", 0.4, 5.0, 0.2, 1, " 秒"),
          ("highlight_sensitivity", "精彩敏感度", 0.2, 3.0, 0.1, 1, " 倍"),
          ("take_similarity", "重複判定相似度", 0.5, 0.95, 0.05, 2, ""))
 WEIGHTS = (("weight_energy", "音量"), ("weight_pace", "語速"), ("weight_excite", "情緒詞"),
@@ -1111,7 +1111,7 @@ class ReviewPanel(QWidget):
                     note = "（這份不符 YouTube 規則，貼上去不會顯示章節：" + "；".join(problems) + "）"
             else:
                 note = ("（這份不符 YouTube 規則，貼上去不會顯示章節：" + "；".join(problems)
-                        + "。這不是格式問題、沒辦法自動修正：請調高「冷場門檻」或調低「章節最短」讓素材切出更多段，"
+                        + "。這不是格式問題、沒辦法自動修正：請調高「審片冷場門檻」或調低「章節最短」讓素材切出更多段，"
                           "或這支影片就不用章節）")
         text = "\n".join(f"{chaptercheck.format_timestamp(c['start'])} {c['title']}" for c in chapters)
         QApplication.clipboard().setText(text)

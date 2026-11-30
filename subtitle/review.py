@@ -545,6 +545,23 @@ def _subtract_spans(ranges: list, spans: list) -> list:
     return ranges
 
 
+def filler_cuts(items, kept_only: bool = True) -> list:
+    """
+    段落裡要剪掉的口頭禪時間段 [(start, end), ...]：只取夠長的（≥ 0.12 秒，太短的跳剪會讓畫面抖），
+    兩端各向內縮一點，免得切到相鄰字的字頭字尾。kept_only 為真時只看保留的段落（粗剪用）；
+    剪口播不照分數捨棄段落，要看全部。
+    """
+    spans = []
+    for item in items:
+        if kept_only and not item["keep"]:
+            continue
+        for span_start, span_end in item.get("filler_spans") or []:
+            if span_end - span_start < _FILLER_MIN_CUT:
+                continue
+            spans.append((span_start + _FILLER_TRIM_PAD, span_end - _FILLER_TRIM_PAD))
+    return spans
+
+
 def kept_ranges(items, padding: float = _CUT_PADDING,
                 drop_filler_words: bool = False) -> list:
     """
@@ -556,7 +573,6 @@ def kept_ranges(items, padding: float = _CUT_PADDING,
     避免切到相鄰字的字頭字尾。
     """
     ranges = []
-    filler_spans = []
     for item in items:
         if not item["keep"]:
             continue
@@ -566,12 +582,7 @@ def kept_ranges(items, padding: float = _CUT_PADDING,
             ranges[-1] = (ranges[-1][0], max(ranges[-1][1], end))
         else:
             ranges.append((start, end))
-        if drop_filler_words:
-            for span_start, span_end in item.get("filler_spans") or []:
-                if span_end - span_start < _FILLER_MIN_CUT:
-                    continue
-                filler_spans.append((span_start + _FILLER_TRIM_PAD,
-                                     span_end - _FILLER_TRIM_PAD))
+    filler_spans = filler_cuts(items) if drop_filler_words else []
     if filler_spans:
         ranges = _subtract_spans(ranges, filler_spans)
     return ranges
