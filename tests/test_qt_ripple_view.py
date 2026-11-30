@@ -123,6 +123,17 @@ else:
     p.set_cues([{"start": 9.2, "end": 9.8, "text": "最後"}])
     wait(40)
     check("改字幕：跟著重算", rv.model["cues"] == [(6.7, 7.3, "最後")], str(rv.model["cues"]))
+    logo = os.path.join(tmp, "logo.png")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", logo],
+                   check=True)
+    p._show_track_error = lambda *a: None
+    p.add_track("overlays", logo, at=4.0)
+    wait(40)
+    check("開著時加素材：跟著重算（原片 4 秒 → 剪後 2.5 秒）", [o[:1] for o in rv.model["overlays"]] == [(2.5,)],
+          str(rv.model["overlays"]))
+    p.undo()
+    wait(40)
+    check("復原拿掉素材：跟著重算", rv.model["overlays"] == [], str(rv.model["overlays"]))
     p.seam_combo.setCurrentIndex(1)
     wait(40)
     check("接縫改轉場：剪後變短（跟輸出一樣）", rv.model["length"] < 7.5, str(rv.model["length"]))
