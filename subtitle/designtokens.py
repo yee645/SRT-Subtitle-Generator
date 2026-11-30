@@ -73,6 +73,20 @@ PANEL_PADDING = 12
 PANEL_GAP = 2          # 面板之間的縫，露出 bg.window
 RADIUS = {"control": 6, "panel": 8, "clip": 4}
 FONT_PX = {"ui": 13, "small": 12, "title": 13, "timecode": 14}
+# E-11g：介面字級（林老師：13px 看不清楚）——標準／大／特大，整個樣式表的字一起放大
+FONT_SCALES = (("standard", "標準", 1.0), ("large", "大", 1.15), ("xlarge", "特大", 1.3))
+EXTRA_FONT_PX = {"app_name": 14, "rail": 11}  # 樣式表裡另外寫的兩個字級（專案名稱、左邊圖示列）
+
+
+def font_scale(key):
+    """字級的倍數；不認得的當標準。"""
+    return next((f for k, _label, f in FONT_SCALES if k == key), 1.0)
+
+
+def font_px(key="standard"):
+    """照字級放大的字級表（FONT_PX 加 EXTRA_FONT_PX，四捨五入成整數 px）。"""
+    f = font_scale(key)
+    return {name: int(round(px * f)) for name, px in dict(FONT_PX, **EXTRA_FONT_PX).items()}
 
 # 需要 ≥ 4.5:1 的「字 × 底」組合（WCAG AA 一般字級）。text.muted 只用在停用與提示，不在這裡。
 TEXT_PAIRS = (

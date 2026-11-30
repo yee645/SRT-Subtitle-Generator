@@ -410,6 +410,10 @@ if old_app_src is not None:
         # 預設不改任何參數；純計算、零 GUI 依賴、不 import config（全新檔案）。用在 assemble.render(spec=…)，
         # 選單在 gui_qt/player.py，test_outputspec.py 驗規則。
         "subtitle/outputspec.py",
+        # 剪輯器 E-11g：術語白話說明（代理檔、入點／出點、LUFS、ASS、燒錄、CRF、EDL）——給提示文字補一行
+        # 「白話：…」；純文字處理、零 GUI 依賴、不 import config（全新檔案）。由 gui_qt/editor.py 套到全部
+        # 元件的提示，test_plainterms.py 驗規則。
+        "subtitle/plainterms.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

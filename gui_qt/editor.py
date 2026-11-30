@@ -21,7 +21,7 @@ import os
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6 import QtGui
-from PySide6.QtGui import QKeySequence, QShortcut, QTextDocumentFragment
+from PySide6.QtGui import QActionGroup, QKeySequence, QShortcut, QTextDocumentFragment
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QDialog,
@@ -43,7 +43,7 @@ from gui_qt.picture_panel import PictureControls
 from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
 from subtitle import assemble as assemble_mod
-from subtitle import editorguide
+from subtitle import designtokens, editorguide, plainterms
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -108,6 +108,8 @@ MENUS = (
 )
 # 預覽放大（E-6b）：看字幕邊緣、畫面細節；放大時可以用滑鼠拖著看別的地方
 PREVIEW_ZOOMS = (("符合視窗", 1.0), ("放大 2 倍", 2.0), ("放大 4 倍", 4.0))
+# 右上角圖示旁邊的字（E-11g）
+TOP_TOOL_TEXT = {"key": "金鑰", "translate": "查譯", "help": "說明", "moon": "深淺色"}
 
 # 這些元件自己要用方向鍵（清單、數字欄、選單、滑桿、打字的地方）：焦點在它們上面時 ←／→ 不拿去逐格
 ARROW_OWNERS = (QAbstractItemView, QAbstractSpinBox, QComboBox, QAbstractSlider, QLineEdit, QPlainTextEdit, QTextEdit)
@@ -487,6 +489,7 @@ class EditorWindow(MainWindow):
         self.refresh_project_name()
         self.statusBar().showMessage(STATUS_INTRO)
         self._quiet_panel_notes()  # 要在換成剪輯器的說法之後：分頁的提示 relabel_tree 不管
+        self.explain_terms()  # E-11g：提示裡的術語補一行白話（要在提示都定好之後）
         self.icon_names = _IconNames(self, skip=(self.legacy_central,))  # 只有圖示的按鈕給螢幕閱讀器一個名字（E-9l）
         # 開窗時焦點放在時間軸區（照主流剪輯軟體）：剛開窗還沒有片子，是空狀態的〔開啟影片…〕；開了片子它藏起來，
         # Qt 照焦點順序交給時間軸。不設的話 Qt 會落在第一顆能拿焦點的元件——狀態列角落的〔改用四頁籤版面…〕（E-9m）
@@ -539,11 +542,15 @@ class EditorWindow(MainWindow):
             row.addWidget(btn)
         row.addStretch(1)
         self.transcription_tool = self._tool("key", "轉寫與金鑰：" + self.transcription_btn.toolTip(),
-                                             self.open_transcription_settings)
-        self.lookup_tool = self._tool("translate", "即時查譯：" + self.lookup_btn.toolTip(), self.open_lookup)
-        self.guide_tool = self._tool("help", "剪輯器版面介紹：版面、這一版多了什麼、四頁籤的東西在哪、快捷鍵", self.open_guide)
-        self.theme_tool = self._tool("moon", "切換深色／淺色", self.toggle_theme)
+                                             self.open_transcription_settings, text=TOP_TOOL_TEXT["key"])
+        self.lookup_tool = self._tool("translate", "即時查譯：" + self.lookup_btn.toolTip(), self.open_lookup,
+                                      text=TOP_TOOL_TEXT["translate"])
+        self.guide_tool = self._tool("help", "剪輯器版面介紹：版面、這一版多了什麼、四頁籤的東西在哪、快捷鍵", self.open_guide,
+                                     text=TOP_TOOL_TEXT["help"])
+        self.theme_tool = self._tool("moon", "切換深色／淺色", self.toggle_theme, text=TOP_TOOL_TEXT["moon"])
         for btn in (self.transcription_tool, self.lookup_tool, self.guide_tool, self.theme_tool):
+            # E-11g：右上角圖示旁邊加字（林老師：看不懂就不敢按）
+            btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             row.addWidget(btn)
         row.addSpacing(8)
         self.export_button = QPushButton("匯出")
@@ -1245,7 +1252,7 @@ class EditorWindow(MainWindow):
         """〔看素材〕（E-10f）：在來源監看開這個檔（不動主片）。回傳開了沒有。"""
         if self.source_monitor is None:
             self.source_monitor = SourceMonitor(self.player_panel, self)
-            self.source_monitor.setStyleSheet(theme.stylesheet(self._theme))
+            self.source_monitor.setStyleSheet(theme.stylesheet(self._theme, self.font_scale))
         if not self.source_monitor.load(path):
             return False
         self.source_monitor.show()
@@ -1613,6 +1620,17 @@ class EditorWindow(MainWindow):
                     act.triggered.connect(lambda _c=False, n=i: self.preview_zoom_combo.setCurrentIndex(n))
                     self.preview_zoom_actions.append(act)
                 self._sync_zoom_actions()
+                # E-11g：介面字級（標準／大／特大），存設定 qt_font_scale
+                sizes = menu.addMenu("字級")
+                group = QActionGroup(self)
+                self.font_scale_actions = {}
+                for key, label, _factor in designtokens.FONT_SCALES:
+                    act = sizes.addAction(label)
+                    act.setCheckable(True)
+                    act.setChecked(key == self.font_scale)
+                    group.addAction(act)
+                    act.triggered.connect(lambda _c=False, k=key: self.set_font_scale(k))
+                    self.font_scale_actions[key] = act
         self._sync_menus()
 
     def _sync_menus(self):
@@ -1851,7 +1869,8 @@ class EditorWindow(MainWindow):
         self._theme = name if name in ("dark", "light") else "light"
         app = QApplication.instance()
         app.setPalette(theme.palette(self._theme))
-        self.setStyleSheet(theme.stylesheet(self._theme))
+        self.setStyleSheet(theme.stylesheet(self._theme, self.font_scale))
+        self._fit_font_scale()
         if hasattr(self, "_timecode_side"):
             self._fit_timecode()  # 樣式表換了，時間碼的字寬跟著重量
         t = theme.tokens(self._theme)
@@ -1860,7 +1879,7 @@ class EditorWindow(MainWindow):
         if hasattr(self, "ripple_view"):
             self.ripple_view.set_theme(self._theme)
         if getattr(self, "source_monitor", None) is not None:
-            self.source_monitor.setStyleSheet(theme.stylesheet(self._theme))
+            self.source_monitor.setStyleSheet(theme.stylesheet(self._theme, self.font_scale))
         for btn, icon_name in self._icon_buttons:
             if btn is self.export_button:
                 btn.setIcon(icons.icon(icon_name, t["accent.text"], size=16))
@@ -1903,6 +1922,54 @@ class EditorWindow(MainWindow):
             return False
         self.open_guide()
         return True
+
+    @property
+    def font_scale(self):
+        """E-11g：介面字級（standard／large／xlarge）；設定裡不認得的當標準。"""
+        key = self.config_data.get("qt_font_scale", "standard")
+        return key if any(k == key for k, _l, _f in designtokens.FONT_SCALES) else "standard"
+
+    def set_font_scale(self, key):
+        """換字級：整個樣式表重套（字、時間碼的寬度跟著變），寫進設定（關掉時存回 config.json）。回傳套用的字級。"""
+        if not any(k == key for k, _l, _f in designtokens.FONT_SCALES):
+            key = "standard"
+        self.config_data["qt_font_scale"] = key
+        self.apply_editor_theme(self._theme)
+        for k, act in getattr(self, "font_scale_actions", {}).items():
+            act.setChecked(k == key)
+        return key
+
+    def _fit_font_scale(self):
+        """
+        E-11g：字放大了，左邊圖示列與左右兩個面板跟著放寬（照字級倍數），中間預覽讓出來；
+        面板已經比這個寬（使用者拉寬過）就不動。回傳 (圖示列寬, 左側面板寬, 屬性面板寬)。
+        """
+        factor = designtokens.font_scale(self.font_scale)
+        rail_w = int(round(RAIL_WIDTH * factor))
+        if hasattr(self, "rail"):
+            self.rail.setFixedWidth(rail_w)
+        if not hasattr(self, "hsplit"):
+            return rail_w, 0, 0
+        left_w, inspector_w = int(round(LEFT_WIDTH * factor)), int(round(INSPECTOR_WIDTH * factor))
+        sizes = self.hsplit.sizes()
+        if len(sizes) == 3 and sum(sizes) > 0:
+            want_left, want_right = max(sizes[0], left_w), max(sizes[2], inspector_w)
+            extra = (want_left - sizes[0]) + (want_right - sizes[2])
+            if extra:
+                self.hsplit.setSizes([want_left, max(1, sizes[1] - extra), want_right])
+        return rail_w, left_w, inspector_w
+
+    def explain_terms(self):
+        """E-11g：所有元件的提示裡出現術語（代理檔、入點、LUFS、ASS、燒錄…）就補一行白話。回傳補了幾個。"""
+        count = 0
+        for w in [self, *self.findChildren(QWidget)]:
+            tip = w.toolTip()
+            label = w.text() if hasattr(w, "text") and callable(w.text) else ""
+            new = plainterms.annotate(tip, label if isinstance(label, str) else "")
+            if new != tip:
+                w.setToolTip(new)
+                count += 1
+        return count
 
     def toggle_theme(self):
         new = super().toggle_theme()
