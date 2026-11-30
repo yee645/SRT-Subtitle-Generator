@@ -247,6 +247,8 @@ def _palette_colors(view):
         # 主片片段（E-10b）：片段之間用面板底色隔開（看得出切在哪），選取中的那段畫字的主色粗框
         "main_gap": t["bg.panel"],
         "main_sel": t["text.primary"],
+        # 審片標記（E-10c）：尺規上的小旗子，跟剪點（紅）、入出點（強調色）分得開
+        "marker": t["warning"],
     }
 
 
@@ -463,6 +465,8 @@ class TimelineView(QGraphicsView):
         self.main_segments = []     # 主片在畫面軌上的片段 [(開始, 結束)]（E-10b；cutmarks.main_segments）
         self.main_selected = -1
         self.main_items = []
+        self.markers = []           # 審片標記 [{"t", "note"}]（E-10c）
+        self.marker_items = []
         # 修主片片段的頭尾：(第幾段, "start"/"end", 原本的開始, 原本的結束, 按下的秒數)
         self._main_trim = None
         self.playhead = QGraphicsLineItem()
@@ -630,6 +634,46 @@ class TimelineView(QGraphicsView):
             box.setData(0, selected)
             self.scene_.addItem(box)
             self.main_items.append(box)
+
+    def set_markers(self, markers):
+        """換審片標記（E-10c）：尺規上畫小旗子＋往下一條虛線，滑鼠停著看備註。不接滑鼠（點尺規照樣移播放頭）。"""
+        self.markers = [dict(m) for m in (markers or ())]
+        self._build_markers()
+
+    def marker_xs(self):
+        """每個標記畫在場景裡的 x（測試用）。"""
+        return [item.data(0) for item in self.marker_items]
+
+    def _build_markers(self):
+        for item in self.marker_items:
+            self.scene_.removeItem(item)
+        self.marker_items = []
+        pps = self.px_per_sec
+        top = self.row_y["ruler"]
+        color = self.colors["marker"]
+        for i, m in enumerate(self.markers):
+            x = float(m["t"]) * pps
+            path = QPainterPath()
+            path.moveTo(x, top + 2)
+            path.lineTo(x + 7, top + 2)
+            path.lineTo(x + 7, top + 9)
+            path.lineTo(x + 3.5, top + 12)
+            path.lineTo(x, top + 9)
+            path.closeSubpath()
+            flag = QGraphicsPathItem(path)
+            flag.setBrush(QBrush(color))
+            flag.setPen(QPen(Qt.NoPen))
+            flag.setZValue(9)
+            flag.setAcceptedMouseButtons(Qt.NoButton)
+            flag.setData(0, x)
+            flag.setToolTip(f"標記 {i + 1}：{m.get('note') or '（沒有備註）'}")
+            line = QGraphicsLineItem(x, top + 12, x, self.total_h, flag)
+            faint = QColor(color)
+            faint.setAlpha(110)
+            line.setPen(QPen(faint, 1, Qt.DashLine))
+            line.setAcceptedMouseButtons(Qt.NoButton)
+            self.scene_.addItem(flag)
+            self.marker_items.append(flag)
 
     def set_seam_overlaps(self, spans, label=""):
         """
@@ -1440,6 +1484,7 @@ class TimelineView(QGraphicsView):
         self._build_tracks()
         self._build_in_out()
         self._build_main()
+        self._build_markers()
         self.set_position(self.position_ms, follow=False)
 
     def _build_cues(self):
