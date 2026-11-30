@@ -1,0 +1,120 @@
+# -*- coding: utf-8 -*-
+"""
+剪輯器 E-10c：審片標記清單（放在屬性面板的「專案」頁）。
+
+審片時看到要處理的地方按 M 記下來（時間軸尺規上一面小旗子），這裡列出全部標記：
+點一個＝播放頭跳過去；下面那一欄寫備註（按 Enter 或離開那一欄就存）；〔上一個〕〔下一個〕〔刪除〕。
+資料在播放器（`PlayerPanel.markers`，存專案），規則在 `subtitle/playhead.py`。
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+                               QVBoxLayout, QWidget)
+
+from subtitle import playhead
+
+EMPTY_TEXT = "還沒有標記：審片時看到要處理的地方按 M"
+NOTE_PLACEHOLDER = "選一個標記，在這裡寫備註（Enter 存）"
+
+
+def marker_label(index, marker):
+    """清單上的一行：「1　00:00:05.20　備註」（沒有備註就只寫時間）。"""
+    time = playhead.format_timecode(int(round(float(marker["t"]) * 1000)))
+    note = marker.get("note") or ""
+    return f"{index + 1}　{time}" + (f"　{note}" if note else "")
+
+
+class MarkerList(QWidget):
+    def __init__(self, player, parent=None):
+        super().__init__(parent)
+        self.player = player
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        self.empty_label = QLabel(EMPTY_TEXT)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setProperty("secondary", True)  # 次要字色（同剪輯器的 _secondary）
+        col.addWidget(self.empty_label)
+        self.list = QListWidget()
+        self.list.setMaximumHeight(132)
+        # 屬性面板窄：長備註在行尾截成「…」（滑鼠停著看全文），不要冒出橫捲軸
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setTextElideMode(Qt.ElideRight)
+        self.list.setToolTip("點一個標記：播放頭跳過去")
+        col.addWidget(self.list)
+        self.note_edit = QLineEdit()
+        self.note_edit.setPlaceholderText(NOTE_PLACEHOLDER)
+        self.note_edit.setToolTip("這個標記的備註（例如「這句講錯，要剪」）；按 Enter 或離開這一欄就存")
+        col.addWidget(self.note_edit)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.prev_btn = QPushButton("上一個")
+        self.prev_btn.setToolTip("播放頭跳到上一個標記（Ctrl+Shift+M）")
+        self.next_btn = QPushButton("下一個")
+        self.next_btn.setToolTip("播放頭跳到下一個標記（Shift+M）")
+        self.remove_btn = QPushButton("刪除")
+        self.remove_btn.setToolTip("拿掉選取的標記")
+        for btn in (self.prev_btn, self.next_btn, self.remove_btn):
+            row.addWidget(btn)
+        col.addLayout(row)
+        self.list.currentRowChanged.connect(self._on_row)
+        self.list.itemClicked.connect(lambda item: self.player.go_to_marker(self.list.row(item)))
+        self.note_edit.editingFinished.connect(self._save_note)
+        self.prev_btn.clicked.connect(lambda: self.step(-1))
+        self.next_btn.clicked.connect(lambda: self.step(1))
+        self.remove_btn.clicked.connect(self.remove_current)
+        player.markersChanged.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self):
+        """照播放器的標記重排清單（選取盡量留在同一個時間）。"""
+        markers = self.player.markers
+        current = self.list.currentRow()
+        keep_t = None
+        if 0 <= current < self.list.count():
+            keep_t = self.list.item(current).data(Qt.UserRole)
+        self.list.blockSignals(True)
+        self.list.clear()
+        for i, m in enumerate(markers):
+            item = QListWidgetItem(marker_label(i, m))
+            item.setData(Qt.UserRole, m["t"])
+            item.setToolTip(m.get("note") or "（沒有備註）")
+            self.list.addItem(item)
+        row = playhead.marker_index_near(markers, keep_t) if keep_t is not None else -1
+        self.list.setCurrentRow(row)
+        self.list.blockSignals(False)
+        empty = not markers
+        self.empty_label.setVisible(empty)
+        self.list.setVisible(not empty)
+        self._on_row(row)
+
+    def _on_row(self, row):
+        markers = self.player.markers
+        has = 0 <= row < len(markers)
+        self.note_edit.setEnabled(has)
+        self.note_edit.setText(markers[row]["note"] if has else "")
+        self.remove_btn.setEnabled(has)
+        self.prev_btn.setEnabled(bool(markers))
+        self.next_btn.setEnabled(bool(markers))
+
+    def select(self, index):
+        """選第 index 個標記（-1＝取消），不移動播放頭。"""
+        self.list.setCurrentRow(index if 0 <= index < self.list.count() else -1)
+
+    def _save_note(self):
+        row = self.list.currentRow()
+        if 0 <= row < len(self.player.markers):
+            self.player.set_marker_note(row, self.note_edit.text())
+
+    def step(self, direction):
+        """跳到上一個／下一個標記並選它，回傳第幾個（沒有了 -1）。"""
+        index = self.player.step_marker(direction)
+        if index >= 0:
+            self.select(index)
+        return index
+
+    def remove_current(self):
+        row = self.list.currentRow()
+        if self.player.remove_marker(row):
+            self.select(min(row, len(self.player.markers) - 1))

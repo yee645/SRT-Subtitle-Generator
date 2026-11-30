@@ -19,6 +19,7 @@
 * `bin`：剪輯器版面的素材庫清單（E-8a，檔案位置的清單）。**選填、不升版本**：舊一點的程式只讀它認得的
   項目，看到 `bin` 照樣打得開（只是沒有素材庫）；沒有 `bin` 的檔＝素材庫是空的。升版本反而會讓已經發出去
   的程式拒開新存的檔。
+* `markers`：審片標記（E-10c，`[{"t": 秒, "note": 備註}, …]`）。同 `bin`：選填、不升版本；沒有標記就不寫。
 
 **路徑**：每個檔案記兩種——相對於專案檔的位置（整個資料夾搬走、換電腦還開得起來）與絕對路徑。
 讀的時候先找相對的、再找絕對的；兩個都找不到的不算錯，列在 `missing` 讓介面說清楚（使用者可能
@@ -40,7 +41,7 @@ import math
 import os
 import tempfile
 
-from . import assemble, cutmarks, exporter, mediabin, picture
+from . import assemble, cutmarks, exporter, mediabin, picture, playhead
 
 FORMAT = "srt-subtitle-generator-project"
 VERSION = 2
@@ -201,6 +202,24 @@ def _manual_cuts(manual):
     return [[s, e] for s, e in cutmarks.normalize_manual(spans)]
 
 
+def _markers(markers):
+    """審片標記（E-10c）：[{"t": 秒, "note": 備註}, …]；整理成排序、去重過的清單。"""
+    if not isinstance(markers, (list, tuple)):
+        raise ProjectError("審片標記要是清單")
+    items = []
+    for at, item in enumerate(markers, 1):
+        if not isinstance(item, dict) or "t" not in item or set(item) - {"t", "note"}:
+            raise ProjectError(f"第 {at} 個審片標記要是 {{\"t\": 秒, \"note\": 備註}}")
+        t = _finite(item["t"], f"第 {at} 個審片標記的時間")
+        if t < 0:
+            raise ProjectError(f"第 {at} 個審片標記的時間不能是負的（{t:g}）")
+        note = item.get("note", "")
+        if not isinstance(note, str):
+            raise ProjectError(f"第 {at} 個審片標記的備註要是文字")
+        items.append({"t": t, "note": note})
+    return playhead.normalize_markers(items)
+
+
 def _seam(seam):
     if not isinstance(seam, dict):
         raise ProjectError("接縫要是 dict")
@@ -241,11 +260,14 @@ def _bin(paths):
     return out
 
 
+OPTIONAL_KEYS = {"markers"}  # 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記
+
+
 def normalize_state(state) -> dict:
     """檢查一份專案狀態，回傳整理過的新 dict（缺的補預設）；不合理就拋 ProjectError。"""
     if not isinstance(state, dict):
         raise ProjectError("專案內容要是 dict")
-    unknown = sorted(set(state) - set(new_state()))
+    unknown = sorted(set(state) - set(new_state()) - OPTIONAL_KEYS)
     if unknown:
         raise ProjectError(f"專案裡有不認得的項目：{'、'.join(unknown)}")
     out = new_state()
@@ -264,6 +286,9 @@ def normalize_state(state) -> dict:
     out["seam"] = _seam(state.get("seam") or DEFAULT_SEAM)
     out["style"] = _style(state.get("style") if state.get("style") is not None else {})
     out["bin"] = _bin(state.get("bin") if state.get("bin") is not None else [])
+    markers = _markers(state.get("markers") or [])
+    if markers:  # 選填（E-10c）：沒有審片標記就不寫，舊專案與舊程式都照舊
+        out["markers"] = markers
     if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"]) and not out["media"]:
         raise ProjectError("有素材軌或畫面調整，卻沒有主片")
     return out
@@ -320,6 +345,7 @@ def to_document(state, project_path) -> dict:
         "seam": state["seam"],
         "style": state["style"],
         "bin": [_portable(path, base) for path in state["bin"]],
+        **({"markers": state["markers"]} if state.get("markers") else {}),
     }
 
 
@@ -377,6 +403,7 @@ def from_document(doc, project_path):
         "cuts": doc.get("cuts") or {},
         "seam": doc.get("seam") or DEFAULT_SEAM,
         "style": doc.get("style") if doc.get("style") is not None else {},
+        "markers": doc.get("markers") or [],
     }
     # 素材庫排在最後找：找不到的列在主片、字幕、素材軌後面（素材庫找不到的只是不放進素材庫）
     state["bin"] = [_resolve(entry, base, f"素材庫第 {i} 個", missing) for i, entry in enumerate(stored_bin, 1)]

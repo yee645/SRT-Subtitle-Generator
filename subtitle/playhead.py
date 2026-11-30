@@ -68,3 +68,91 @@ def next_rate(rate, playing):
 def rewind(ms, step_ms=J_STEP_MS):
     """J：倒退 step_ms，不出片頭。"""
     return max(0, int(ms) - int(step_ms))
+
+
+# ===== 剪輯器 E-10c：審片標記（M 加標記、上一個／下一個、備註） =====
+#
+# 標記是 {"t": 秒, "note": 備註}，依時間排序。審片時看到要處理的地方按 M 記下來，之後一個一個跳過去改。
+
+MARKER_GAP = 0.05      # 兩個標記相距不到這麼多秒算同一個（同一個地方按兩次 M 不會疊兩個）
+MARKER_NOTE_MAX = 200  # 備註最多幾個字（一行話；太長的截掉）
+
+
+def clean_note(note):
+    """備註整理成一行：換行與連續空白併成一個空白、去頭尾空白、最多 MARKER_NOTE_MAX 個字。"""
+    return " ".join(str(note or "").split())[:MARKER_NOTE_MAX]
+
+
+def normalize_markers(markers, duration=None):
+    """
+    標記整理好：依時間排序、時間夾在 0～片長（duration 省略或 0＝不夾片尾）、三位小數、備註整理成一行；
+    相距不到 MARKER_GAP 秒的併成一個（留有備註的那個）。回傳新清單。
+    """
+    items = []
+    for m in markers or ():
+        t = max(float(m["t"]), 0.0)
+        if duration:
+            t = min(t, float(duration))
+        items.append({"t": round(t, 3), "note": clean_note(m.get("note", ""))})
+    items.sort(key=lambda m: m["t"])
+    out = []
+    for m in items:
+        if out and m["t"] - out[-1]["t"] < MARKER_GAP:
+            if m["note"] and not out[-1]["note"]:
+                out[-1]["note"] = m["note"]
+            continue
+        out.append(m)
+    return out
+
+
+def marker_index_near(markers, seconds, gap=MARKER_GAP):
+    """第 seconds 秒附近（不到 gap 秒）的標記是第幾個；沒有回傳 -1。"""
+    t = float(seconds)
+    for i, m in enumerate(markers or ()):
+        if abs(m["t"] - t) < gap:
+            return i
+    return -1
+
+
+def add_marker(markers, seconds, note="", duration=None):
+    """
+    在 seconds 加一個標記，回傳 (新清單, 它是第幾個)。那裡已經有標記就不重複加（給了備註才換上新的）。
+    """
+    markers = normalize_markers(markers, duration)
+    at = marker_index_near(markers, seconds)
+    if at >= 0:
+        if clean_note(note):
+            markers[at]["note"] = clean_note(note)
+        return markers, at
+    t = max(float(seconds), 0.0)
+    if duration:
+        t = min(t, float(duration))
+    new = normalize_markers(markers + [{"t": t, "note": note}], duration)
+    return new, marker_index_near(new, round(t, 3))
+
+
+def remove_marker(markers, index):
+    """拿掉第 index 個標記，回傳新清單（index 超出範圍就原樣）。"""
+    return [dict(m) for i, m in enumerate(markers or ()) if i != index]
+
+
+def set_marker_note(markers, index, note):
+    """改第 index 個標記的備註，回傳新清單。"""
+    return [dict(m, note=clean_note(note)) if i == index else dict(m) for i, m in enumerate(markers or ())]
+
+
+def next_marker(markers, seconds, gap=MARKER_GAP):
+    """seconds 之後（超過 gap 秒）的第一個標記是第幾個；沒有回傳 -1。"""
+    for i, m in enumerate(markers or ()):
+        if m["t"] > float(seconds) + gap:
+            return i
+    return -1
+
+
+def prev_marker(markers, seconds, gap=MARKER_GAP):
+    """seconds 之前（早於 gap 秒以上）的最後一個標記是第幾個；沒有回傳 -1。"""
+    found = -1
+    for i, m in enumerate(markers or ()):
+        if m["t"] < float(seconds) - gap:
+            found = i
+    return found

@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from gui_qt import icons, theme
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
+from gui_qt.marker_list import MarkerList
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
 from gui_qt.flow_layout import flow_grid, flow_tree
@@ -61,7 +62,9 @@ KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",)
         "export": ("Ctrl+E",), "save_project": ("Ctrl+Shift+S",),
         # E-10a：人工剪掉一段（Premiere／剪映的入出點）：I 入點、O 出點、X 剪掉、Shift+X 恢復、Alt+X 清掉入出點
         "mark_in": ("I",), "mark_out": ("O",), "cut_range": ("X",), "restore_range": ("Shift+X",),
-        "clear_in_out": ("Alt+X",)}
+        "clear_in_out": ("Alt+X",),
+        # E-10c：審片標記（Premiere 的 M；下一個／上一個標記）
+        "add_marker": ("M",), "next_marker": ("Shift+M",), "prev_marker": ("Ctrl+Shift+M",)}
 # 選單列（E-6b）：(選單, [(項目, 目標, 快捷鍵提示) 或 None＝分隔線])。目標是元件路徑（按了＝按那顆，能不能按也照它）
 # 或 "@方法名稱"。快捷鍵只寫在選單上給人看，真正的按鍵在 _install_shortcuts（同一組鍵註冊兩次 Qt 會兩個都不觸發）。
 MENUS = (
@@ -75,6 +78,8 @@ MENUS = (
               ("標入點", "@mark:in", "I"), ("標出點", "@mark:out", "O"), ("剪掉入點到出點", "@mark:cut", "X"),
               ("恢復入點到出點", "@mark:restore", "Shift+X"), ("清掉入出點", "@mark:clear", "Alt+X"),
               ("清掉全部手動剪點", "@mark:clear_cuts", ""), None,
+              ("加審片標記", "@add_marker", "M"), ("下一個標記", "@step_marker:1", "Shift+M"),
+              ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
               ("尋找取代", "@_find", "Ctrl+F"))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
               ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
@@ -171,6 +176,7 @@ FEATURE_MAP = (
     ("素材屬性：音量、循環、講話時壓低、配樂設定", "player_panel.volume_spin", "inspector"),
     ("素材屬性：位置、帶聲音", "player_panel.position_combo", "inspector"),
     ("疊加素材的畫面調整（E-8d 攤在屬性面板）", "overlay_picture", "inspector"),
+    ("審片標記清單（E-10c，新功能：M 加、Shift+M／Ctrl+Shift+M 跳、寫備註）", "marker_list", "inspector"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),
     ("字幕的文字（逐句校對的編輯框，E-3a 搬到屬性面板）", "cue_panel.editor", "inspector"),
     ("字幕的開始／結束時間（E-3a；原本只能在時間軸上拖）", "cue_start_spin", "inspector"),
@@ -810,6 +816,10 @@ class EditorWindow(MainWindow):
         seam.addWidget(p.seam_spin)
         col.addLayout(seam)
         col.addWidget(p.cut_reset_btn)
+        # E-10c：審片標記（M 加、Shift+M／Ctrl+Shift+M 跳下一個／上一個、寫備註）
+        col.addWidget(_title("審片標記", "sectionTitle"))
+        self.marker_list = MarkerList(p)
+        col.addWidget(self.marker_list)
         col.addWidget(_title("疊加與音樂", "sectionTitle"))
         p.track_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         col.addWidget(_secondary(p.track_label))
@@ -1310,7 +1320,9 @@ class EditorWindow(MainWindow):
                    "save_project": p.save_project_btn.click,
                    "mark_in": lambda: self.mark("in"), "mark_out": lambda: self.mark("out"),
                    "cut_range": lambda: self.mark("cut"), "restore_range": lambda: self.mark("restore"),
-                   "clear_in_out": lambda: self.mark("clear")}
+                   "clear_in_out": lambda: self.mark("clear"),
+                   "add_marker": self.add_marker, "next_marker": lambda: self.step_marker(1),
+                   "prev_marker": lambda: self.step_marker(-1)}
         self.key_shortcuts = {}
         for name, keys in KEYS.items():
             for key in keys:
@@ -1526,6 +1538,32 @@ class EditorWindow(MainWindow):
         self.statusBar().showMessage(
             f"{verb} {self._tc(span[0])}～{self._tc(span[1])}（{span[1] - span[0]:.2f} 秒；Ctrl+Z 可以復原）", 5000)
         return True
+
+    def add_marker(self):
+        """M：在播放頭加審片標記，選它（屬性面板回到專案頁，可以直接寫備註）。回傳第幾個；沒開影片 -1。"""
+        p = self.player_panel
+        if not p.media_path or p.timeline.duration <= 0:
+            self.statusBar().showMessage("先開影片，才能加審片標記", 3000)
+            return -1
+        index = p.add_marker()
+        self.marker_list.select(index)
+        self.statusBar().showMessage(f"加了標記 {index + 1}（{self._tc(p.markers[index]['t'])}；在屬性面板的「審片標記」"
+                                     "寫備註，Shift+M 跳下一個）", 5000)
+        return index
+
+    def step_marker(self, direction):
+        """Shift+M／Ctrl+Shift+M：跳到下一個／上一個標記。回傳第幾個；沒有了 -1（狀態列講）。"""
+        direction = int(direction)
+        index = self.marker_list.step(direction)
+        p = self.player_panel
+        if index < 0:
+            word = "下一個" if direction > 0 else "上一個"
+            self.statusBar().showMessage(f"沒有{word}標記了" if p.markers else "還沒有標記：按 M 加", 3000)
+            return -1
+        note = p.markers[index]["note"]
+        self.statusBar().showMessage(f"標記 {index + 1}／{len(p.markers)}：{self._tc(p.markers[index]['t'])}"
+                                     + (f"　{note}" if note else ""), 5000)
+        return index
 
     @staticmethod
     def _tc(seconds):

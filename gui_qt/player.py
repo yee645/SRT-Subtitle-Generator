@@ -96,7 +96,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import mediabin
-from subtitle import cueedit, cutmarks, picture
+from subtitle import cueedit, cutmarks, picture, playhead
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
 from subtitle.cuetime import CueIndex
@@ -238,6 +238,7 @@ class PlayerPanel(QWidget):
     # 字幕清單換了或改過（載入、拖時間、改文字、復原）：逐句校對的清單照這個重畫
     cuesChanged = Signal()
     inOutChanged = Signal()  # 入點或出點變了（E-10a；剪輯器的狀態跟著更新）
+    markersChanged = Signal()  # 審片標記變了（E-10c；剪輯器的標記清單跟著重排）
     styleApplied = Signal()  # 開專案換了字幕樣式（樣式的小視窗開著就跟著換）
     cuesGenerated = Signal(str)  # 「生成字幕」套用完：一句話說生成了什麼（逐句校對寫在下面）
     # 資訊列裡「專案」「影片」「字幕」之間的分隔：四頁籤放在底下一整行，用全形空白；剪輯器放在窄的屬性面板，
@@ -257,6 +258,7 @@ class PlayerPanel(QWidget):
         self.mark_in = self.mark_out = None  # 入點、出點（秒；None＝沒標）
         self.main_splits = []  # E-10b：主片在畫面軌上的切點（秒），片段＝手動剪點以外再照切點切開
         self._main_select = None  # 下次重算片段時要選哪一段（None＝照舊）
+        self.markers = []  # E-10c：審片標記 [{"t": 秒, "note": 備註}]（playhead.normalize_markers）
         self._index = CueIndex([])
         self._subtitle_path = ""
         self._shown = ("", None, 1.0)  # 疊加層目前畫的是什麼：(文字, 片段, 縮放)
@@ -601,6 +603,7 @@ class PlayerPanel(QWidget):
         self.main_splits = []
         self.history.forget("cuts")
         self.clear_in_out()
+        self._set_markers([])  # 標記是上一支的時間
 
     def set_cues(self, cues, source=""):
         """換一份字幕；畫面上的那句與時間軸上的字幕塊立刻跟著更新。"""
@@ -1251,6 +1254,52 @@ class PlayerPanel(QWidget):
         self._main_select = -1
         self.refresh_cut_marks()
 
+    # ---- 審片標記（E-10c）：M 加標記、上一個／下一個、備註 -------------------
+
+    def _set_markers(self, markers):
+        self.markers = playhead.normalize_markers(markers, self.media_duration() or None)
+        self.timeline.set_markers(self.markers)
+        self.markersChanged.emit()
+        self._refresh_info()  # 標記算專案的變更
+
+    def add_marker(self, seconds=None, note=""):
+        """在播放頭（或 seconds）加一個審片標記，回傳它是第幾個；沒開影片回傳 -1。那裡已經有就不重複加。"""
+        if not self.media_path:
+            return -1
+        t = self.player.position() / 1000.0 if seconds is None else float(seconds)
+        markers, index = playhead.add_marker(self.markers, t, note, self.media_duration() or None)
+        self._set_markers(markers)
+        return index
+
+    def remove_marker(self, index):
+        """拿掉第 index 個標記，回傳有沒有拿掉。"""
+        if not 0 <= index < len(self.markers):
+            return False
+        self._set_markers(playhead.remove_marker(self.markers, index))
+        return True
+
+    def set_marker_note(self, index, note):
+        """改第 index 個標記的備註。"""
+        if 0 <= index < len(self.markers) and playhead.clean_note(note) != self.markers[index]["note"]:
+            self._set_markers(playhead.set_marker_note(self.markers, index, note))
+
+    def go_to_marker(self, index):
+        """播放頭跳到第 index 個標記，回傳有沒有跳。"""
+        if not 0 <= index < len(self.markers):
+            return False
+        ms = int(round(self.markers[index]["t"] * 1000))
+        self.player.setPosition(ms)
+        self.timeline.set_position(ms)
+        return True
+
+    def step_marker(self, direction):
+        """跳到下一個（direction > 0）或上一個標記，回傳跳到第幾個；沒有了回傳 -1。"""
+        t = self.player.position() / 1000.0
+        index = (playhead.next_marker if direction > 0 else playhead.prev_marker)(self.markers, t)
+        if index >= 0:
+            self.go_to_marker(index)
+        return index
+
     # ---- 主片在畫面軌切成片段（E-10b）：Ctrl+B 切、點選、Delete 刪整段、拖邊修剪 -------------
 
     def main_segments(self):
@@ -1352,6 +1401,7 @@ class PlayerPanel(QWidget):
             "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3)},
             "style": clean_style(self._style),
             "bin": list(self.bin_paths),
+            **({"markers": [dict(m) for m in self.markers]} if self.markers else {}),
         }
 
     def _normalized_project(self):
@@ -1372,7 +1422,7 @@ class PlayerPanel(QWidget):
             return False
         return bool(self.tracks["overlays"] or self.tracks["music"] or self.main_adjust
                     or any(self.cut_overrides.values()) or self.manual_cuts
-                    or self.main_splits)
+                    or self.main_splits or self.markers)
 
     def save_project(self, path=None):
         """
@@ -1458,6 +1508,7 @@ class PlayerPanel(QWidget):
         self.cut_overrides = copy.deepcopy(state["cuts"]["overrides"])
         self.manual_cuts = cutmarks.normalize_manual(state["cuts"].get("manual") or [])
         self.main_splits = cutmarks.normalize_splits(state["cuts"].get("splits") or [])
+        self._set_markers(state.get("markers") or [])
         seam = state["seam"]
         # 專案的轉場可以比選單給的長（最多 assemble.MAX_TRANSITION）：放得下才不會悄悄被改短
         self.seam_spin.setMaximum(max(self.seam_spin.maximum(), seam["duration"]))
