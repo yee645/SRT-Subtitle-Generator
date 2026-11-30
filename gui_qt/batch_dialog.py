@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import pipeline
+from subtitle import netpolicy, pipeline
 from subtitle.burner import ffmpeg_available
 from subtitle.errors import describe_exception
 from subtitle.transcriber import LANGUAGE_LABELS
@@ -265,7 +265,10 @@ class BatchDialog(QDialog):
         plan = pipeline.generation_plan(config, self.mode())
         busy = self.worker.busy
         lines = []
-        if plan["api"]:
+        blocked = netpolicy.blocked_reason("transcribe_api", self.config_data) if plan["api"] else ""
+        if blocked:  # E-11h1：只限本機
+            lines.append(blocked)
+        elif plan["api"]:
             lines.append(self.send_text(plan))
             if not plan["has_key"]:
                 lines.append(NO_KEY)
@@ -332,6 +335,9 @@ class BatchDialog(QDialog):
                                     + "、".join(os.path.basename(p) for p in lacking))
         plan = pipeline.generation_plan(config, mode)
         if plan["api"]:
+            blocked = netpolicy.blocked_reason("transcribe_api", self.config_data)
+            if blocked:  # E-11h1：只限本機——寧可不跑、不可誤送
+                return self._refuse(blocked)
             if not plan["has_key"]:
                 return self._refuse(NO_KEY)
             if not self._ask_send(self.send_text(plan)):

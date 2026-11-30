@@ -194,6 +194,7 @@ QStatusBar::item {{ border: none; }}
 QMenu {{ background: {t['bg.raised']}; border: 1px solid {t['border']}; padding: 4px; }}
 QMenu::item {{ padding: 5px 18px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {t['accent.soft']}; }}
+QMenu::item:disabled {{ color: {t['text.muted']}; }}
 #ffmpegBanner, #updateBanner {{ background: {t['warning.bg']}; }}
 #ffmpegBanner QLabel, #updateBanner QLabel {{ color: {t['warning']}; }}
 """

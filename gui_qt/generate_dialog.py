@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import pipeline
+from subtitle import netpolicy, pipeline
 from subtitle.errors import describe_exception
 from subtitle.transcriber import LANGUAGE_LABELS
 
@@ -200,7 +200,10 @@ class GenerateDialog(QDialog):
             self.transcript_note.setText("影片旁放一個同名的 .txt，打開這裡就會自動帶入。")
 
         lines = []
-        if plan["api"]:
+        blocked = netpolicy.blocked_reason("transcribe_api", self.player._config) if plan["api"] else ""
+        if blocked:  # E-11h1：只限本機
+            lines.append(blocked + "要在這台電腦上辨識，到〔轉寫設定…〕取消「改用 OpenAI API」。")
+        elif plan["api"]:
             what = "、".join(plan["sends"])
             lines.append(f"用 OpenAI 轉寫：會把{what}送到 OpenAI，OpenAI 照用量收費。"
                          "檔名、字幕與其他檔案都不會送。")
@@ -214,7 +217,7 @@ class GenerateDialog(QDialog):
         lines.append(here(self, "斷句照②「字幕樣式…」裡的斷句設定。模型、提示詞與金鑰照〔轉寫設定…〕（主視窗右上角的〔轉寫與金鑰…〕是同一份）。"))
         self.notice.setText("\n".join(lines))
 
-        ready = bool(self.player.media_path) and (plan["has_key"] or not plan["api"])
+        ready = bool(self.player.media_path) and (plan["has_key"] or not plan["api"]) and not blocked
         if align and not self.transcript_edit.toPlainText().strip():
             ready = False
         self.start_btn.setEnabled(ready and not busy)
@@ -229,6 +232,9 @@ class GenerateDialog(QDialog):
         """開始生成（背景跑）。回傳是否開始了。"""
         if not self.start_btn.isEnabled():  # 跑的時候（含取消後還在收尾）、條件不夠時都是灰的
             return False
+        if pipeline.generation_plan(self.config(), self.mode())["api"] and \
+                netpolicy.blocked_reason("transcribe_api", self.player._config):
+            return False  # E-11h1：只限本機（按鈕狀態沒來得及更新也照樣擋）
         if not self.player.maybe_discard():  # 有還沒存的修改：先問
             self.status.setText("沒有開始：目前的字幕還有沒存的修改。")
             return False
