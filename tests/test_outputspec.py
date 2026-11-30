@@ -63,6 +63,8 @@ check("橫的 1920x1080 → 1280x720", os_.output_size(1920, 1080, r720) == (128
 check("直的 1080x1920 → 720x1280（短邊是寬）", os_.output_size(1080, 1920, r720) == (720, 1280))
 check("比目標小：不放大", os_.output_size(640, 360, {"resolution": "1080p"}) == (640, 360))
 check("取偶數", os_.output_size(1366, 768, r720) == (1280, 720) and os_.output_size(721, 1001, r720)[0] % 2 == 0)
+check("高是奇數：取偶數", os_.output_size(1001, 721, {"resolution": "1080p"}) == (1000, 720),
+      str(os_.output_size(1001, 721, {"resolution": "1080p"})))
 check("原尺寸：照原片", os_.output_size(1918, 1080, {}) == (1918, 1080))
 check("不知道原尺寸：None", os_.output_size(0, 1080, r720) is None)
 
@@ -91,7 +93,7 @@ if shutil.which("ffmpeg"):
 
     spec = {"resolution": "720p", "fps": "30", "quality": "small", "audio": "128"}
     for name, size, want in (("wide.mp4", "1920x1080", (1280, 720)), ("tall.mp4", "1080x1920", (720, 1280)),
-                             ("small.mp4", "640x360", (640, 360))):
+                             ("small.mp4", "640x360", (640, 360)), ("smalltall.mp4", "540x960", (540, 960))):
         src = make(name, size)
         out = os.path.join(tmp, "out_" + name)
         result = assemble.render({"main": [{"path": src, "in": 0, "out": 1.5}]}, out, spec=spec)

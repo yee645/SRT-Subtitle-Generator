@@ -94,6 +94,8 @@ else:
     check("設定壞掉：用預設、講照原片", p.output_spec() == {"resolution": "source", "fps": "source",
                                                 "quality": "standard", "audio": "192"}
           and "照原片" in p.spec_label.text(), str(p.output_spec()))
+    check("設定壞掉：四個選單都有選到東西（不是空白）", all(b.currentIndex() >= 0 for b in p.spec_boxes.values()),
+          str([b.currentIndex() for b in p.spec_boxes.values()]))
     p.spec_boxes["resolution"].setCurrentIndex(p.spec_boxes["resolution"].findData("720p"))
     p.spec_boxes["fps"].setCurrentIndex(p.spec_boxes["fps"].findData("30"))
     check("改了：寫回設定、下面一行跟著變", cfg["qt_output_spec"]["resolution"] == "720p"
