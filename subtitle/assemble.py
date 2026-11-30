@@ -40,7 +40,7 @@ import os
 import subprocess
 from typing import Callable, Optional
 
-from . import burner, picture
+from . import burner, outputspec, picture
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff")
 SAMPLE_RATE = 48000
@@ -260,7 +260,7 @@ def _fmt(value):
 
 def build_command(timeline: dict, output_path: str, media: dict,
                   canvas: Optional[tuple] = None, duck: Optional[dict] = None,
-                  burn: Optional[str] = None) -> list:
+                  burn: Optional[str] = None, spec: Optional[dict] = None) -> list:
     """
     組出 ffmpeg 指令。timeline 要先 normalize。
 
@@ -268,7 +268,8 @@ def build_command(timeline: dict, output_path: str, media: dict,
     （圖片看副檔名）。canvas：(寬, 高, fps)，時間軸沒指定的部分用它補（render 會拿主軌
     第一段量到的值）；兩邊都沒有就用 1920x1080、30fps。duck：閃避的 {"threshold", "ratio"}，
     省略用 DEFAULT_DUCK。burn（E-11a）：疊加都疊好之後再套在畫面上的濾鏡（燒字幕的 `ass='…'`），
-    在片頭片尾淡入淡出之前——淡出時字幕跟畫面一起暗。
+    在片頭片尾淡入淡出之前——淡出時字幕跟畫面一起暗。spec（E-11f）：輸出規格（`outputspec`）——縮放與幀率
+    放在最後（字幕、淡出都照原尺寸做完再縮）、CRF 與聲音位元率；省略＝照現在（CRF 20、192k、原尺寸）。
     """
     duck = dict(DEFAULT_DUCK, **(duck or {}))
     cw, ch, cfps = canvas or (None, None, None)
@@ -423,11 +424,15 @@ def build_command(timeline: dict, output_path: str, media: dict,
         filters.append(f"[{audio_label}]" + ",".join(fades_a) + "[afade]")
         video, audio_label = "vfade", "afade"
 
+    final = outputspec.video_filter(spec)
+    if final:
+        filters.append(f"[{video}]{final}[vspec]")
+        video = "vspec"
     return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"] + inputs
             + ["-filter_complex", ";".join(filters),
                "-map", f"[{video}]", "-map", f"[{audio_label}]",
-               "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-               "-c:a", "aac", "-b:a", "192k", "-t", _fmt(total),
+               *outputspec.video_args(spec), "-pix_fmt", "yuv420p",
+               *outputspec.audio_args(spec), "-t", _fmt(total),
                "-progress", "pipe:1", output_path])
 
 
@@ -1006,11 +1011,12 @@ def duck_settings(timeline: dict, media: dict, config: Optional[dict] = None) ->
 
 def render(timeline: dict, output_path: str,
            progress_cb: Optional[Callable[[float, str], None]] = None,
-           config: Optional[dict] = None, burn_cues=None, burn_style: Optional[dict] = None) -> dict:
+           config: Optional[dict] = None, burn_cues=None, burn_style: Optional[dict] = None,
+           spec: Optional[dict] = None) -> dict:
     """
     照時間軸輸出一支影片。回傳 {"output", "duration", "width", "height", "fps"}。
     config：完整設定（只用到 ducking）。burn_cues（E-11a）：照剪後時間對齊好的字幕，照 burn_style
-    燒進畫面（同一次編碼）；None 或空的照舊不燒。
+    燒進畫面（同一次編碼）；None 或空的照舊不燒。spec（E-11f）：輸出規格（`outputspec`），省略照現在。
 
     素材不存在、輸出蓋到任何一個素材、ffmpeg 失敗 → 拋錯（AssembleError／RuntimeError）。
     先寫到同資料夾的暫存檔，成功才換名：失敗或中途停下（progress_cb 拋例外，例如使用者
@@ -1032,14 +1038,14 @@ def render(timeline: dict, output_path: str,
         canvas = picture.output_size(timeline["main"][0]["adjust"], first["width"], first["height"]) + (canvas[2],)
     duck = duck_settings(timeline, media, config) if any(m["duck"] for m in timeline["music"]) else None
     with burner.burn_filter(burn_cues, burn_style, output_path) as burn:
-        return _run_render(timeline, output_path, progress_cb, media, canvas, duck, burn)
+        return _run_render(timeline, output_path, progress_cb, media, canvas, duck, burn, spec)
 
 
-def _run_render(timeline, output_path, progress_cb, media, canvas, duck, burn):
+def _run_render(timeline, output_path, progress_cb, media, canvas, duck, burn, spec=None):
     """render 的後半：組指令、跑 ffmpeg、成功才把暫存檔換名（burn 是燒字幕的濾鏡，暫存 ASS 由 render 管）。"""
     root, ext = os.path.splitext(output_path)
     temp = f"{root}.tmp-{os.getpid()}{ext or '.mp4'}"
-    command = build_command(timeline, temp, media, canvas, duck, burn)
+    command = build_command(timeline, temp, media, canvas, duck, burn, spec)
     total = main_duration(timeline)
     if progress_cb:
         progress_cb(0.0, "正在組合時間軸…" if not burn else "正在組合時間軸、燒進字幕…")
@@ -1080,8 +1086,9 @@ def _run_render(timeline, output_path, progress_cb, media, canvas, duck, burn):
         progress_cb(1.0, "組合完成")
     width = timeline["width"] or canvas[0] or 1920
     height = timeline["height"] or canvas[1] or 1080
-    return {"output": output_path, "duration": total, "width": width - width % 2,
-            "height": height - height % 2, "fps": timeline["fps"] or canvas[2] or 30.0}
+    width, height = outputspec.output_size(width - width % 2, height - height % 2, spec)  # E-11f：照規格縮過的
+    fps = outputspec.FRAME_FPS.get(outputspec.normalize(spec)["fps"]) or timeline["fps"] or canvas[2] or 30.0
+    return {"output": output_path, "duration": total, "width": width, "height": height, "fps": fps}
 
 
 def _remove(path: str) -> None:

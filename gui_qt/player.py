@@ -98,7 +98,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin
-from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, markexport, picture, playhead, shorts
+from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
@@ -428,6 +428,19 @@ class PlayerPanel(QWidget):
         self.burn_box.setToolTip(BURN_TIP)
         self.burn_box.setChecked(bool(self._config.get("qt_burn_cuts", False)))
         self.burn_box.toggled.connect(self._on_burn_toggled)
+        # E-11f：輸出規格（解析度、幀率、品質、聲音）：〔照剪點輸出〕〔輸出多軌〕切片籃橫式都看它；存設定 qt_output_spec
+        spec = outputspec.normalize(self._config.get("qt_output_spec"))
+        self.spec_boxes = {}
+        for field, choices in outputspec.FIELDS.items():
+            box = QComboBox()
+            for key, label, _value in choices:
+                box.addItem(label, key)
+            box.setCurrentIndex(box.findData(spec[field]))
+            box.setToolTip(SPEC_TIPS[field])
+            box.currentIndexChanged.connect(lambda _i: self._on_spec_changed())
+            self.spec_boxes[field] = box
+        self.spec_label = QLabel(outputspec.summary(spec))
+        self.spec_label.setProperty("secondary", True)
         self.exporter = CutExporter(self)
         self.basket_exporter = BasketExporter(self)  # E-11e1
         self.basket_exporter.progress.connect(self._on_basket_progress)
@@ -843,8 +856,9 @@ class PlayerPanel(QWidget):
             plan = cutmarks.export_plan(self.cut_plan["marks"] if self.cut_plan else [], self.media_duration(), self.cues,
                                         self.segment_order, self.main_splits)
             transition = self.seam_transition()
-            if transition or self.main_adjust:
-                # 接縫有轉場或調過畫面：改用多軌的輸出（xfade、畫面濾鏡），字幕照同一套時間對齊
+            if transition or self.main_adjust or not outputspec.is_default(self.output_spec()):
+                # 接縫有轉場、調過畫面、或輸出規格不是照原片（E-11f）：改用多軌的輸出（xfade、畫面濾鏡、縮放），
+                # 字幕照同一套時間對齊
                 keep = assemble_mod.usable_keep(plan["keep"])
                 main = {"main": [self._main_clip()]}
                 seams = assemble_mod.seam_durations(main, keep, transition)
@@ -862,7 +876,7 @@ class PlayerPanel(QWidget):
                 return False
         self.autosave_now()  # 輸出要跑一陣子：先存一份，中途當掉也不會丟
         self.cut_label.setText(f"正在輸出 {os.path.basename(output_path)}…")
-        self.exporter.start(media, plan, output_path, self.burn_style())
+        self.exporter.start(media, plan, output_path, self.burn_style(), self.output_spec())
         self._update_export_button()
         return True
 
@@ -1272,7 +1286,8 @@ class PlayerPanel(QWidget):
                 return False
         self.autosave_now()  # 同照剪點輸出
         self.track_label.setText(f"正在輸出 {os.path.basename(output_path)}…")
-        self.track_exporter.start(timeline, output_path, cues, dict(self._config), info, self.burn_style())
+        self.track_exporter.start(timeline, output_path, cues, dict(self._config), info, self.burn_style(),
+                                  self.output_spec())
         self._update_track_buttons()
         return True
 
@@ -1624,7 +1639,7 @@ class PlayerPanel(QWidget):
                  **({"vertical": dict(vertical, media=self.media_path, start=item["start"], end=item["end"],
                                       source_cues=cues)} if item.get("vertical") else {})}
                 for item, path in zip(self.basket, paths)]
-        self.basket_exporter.start(jobs, self.burn_style())
+        self.basket_exporter.start(jobs, self.burn_style(), self.output_spec())
         self._set_basket(self.basket, f"正在輸出切片籃…0%（共 {len(jobs)} 支）")
         return True
 
@@ -2552,6 +2567,15 @@ class PlayerPanel(QWidget):
         self.proxy_path = proxy_path
         self.player.setSource(QUrl.fromLocalFile(proxy_path or self.media_path))
 
+    def output_spec(self):
+        """E-11f：現在選的輸出規格（outputspec 的格式）。"""
+        return outputspec.normalize({field: box.currentData() for field, box in self.spec_boxes.items()})
+
+    def _on_spec_changed(self):
+        spec = self.output_spec()
+        self._config["qt_output_spec"] = spec  # 關掉 Qt 版時存回 config.json（同 qt_burn_cuts）
+        self.spec_label.setText(outputspec.summary(spec))
+
     def _on_burn_toggled(self, on):
         self._config["qt_burn_cuts"] = bool(on)  # 關掉 Qt 版時存回 config.json（同 qt_proxy）
 
@@ -2896,16 +2920,17 @@ class CutExporter(QObject):
         super().__init__(parent)
         self.busy = False
 
-    def start(self, media_path, plan, output_path, burn_style=None):
+    def start(self, media_path, plan, output_path, burn_style=None, spec=None):
         self.busy = True
-        threading.Thread(target=self._run, args=(media_path, plan, output_path, burn_style), daemon=True).start()
+        threading.Thread(target=self._run, args=(media_path, plan, output_path, burn_style, spec), daemon=True).start()
 
-    def _run(self, media_path, plan, output_path, burn_style=None):
+    def _run(self, media_path, plan, output_path, burn_style=None, spec=None):
         try:
             report = lambda ratio, message: self.progress.emit(float(ratio), str(message))  # noqa: E731
             if plan.get("timeline"):  # 接縫有轉場或調過畫面：用多軌的輸出（xfade、畫面濾鏡）
                 assemble_mod.render(plan["timeline"], output_path, report,
-                                    burn_cues=plan["cues"] if burn_style is not None else None, burn_style=burn_style)
+                                    burn_cues=plan["cues"] if burn_style is not None else None, burn_style=burn_style,
+                                    spec=spec)
             else:
                 cutmarks.render(media_path, plan, output_path, report, burn_style)
             subtitles = None
@@ -2931,6 +2956,12 @@ GAP_TIP = ("停頓門檻：句子之間空多久才剪（跟一般版的「最�
            "調低剪得比較緊，調高只剪明顯的冷場；改了剪點馬上重算")
 BURN_TIP = ("<p>勾了：〔照剪點輸出〕〔輸出多軌〕把字幕照剪後的時間燒進畫面（樣式照字幕樣式面板），"
             "做出來就能直接上傳；旁邊照樣放一份 .srt。不勾：只附 .srt、畫面上沒有字。</p>")
+SPEC_TIPS = {  # E-11f：輸出規格四個選單的提示
+    "resolution": "輸出的尺寸：1080p／720p 是短邊（直的片子是寬），照比例縮；原片比較小就不放大",
+    "fps": "輸出的幀率：原本＝照原片；30／60 會補或丟格",
+    "quality": "畫質與檔案大小：高（CRF 18，檔案大）／標準（CRF 20，照以前）／檔案小（CRF 26，傳得快）",
+    "audio": "聲音的位元率（AAC）：192k 照以前；256k 音樂多的片子比較好，128k 檔案小",
+}
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
 
 
@@ -2948,11 +2979,11 @@ class BasketExporter(QObject):
         super().__init__(parent)
         self.busy = False
 
-    def start(self, jobs, burn_style=None):
+    def start(self, jobs, burn_style=None, spec=None):
         self.busy = True
-        threading.Thread(target=self._run, args=([dict(j) for j in jobs], burn_style), daemon=True).start()
+        threading.Thread(target=self._run, args=([dict(j) for j in jobs], burn_style, spec), daemon=True).start()
 
-    def _run(self, jobs, burn_style):
+    def _run(self, jobs, burn_style, spec=None):
         outputs = []
         total = len(jobs)
         try:
@@ -2977,7 +3008,7 @@ class BasketExporter(QObject):
                 else:
                     assemble_mod.render(job["timeline"], job["output"], report,
                                         burn_cues=cues if burn_style is not None and cues else None,
-                                        burn_style=burn_style if cues else None)
+                                        burn_style=burn_style if cues else None, spec=spec)
                 if cues:
                     cueedit.save_cues(cues, os.path.splitext(job["output"])[0] + ".srt")
                 outputs.append(job["output"])
@@ -3003,17 +3034,17 @@ class TrackExporter(QObject):
         super().__init__(parent)
         self.busy = False
 
-    def start(self, timeline, output_path, cues, config, info=None, burn_style=None):
+    def start(self, timeline, output_path, cues, config, info=None, burn_style=None, spec=None):
         self.busy = True
         threading.Thread(target=self._run, args=(timeline, output_path, [dict(c) for c in cues or []],
-                                                 config, dict(info or {}), burn_style), daemon=True).start()
+                                                 config, dict(info or {}), burn_style, spec), daemon=True).start()
 
-    def _run(self, timeline, output_path, cues, config, info, burn_style=None):
+    def _run(self, timeline, output_path, cues, config, info, burn_style=None, spec=None):
         try:
             result = assemble_mod.render(
                 timeline, output_path,
                 lambda ratio, message: self.progress.emit(float(ratio), str(message)), config,
-                burn_cues=cues if burn_style is not None else None, burn_style=burn_style)
+                burn_cues=cues if burn_style is not None else None, burn_style=burn_style, spec=spec)
             subtitles = None
             if cues:
                 subtitles = os.path.splitext(output_path)[0] + ".srt"
