@@ -6,7 +6,7 @@
       /tmp/qtv12/bin/python3 .claude/skills/srt-verify/shot_editor.py dark <輸出前綴> [影片] [字幕]
 
 沒給影片就用 ffmpeg 產生 30 秒的測試片（彩條＋音）與一份 5 句的字幕，放在輸出前綴旁邊。
-輸出：<前綴>_empty.png、_media、_subtitles、_smart、_health、_cue、_track、_inout、_cut、_editmenu、_segments、_markers、_export.png。截完用 Read 看，深淺兩色都要看。
+輸出：<前綴>_empty.png、_media、_subtitles、_smart、_health、_cue、_track、_inout、_cut、_editmenu、_segments、_markers、_markerlist、_cutstrip、_cutstrip_preview、_export.png。截完用 Read 看，深淺兩色都要看。
 """
 import copy
 import os
@@ -153,6 +153,15 @@ def main():
         wait(200)
         win.inspector_panel.grab().save(f"{out}_markerlist.png")
     p._set_markers([])
+    wait(100)
+    # E-10d：剪後條（預覽下面：剪掉的地方收起來、保留片段接在一起）
+    saved_cuts = list(p.manual_cuts)
+    p._set_manual_cuts([(4.0, 6.5), (14.0, 15.0), (20.0, 22.0)])
+    p.player.setPosition(9000)
+    wait(300)
+    win.grab().save(f"{out}_cutstrip.png")
+    win.preview_panel.grab().save(f"{out}_cutstrip_preview.png")
+    p._set_manual_cuts(saved_cuts)
     wait(100)
     # E-6b：檢視選單、專注預覽＋放大 2 倍
     view_menu = win.menuBar().actions()[2].menu()

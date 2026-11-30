@@ -238,6 +238,7 @@ class PlayerPanel(QWidget):
     # 字幕清單換了或改過（載入、拖時間、改文字、復原）：逐句校對的清單照這個重畫
     cuesChanged = Signal()
     inOutChanged = Signal()  # 入點或出點變了（E-10a；剪輯器的狀態跟著更新）
+    cutsChanged = Signal()  # 啟用中的剪點（保留片段）可能變了（E-10d；剪後條跟著重畫）
     markersChanged = Signal()  # 審片標記變了（E-10c；剪輯器的標記清單跟著重排）
     styleApplied = Signal()  # 開專案換了字幕樣式（樣式的小視窗開著就跟著換）
     cuesGenerated = Signal(str)  # 「生成字幕」套用完：一句話說生成了什麼（逐句校對寫在下面）
@@ -742,6 +743,7 @@ class PlayerPanel(QWidget):
         self.preview_cut_box.setEnabled(ready)
         self._preview_keep = cutmarks.kept_segments(self.cut_plan["marks"], self.media_duration()) if ready else []
         self._refresh_seams()
+        self.cutsChanged.emit()
         if hasattr(self, "preview_box") and not self.track_exporter.busy:  # 建構到一半時素材軌還沒建好
             # 剪點變了，多軌輸出會剪掉幾處跟著變
             self.track_label.setText(self._track_summary())
@@ -1255,6 +1257,14 @@ class PlayerPanel(QWidget):
         self.refresh_cut_marks()
 
     # ---- 審片標記（E-10c）：M 加標記、上一個／下一個、備註 -------------------
+
+    def kept_view(self):
+        """剪後條要的：(保留片段, 片長, 有沒有啟用中的剪點)。沒有剪點時保留片段是空的。"""
+        duration = self.media_duration()
+        marks = self.cut_plan["marks"] if self.cut_plan else []
+        on = [m for m in marks if m.get("enabled", True)]
+        keep = cutmarks.kept_segments(marks, duration) if (on and duration > 0) else []
+        return keep, duration, bool(on and keep)
 
     def _set_markers(self, markers):
         self.markers = playhead.normalize_markers(markers, self.media_duration() or None)

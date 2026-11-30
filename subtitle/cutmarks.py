@@ -604,3 +604,39 @@ def trim_segment(manual, segment, edge, seconds, duration=None, neighbors=(None,
             return add_manual_cut(manual, t, end, duration)
         return restore_manual_range(manual, end, t) if t > end else normalize_manual(manual, duration)
     raise ValueError(f"edge 只能是 'start' 或 'end'：{edge!r}")
+
+
+# ===== 剪輯器 E-10d：剪後時間軸（剪後條） =====
+#
+# 剪掉的地方收起來、保留片段接在一起看：剪後條上的位置是剪後的秒數，點了要換回原片的秒數（播放器播的是原片）。
+
+def unmap_time(t, keep):
+    """
+    剪後的第 t 秒 → 原片的秒數（remap_time 的反方向）。keep 是保留片段（依時間排序、不重疊）。
+    落在兩段的接縫上算後面那段的開頭；超過剪後片長算最後一段的結尾；沒有保留片段回傳 t。
+    """
+    t = max(float(t), 0.0)
+    if not keep:
+        return round(t, 3)
+    cursor = 0.0
+    for start, end in keep:
+        length = end - start
+        if t < cursor + length - _EPS:
+            return round(start + (t - cursor), 3)
+        cursor += length
+    return round(float(keep[-1][1]), 3)
+
+
+def cut_view(keep, duration):
+    """
+    剪後條要畫的東西：{"segments": [(剪後開始, 剪後結束, 原片開始, 原片結束)], "length": 剪後總長,
+    "removed": 剪掉幾秒}。keep 空的（沒有剪點）＝整支一段。
+    """
+    duration = float(duration or 0.0)
+    keep = list(keep) or ([(0.0, duration)] if duration > 0 else [])
+    out, cursor = [], 0.0
+    for start, end in keep:
+        length = end - start
+        out.append((round(cursor, 3), round(cursor + length, 3), float(start), float(end)))
+        cursor += length
+    return {"segments": out, "length": round(cursor, 3), "removed": round(max(duration - cursor, 0.0), 3)}
