@@ -915,6 +915,37 @@ def cut_cues(cues, keep, seams=None) -> tuple:
     return fixed, dropped
 
 
+def cut_preview(timeline: dict, keep, transition=None, cues=()) -> dict:
+    """
+    剪後檢視（E-10g）要畫的東西：跟輸出用同一套（`apply_cuts`、`cut_cues`），看到的就是輸出的樣子。
+    回傳 {"length": 剪後總長, "main": [(開始, 結束, 原片開始, 原片結束)], "overlays": [(開始, 結束, 檔名)],
+    "music": [(開始, 結束, 檔名)], "cues": [(開始, 結束, 文字)], "seams": [接縫在剪後的秒數]}，秒數都是剪後的。
+    keep 照輸出的順序（可以是重排過的）；剪完什麼都不剩時拋 AssembleError。
+    """
+    keep = usable_keep(keep)
+    cut = apply_cuts(timeline, keep, transition)
+    seams = seam_durations(timeline, keep, transition)
+    main, position = [], 0.0
+    for k, (start, end) in enumerate(keep):
+        position -= float(seams[k])
+        main.append((round(position, 3), round(position + end - start, 3), float(start), float(end)))
+        position += end - start
+    length = round(position, 3)
+
+    def spans(kind):
+        out = []
+        for item in cut.get(kind) or []:
+            a, b = item_span(kind, item, length)
+            if b - a > 1e-9:
+                out.append((a, b, os.path.basename(item.get("path", ""))))
+        return out
+
+    new_cues, _dropped = cut_cues(list(cues or ()), keep, seams)
+    return {"length": length, "main": main, "overlays": spans("overlays"), "music": spans("music"),
+            "cues": [(c["start"], c["end"], c.get("text", "")) for c in new_cues],
+            "seams": [m[0] for m in main[1:]]}
+
+
 # ===== 真的輸出 ===========================================================
 
 def probe_media(path: str) -> dict:

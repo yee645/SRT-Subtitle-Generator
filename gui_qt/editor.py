@@ -34,12 +34,14 @@ from gui_qt import icons, theme
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
 from gui_qt.cut_strip import CutStrip
+from gui_qt.ripple_view import RippleView
 from gui_qt.source_monitor import SourceMonitor
 from gui_qt.marker_list import MarkerList
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
 from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
+from subtitle import assemble as assemble_mod
 from subtitle import editorguide
 from subtitle import playhead
 from updater import APP_VERSION
@@ -196,6 +198,7 @@ FEATURE_MAP = (
     ("標出點（E-10a）", "mark_out_tool", "timeline"),
     ("剪掉入點到出點那一段（E-10a，新功能：X；跟自動剪點一起決定預覽剪後與照剪點輸出）", "cut_range_tool", "timeline"),
     ("吸附開關（E-2b）", "snap_tool", "timeline"),
+    ("剪後檢視（E-10g，新功能：整條時間軸換成剪後的座標，跟輸出一樣；點了跳過去）", "ripple_tool", "timeline"),
     ("縮放滑桿（E-2b）", "zoom_slider", "timeline"),
     ("時間軸縮放（拉遠、拉近、整支）", "player_panel.fit_btn", "timeline"),
     ("時間軸（字幕、波形、縮圖、剪點、素材軌）", "player_panel.timeline", "timeline"),
@@ -1047,6 +1050,14 @@ class EditorWindow(MainWindow):
         for tool in (self.split_tool, self.delete_tool, self.snap_tool):
             tool.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         bar.addWidget(self.snap_tool)
+        # E-10g：剪後檢視（整條時間軸換成剪後的座標，跟輸出一樣）
+        self.ripple_tool = self._tool("cut", "<p>剪後檢視：整條時間軸換成剪後的座標（剪掉的收起來、片段照排序接好，"
+                                             "字幕與素材跟著位移，跟輸出一樣）。只能看、點了跳過去；再按一次回原片時間軸。"
+                                             "有剪點或重排過才能用。</p>",
+                                      lambda: None, checkable=True, text="剪後檢視")
+        self.ripple_tool.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.ripple_tool.toggled.connect(self.set_ripple_view)
+        bar.addWidget(self.ripple_tool)
         bar.addWidget(self._separator())
         self.zoom_slider = QSlider(Qt.Horizontal)
         self.zoom_slider.setRange(0, timeline_mod.ZOOM_SLIDER_STEPS)
@@ -1090,6 +1101,13 @@ class EditorWindow(MainWindow):
         self.timeline_stack = QStackedWidget()
         self.timeline_stack.addWidget(self.timeline_empty)
         self.timeline_stack.addWidget(tracks)
+        self.ripple_view = RippleView()
+        self.ripple_view.seekRequested.connect(self._seek_from_strip)
+        self.timeline_stack.addWidget(self.ripple_view)
+        for signal in (p.cutsChanged, p.cuesChanged, p.pictureChanged):
+            signal.connect(self._sync_ripple)
+        p.player.positionChanged.connect(lambda ms: self.ripple_view.set_position(ms / 1000.0)
+                                         if self.ripple_tool.isChecked() else None)
         self.timeline_stack.setFixedHeight(p.timeline.height())
         p.timeline.durationChanged.connect(self._sync_timeline_empty)
         p.timeline.rowsChanged.connect(lambda: self.timeline_stack.setFixedHeight(p.timeline.height()))
@@ -1108,6 +1126,39 @@ class EditorWindow(MainWindow):
         self.player_panel.player.setPosition(ms)
         self.player_panel.timeline.set_position(ms)
         self.cut_strip.set_position(seconds)
+
+    def set_ripple_view(self, on):
+        """〔剪後檢視〕（E-10g）：時間軸換成剪後的座標／換回原片。沒有剪點也沒重排時不換、講一聲。回傳現在是不是剪後檢視。"""
+        p = self.player_panel
+        _keep, _duration, has = p.kept_view()
+        if on and not has:
+            self.ripple_tool.blockSignals(True)
+            self.ripple_tool.setChecked(False)
+            self.ripple_tool.blockSignals(False)
+            self.statusBar().showMessage("還沒有剪點也沒重排：剪後跟原片一樣，不用切剪後檢視", 4000)
+            on = False
+        elif on:
+            self._sync_ripple()
+            self.statusBar().showMessage("剪後檢視：跟輸出一樣的樣子，點了跳過去；要拖曳改時間請再按〔剪後檢視〕回原片時間軸",
+                                         6000)
+        self._sync_timeline_empty()
+        return on
+
+    def _sync_ripple(self, *_args):
+        """剪後檢視照目前的剪點、排序、轉場、字幕與素材重算（只在開著時算）。剪點都沒了就自動切回原片。"""
+        if not (hasattr(self, "ripple_tool") and self.ripple_tool.isChecked()):
+            return
+        p = self.player_panel
+        keep, _duration, has = p.kept_view()
+        if not has:
+            self.ripple_tool.setChecked(False)  # 走 set_ripple_view：換回原片時間軸
+            return
+        try:
+            model = assemble_mod.cut_preview(p.timeline_for_export(), keep, p.seam_transition(), p.cues)
+            self.ripple_view.set_model(model)
+        except ValueError as exc:  # AssembleError 也是 ValueError（例如剪完什麼都不剩）
+            self.ripple_view.set_model(None, str(exc))
+        self.ripple_view.set_position(p.player.position() / 1000.0)
 
     def open_source_monitor(self, path):
         """〔看素材〕（E-10f）：在來源監看開這個檔（不動主片）。回傳開了沒有。"""
@@ -1208,7 +1259,8 @@ class EditorWindow(MainWindow):
     def _sync_timeline_empty(self, *_args):
         """時間軸沒有片子時顯示空狀態，有片長就換回軌道。回傳現在是不是空狀態。"""
         empty = self.player_panel.timeline.duration <= 0
-        self.timeline_stack.setCurrentIndex(0 if empty else 1)
+        ripple = hasattr(self, "ripple_tool") and self.ripple_tool.isChecked()
+        self.timeline_stack.setCurrentIndex(0 if empty else (2 if ripple else 1))
         # 沒有片子就沒有東西可以縮放：拉近、拉遠、整支、縮放滑桿跟著停用（E-9g）
         for w in self.timeline_zoom_controls:
             w.setEnabled(not empty)
@@ -1691,6 +1743,8 @@ class EditorWindow(MainWindow):
         t = theme.tokens(self._theme)
         if hasattr(self, "cut_strip"):
             self.cut_strip.set_theme(self._theme)
+        if hasattr(self, "ripple_view"):
+            self.ripple_view.set_theme(self._theme)
         if getattr(self, "source_monitor", None) is not None:
             self.source_monitor.setStyleSheet(theme.stylesheet(self._theme))
         for btn, icon_name in self._icon_buttons:
