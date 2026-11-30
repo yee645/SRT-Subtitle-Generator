@@ -98,7 +98,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin
-from subtitle import cueedit, cutmarks, picture, playhead
+from subtitle import cueedit, cutmarks, jumpcut, picture, playhead
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
 from subtitle.cuetime import CueIndex
@@ -373,6 +373,8 @@ class PlayerPanel(QWidget):
         self.cut_combo.addItem("不顯示", "")
         for source in cutmarks.SOURCES:
             self.cut_combo.addItem(cutmarks.SOURCE_LABELS[source], source)
+            if source in cutmarks.SOURCE_HINTS:  # E-11c：名稱放短（窄面板放得下），細節放提示
+                self.cut_combo.setItemData(self.cut_combo.count() - 1, cutmarks.SOURCE_HINTS[source], Qt.ToolTipRole)
         self.cut_combo.setToolTip("把自動剪輯會剪掉的段落畫在時間軸上（只是看，不會剪片）；"
                                   "參數跟一般版的設定同一份")
         self.cut_label = QLabel("")
@@ -398,6 +400,16 @@ class PlayerPanel(QWidget):
         self.seam_spin.setSuffix(" 秒")
         self.seam_spin.setToolTip("轉場多長；前後兩段太短時自動縮短，短到放不下就改硬切")
         self.seam_spin.setEnabled(False)
+        # E-11c：剪口播一條龍——一按就顯示停頓＋重講＋口頭禪的剪點、勾預覽剪後；停頓門檻就在旁邊調
+        self.talk_btn = QPushButton("一鍵剪口播")
+        self.talk_btn.setToolTip(TALK_TIP)
+        self.gap_spin = QDoubleSpinBox()
+        self.gap_spin.setRange(*jumpcut.MIN_GAP_RANGE)
+        self.gap_spin.setSingleStep(0.1)
+        self.gap_spin.setDecimals(1)
+        self.gap_spin.setSuffix(" 秒")
+        self.gap_spin.setValue(jumpcut.resolve_jumpcut_settings(self._config)["min_gap"])
+        self.gap_spin.setToolTip(GAP_TIP)
         self.cut_reset_btn = QPushButton("還原剪點")
         self.cut_reset_btn.setToolTip("清掉這種剪點的停用與範圍調整，回到自動算出來的樣子")
         self.cut_reset_btn.setEnabled(False)
@@ -487,6 +499,8 @@ class PlayerPanel(QWidget):
         cut_row.addWidget(QLabel("剪點："))
         cut_row.addWidget(self.cut_combo)
         cut_row.addWidget(self.cut_label, 1)
+        cut_row.addWidget(self.talk_btn)
+        cut_row.addWidget(self.gap_spin)
         cut_row.addWidget(self.preview_cut_box)
         cut_row.addWidget(self.seam_combo)
         cut_row.addWidget(self.seam_spin)
@@ -543,6 +557,8 @@ class PlayerPanel(QWidget):
         self.zoom_in_btn.clicked.connect(self.timeline.zoom_in)
         self.fit_btn.clicked.connect(self.timeline.zoom_to_fit)
         self.cut_combo.currentIndexChanged.connect(lambda _i: self.refresh_cut_marks())
+        self.talk_btn.clicked.connect(self.one_click_talk)
+        self.gap_spin.valueChanged.connect(self._on_gap_changed)
         self.cut_reset_btn.clicked.connect(self.reset_cut_marks)
         self.seam_combo.currentIndexChanged.connect(lambda _i: self._on_seam_changed())
         self.seam_spin.valueChanged.connect(self._on_seam_length)
@@ -679,6 +695,21 @@ class PlayerPanel(QWidget):
             self.refresh_cut_marks()
         else:
             self.cut_combo.setCurrentIndex(at)  # 會觸發 refresh_cut_marks
+
+    def one_click_talk(self):
+        """剪口播（E-11c）：剪點換成「停頓＋重講＋口頭禪」，有剪點就勾「預覽剪後」，按播放就聽得到剪完的樣子。"""
+        self.show_cut_marks(cutmarks.TALK)
+        if self.preview_cut_box.isEnabled():
+            self.preview_cut_box.setChecked(True)
+
+    def _on_gap_changed(self, value):
+        """停頓門檻改了：寫回設定（跟一般版的「最短停頓秒數」同一份），正在看的剪點有用到停頓就重算。"""
+        settings = self._config.setdefault("jumpcut", {})
+        if settings.get("min_gap") == value:
+            return
+        settings["min_gap"] = float(value)
+        if self.cut_combo.currentData() in (cutmarks.TALK, cutmarks.JUMPCUT):
+            self.refresh_cut_marks()
 
     def refresh_cut_marks(self):
         """照目前的字幕、片長與選單重算剪點（再加上手動剪點，E-10a），畫到時間軸上。"""
@@ -2542,6 +2573,10 @@ class CutExporter(QObject):
 logger = logging.getLogger(__name__)
 PROP_HINT = "（點時間軸上的素材可改屬性）"
 AUTOSAVE_MS = 60000  # 自動存檔的間隔（E-11b）
+TALK_TIP = ("一鍵剪口播：句間停頓、重講的較早那次、口頭禪（呃、嗯…）一次標成剪點，並勾「預覽剪後」——"
+            "按播放就聽得到剪完的樣子。剪點不會動到原片，個別可以停用或拖邊調整，滿意了再按〔匯出〕")
+GAP_TIP = ("停頓門檻：句子之間空多久才剪（跟一般版的「最短停頓秒數」同一份設定）。"
+           "調低剪得比較緊，調高只剪明顯的冷場；改了剪點馬上重算")
 BURN_TIP = ("<p>勾了：〔照剪點輸出〕〔輸出多軌〕把字幕照剪後的時間燒進畫面（樣式照字幕樣式面板），"
             "做出來就能直接上傳；旁邊照樣放一份 .srt。不勾：只附 .srt、畫面上沒有字。</p>")
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）

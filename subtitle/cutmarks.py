@@ -46,11 +46,18 @@ from . import burner, jumpcut, retakes, review
 JUMPCUT = "jumpcut"
 RETAKES = "retakes"
 REVIEW = "review"
-SOURCES = (JUMPCUT, RETAKES, REVIEW)
+TALK = "talk"  # E-11c：剪口播＝停頓＋重講＋口頭禪一次算
+SOURCES = (TALK, JUMPCUT, RETAKES, REVIEW)
 SOURCE_LABELS = {
+    TALK: "剪口播",
     JUMPCUT: "停頓跳剪",
     RETAKES: "重複片段",
     REVIEW: "審片建議",
+}
+
+# 名稱放不下的說明（介面放在提示裡）
+SOURCE_HINTS = {
+    TALK: "停頓＋重講＋口頭禪一次標好（不照審片分數整段捨棄）",
 }
 
 _EPS = 0.001  # 小於 1 毫秒的剪點不算（浮點誤差）
@@ -180,7 +187,46 @@ def review_marks(cues, duration, config=None):
     return result
 
 
-_BUILDERS = {JUMPCUT: jumpcut_marks, RETAKES: retake_marks, REVIEW: review_marks}
+def _union(spans):
+    """把重疊或相接的區間併起來，依時間排序。"""
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1] + _EPS:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def talk_marks(cues, duration, config=None):
+    """
+    剪口播（E-11c）：句間停頓、重講的較早那次、口頭禪，三種剪點聯集成一份。
+    不照審片分數捨棄整段（那是「審片建議」）：口播只剪確定是贅肉的地方。
+    """
+    parts = [jumpcut_marks(cues, duration, config), retake_marks(cues, duration, config)]
+    review_settings = review.resolve_settings(config)
+    words = words_from_cues(cues)
+    fillers = []
+    if words:
+        items = review.analyze(words, media_duration=duration or 0.0, settings=review_settings)
+        fillers = review.filler_cuts(items, kept_only=False)
+    spans, reasons = [], []
+    for part in parts:
+        for m in part["marks"]:
+            spans.append((m["start"], m["end"]))
+            reasons.extend((m["start"], m["end"], why) for why in m["reasons"])
+    for start, end in fillers:
+        spans.append((start, end))
+        reasons.append((start, end, "口頭禪"))
+    result = _result(TALK, _marks(TALK, _union(spans), reasons))
+    if not result["marks"]:
+        result["note"] = "沒有停頓、重講或口頭禪可以剪"
+    elif "一般版會當成誤判" in parts[0]["note"]:
+        result["note"] = parts[0]["note"]
+    return result
+
+
+_BUILDERS = {TALK: talk_marks, JUMPCUT: jumpcut_marks, RETAKES: retake_marks, REVIEW: review_marks}
 
 
 def plan(source, cues, duration, config=None):

@@ -33,6 +33,7 @@ DEFAULT_JUMPCUT = {
     "max_cut_ratio": 0.6,  # 跳剪總長度超過影片長度此比例時中止（防誤判）
 }
 _MIN_GAP_RANGE = (0.5, 5.0)
+MIN_GAP_RANGE = _MIN_GAP_RANGE  # 介面的停頓門檻數字框照這個範圍（E-11c）
 _PAD_RANGE = (0.0, 1.0)
 _MAX_CUT_RATIO_RANGE = (0.1, 0.9)
 
