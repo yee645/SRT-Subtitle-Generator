@@ -71,8 +71,10 @@ Tk 版的「預覽」是 Canvas 畫的假畫面（`gui/preview_panel.py`），�
 還沒做：與字幕清單雙向同步。見 `docs/ROADMAP_3.0.md`。
 """
 import copy
+import logging
 import os
 import threading
+import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
@@ -278,6 +280,13 @@ class PlayerPanel(QWidget):
         # 專案檔（3.0 第 10 項第二階段）：開過或存過的專案，以及那時的樣子（拿來算有沒有變更）
         self.project_path = ""
         self._saved_project = None
+        # 自動存檔（E-11b）：每 AUTOSAVE_MS 有變更才存一份到旁邊（不蓋原檔）；輸出前也存
+        self.last_autosave = ""  # 上一次自動存到哪（給測試與狀態用）
+        self._autosave_time = ""  # 上一次自動存的時間（HH:MM，寫在專案狀態後面）
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.setInterval(AUTOSAVE_MS)
+        self.autosave_timer.timeout.connect(self.autosave_now)
+        self.autosave_timer.start()
         # 素材庫的清單（剪輯器版面的素材庫寫進來，存專案時一起記；E-8a）。四頁籤沒有素材庫，開專案讀到的
         # 照樣留著，再存一次不會把它弄丟。
         self.bin_paths = []
@@ -800,6 +809,7 @@ class PlayerPanel(QWidget):
             output_path = self._ask_export_path(cutmarks.suggest_output_path(media))
             if not output_path:
                 return False
+        self.autosave_now()  # 輸出要跑一陣子：先存一份，中途當掉也不會丟
         self.cut_label.setText(f"正在輸出 {os.path.basename(output_path)}…")
         self.exporter.start(media, plan, output_path, self.burn_style())
         self._update_export_button()
@@ -1129,6 +1139,7 @@ class PlayerPanel(QWidget):
             output_path = self._ask_assemble_path(root + "_多軌.mp4")
             if not output_path:
                 return False
+        self.autosave_now()  # 同照剪點輸出
         self.track_label.setText(f"正在輸出 {os.path.basename(output_path)}…")
         self.track_exporter.start(timeline, output_path, cues, dict(self._config), info, self.burn_style())
         self._update_track_buttons()
@@ -1530,6 +1541,7 @@ class PlayerPanel(QWidget):
         self.project_path = saved
         self._saved_project = self._normalized_project()
         self._project_note = f"已存到 {os.path.basename(saved)}"
+        self._drop_autosaves()  # 真的存好了：自動存檔沒用了
         self._refresh_info()
         return True
 
@@ -1566,6 +1578,7 @@ class PlayerPanel(QWidget):
         self._saved_project = self._normalized_project()
         self._project_note = ""
         self.last_project_missing = list(missing)
+        self._offer_autosave(project_mod.newer_autosave(self.project_path))
         self._refresh_info()
         if missing:
             lines = "\n".join(f"・{what}：{where}" for what, where in missing)
@@ -1631,14 +1644,85 @@ class PlayerPanel(QWidget):
         answer = self._ask_project_discard()
         if answer == "save":
             return self.save_project()
-        return answer == "discard"
+        if answer == "discard":
+            self._drop_autosaves()  # 使用者選了不要：下次開也不要再問還原
+            return True
+        return False
+
+    def autosave_now(self):
+        """
+        自動存檔（E-11b）：有變更才存，存到旁邊的「….autosave.srtproj」（不蓋原本的專案檔）。輸出中不存
+        （素材正在用）。存不進去（唯讀、磁碟滿）只記在記錄檔、不跳視窗——自動的東西不該打斷人。
+        回傳存到哪（沒存回 ""）。
+        """
+        if not self.media_path or self.exporter.busy or self.track_exporter.busy or not self.project_changed():
+            return ""
+        path = project_mod.autosave_path(self.project_path, self.media_path)
+        try:
+            project_mod.save(self.project_state(), path)
+        except (OSError, project_mod.ProjectError) as exc:
+            logger.warning("自動存檔失敗（%s）：%s", path, exc)
+            return ""
+        self.last_autosave = path
+        self._autosave_time = time.strftime("%H:%M")
+        self._refresh_info()
+        return path
+
+    def _drop_autosaves(self):
+        """專案存好了或使用者選了不存：把這個專案與這支影片的自動存檔都刪掉。"""
+        for args in ((self.project_path, self.media_path), ("", self.media_path)):
+            if args[0] or args[1]:
+                project_mod.remove_autosave(*args)
+        self.last_autosave, self._autosave_time = "", ""
+
+    def offer_media_autosave(self):
+        """開了影片（不是開專案）：這支影片旁邊有比影片新的自動存檔（還沒存過專案時存的），問要不要還原。"""
+        if self.media_path and not self.project_path:
+            return self._offer_autosave(project_mod.newer_autosave("", self.media_path))
+        return False
+
+    def _offer_autosave(self, path):
+        """
+        找到比較新的自動存檔：問要不要還原。還原＝照自動存檔重建整條時間軸，但專案檔還是原本那個
+        （所以算「有變更還沒存」，要按〔存專案〕才寫回）；不還原＝刪掉它，下次不再問。回傳有沒有還原。
+        """
+        if not path:
+            return False
+        try:
+            state, _missing = project_mod.load(path)
+        except project_mod.ProjectError:
+            return False  # 壞掉的自動存檔：不問、不刪（留著給人看）
+        if os.path.abspath(state["media"] or "") != os.path.abspath(self.media_path):
+            return False  # 不是同一支影片的（被搬過）：不套
+        when = time.strftime("%m/%d %H:%M", time.localtime(os.path.getmtime(path)))
+        if not self._ask_restore_autosave(when):
+            project_mod.remove_autosave(self.project_path, "" if self.project_path else self.media_path)
+            return False
+        project_path, saved = self.project_path, self._saved_project
+        self.apply_project(state)  # 會經過 open_video，清掉專案路徑：還原回來
+        self.project_path, self._saved_project = project_path, saved
+        self._project_note = ""
+        self.last_autosave = path
+        self._refresh_info()
+        return True
+
+    def _ask_restore_autosave(self, when):
+        box = QMessageBox(self)
+        box.setWindowTitle("還原自動存檔")
+        box.setText(f"找到 {when} 自動存的一份，比上次存的新（可能是上次沒存就關掉、或程式當掉）。\n要還原嗎？")
+        box.setInformativeText("還原：時間軸回到那時的樣子，按〔存專案〕才會寫回專案檔。不還原：刪掉那一份。")
+        restore = box.addButton("還原", QMessageBox.AcceptRole)
+        box.addButton("不還原", QMessageBox.RejectRole)
+        box.exec()
+        return box.clickedButton() is restore
 
     def _project_label(self):
         if not self.project_path:
             return ""
         name = os.path.basename(self.project_path)
         if self.project_changed():
-            return f"專案：{name}（有變更還沒存）{self.info_sep}"
+            auto = f"；{self._autosave_time} 自動存了一份" if self._autosave_time else ""
+            return f"專案：{name}（有變更還沒存{auto}）{self.info_sep}"
         if self._project_note:
             return f"專案：{name}（{self._project_note}）{self.info_sep}"
         return f"專案：{name}{self.info_sep}"
@@ -1986,6 +2070,7 @@ class PlayerPanel(QWidget):
         path = self._ask_video_path()
         if path:
             self.open_video(path)
+            self.offer_media_autosave()
 
     def _ask_video_path(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -2454,7 +2539,9 @@ class CutExporter(QObject):
         self.finished.emit(result)
 
 
+logger = logging.getLogger(__name__)
 PROP_HINT = "（點時間軸上的素材可改屬性）"
+AUTOSAVE_MS = 60000  # 自動存檔的間隔（E-11b）
 BURN_TIP = ("<p>勾了：〔照剪點輸出〕〔輸出多軌〕把字幕照剪後的時間燒進畫面（樣式照字幕樣式面板），"
             "做出來就能直接上傳；旁邊照樣放一份 .srt。不勾：只附 .srt、畫面上沒有字。</p>")
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
