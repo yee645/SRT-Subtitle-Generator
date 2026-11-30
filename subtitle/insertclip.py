@@ -14,6 +14,8 @@
 import copy
 import os
 
+from . import clipbasket
+
 _EPS = 0.001
 
 
@@ -147,6 +149,8 @@ def shift_state(state, at, length, new_media):
     st["cuts"] = cuts
     if st.get("markers"):
         st["markers"] = [dict(m, t=shift_time(m["t"], at, length)) for m in st["markers"]]
+    if st.get("basket"):  # E-11e1：切片籃的每一段照秒數推（跨過插入點的那段把插進來的包進去）
+        st["basket"] = clipbasket.shift(st["basket"], at, length, shift_time)
     tracks = st.get("tracks") or {}
     for kind in ("overlays", "music"):
         # 插入點之後開始的往後推；之前開始的（就算蓋過插入點）不動，shift_time 本來就這樣算

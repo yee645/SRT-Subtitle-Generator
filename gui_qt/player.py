@@ -98,7 +98,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin
-from subtitle import concatcopy, cueedit, cutmarks, jumpcut, picture, playhead
+from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, picture, playhead
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
 from subtitle.cuetime import CueIndex
@@ -242,6 +242,7 @@ class PlayerPanel(QWidget):
     inOutChanged = Signal()  # 入點或出點變了（E-10a；剪輯器的狀態跟著更新）
     cutsChanged = Signal()  # 啟用中的剪點（保留片段）可能變了（E-10d；剪後條跟著重畫）
     markersChanged = Signal()  # 審片標記變了（E-10c；剪輯器的標記清單跟著重排）
+    basketChanged = Signal()  # 切片籃變了、或輸出進度／結果那一行變了（E-11e1）
     styleApplied = Signal()  # 開專案換了字幕樣式（樣式的小視窗開著就跟著換）
     cuesGenerated = Signal(str)  # 「生成字幕」套用完：一句話說生成了什麼（逐句校對寫在下面）
     # 資訊列裡「專案」「影片」「字幕」之間的分隔：四頁籤放在底下一整行，用全形空白；剪輯器放在窄的屬性面板，
@@ -265,6 +266,9 @@ class PlayerPanel(QWidget):
         self._preview_reordered_before = False
         self._main_select = None  # 下次重算片段時要選哪一段（None＝照舊）
         self.markers = []  # E-10c：審片標記 [{"t": 秒, "note": 備註}]（playhead.normalize_markers）
+        self.basket = []  # E-11e1：切片籃 [{"start", "end", "name"}]（subtitle/clipbasket.py）
+        self.basket_note = ""  # 切片籃下面那一行（加不進去的原因、輸出進度與結果）
+        self.last_basket_export = None
         self._index = CueIndex([])
         self._subtitle_path = ""
         self._shown = ("", None, 1.0)  # 疊加層目前畫的是什麼：(文字, 片段, 縮放)
@@ -423,6 +427,10 @@ class PlayerPanel(QWidget):
         self.burn_box.setChecked(bool(self._config.get("qt_burn_cuts", False)))
         self.burn_box.toggled.connect(self._on_burn_toggled)
         self.exporter = CutExporter(self)
+        self.basket_exporter = BasketExporter(self)  # E-11e1
+        self.basket_exporter.progress.connect(self._on_basket_progress)
+        self.basket_exporter.finished.connect(self._on_basket_done)
+        self.basket_exporter.failed.connect(self._on_basket_failed)
         # E-11d1：接片（素材庫〔接到主片後面〕）在背景輸出新主片；來源監看的插入也登記在 main_rebuilders，同時只做一件
         self.appender = MainRenderWorker(self)
         self.appender.progress.connect(lambda r: self.track_label.setText(f"正在接片…{int(r * 100)}%"))
@@ -649,6 +657,7 @@ class PlayerPanel(QWidget):
         self.history.forget("cuts")
         self.clear_in_out()
         self._set_markers([])  # 標記是上一支的時間
+        self._set_basket([])  # 切片籃也是（E-11e1）
 
     def set_cues(self, cues, source=""):
         """換一份字幕；畫面上的那句與時間軸上的字幕塊立刻跟著更新。"""
@@ -1501,6 +1510,108 @@ class PlayerPanel(QWidget):
         if 0 <= index < len(self.markers) and playhead.clean_note(note) != self.markers[index]["note"]:
             self._set_markers(playhead.set_marker_note(self.markers, index, note))
 
+    # ---- 切片籃（E-11e1） ----------------------------------------------------
+
+    def _set_basket(self, items, note=None):
+        self.basket = clipbasket.normalize(items)
+        if note is not None:
+            self.basket_note = note
+        self.basketChanged.emit()
+        self._refresh_info()  # 切片籃算專案的變更
+
+    def add_to_basket(self, name=""):
+        """〔加進切片籃〕（B）：入點到出點那一段加在最後，入出點清掉好標下一段。回傳第幾個（加不進去 -1，原因寫在 basket_note）。"""
+        if not self.media_path:
+            self._set_basket(self.basket, "先開啟影片")
+            return -1
+        span = self.marked_range()
+        if span is None:
+            self._set_basket(self.basket, "先用 I、O 標好一段，再按〔加進切片籃〕（B）")
+            return -1
+        try:
+            items, index = clipbasket.add(self.basket, span[0], span[1], name, self.media_duration() or None)
+        except clipbasket.BasketError as exc:
+            self._set_basket(self.basket, str(exc))
+            return -1
+        self.clear_in_out()
+        self._set_basket(items, f"加了{clipbasket.display_name(items, index)}：切片籃共 {len(items)} 段、"
+                                f"{clipbasket.total_seconds(items):.1f} 秒")
+        return index
+
+    def remove_from_basket(self, index):
+        if not 0 <= index < len(self.basket) or self.basket_busy():  # 輸出中不刪（清單上的序號會對不上進度）
+            return False
+        self._set_basket(clipbasket.remove(self.basket, index), "")
+        return True
+
+    def rename_basket(self, index, name):
+        if not 0 <= index < len(self.basket):
+            return False
+        self._set_basket(clipbasket.rename(self.basket, index, name))
+        return True
+
+    def move_basket(self, index, target):
+        if not 0 <= index < len(self.basket):
+            return False
+        self._set_basket(clipbasket.move(self.basket, index, target))
+        return True
+
+    def go_to_basket(self, index):
+        """點一段：播放頭跳到開頭，入出點標回那一段（要改範圍就重標、刪掉舊的再加）。回傳有沒有跳。"""
+        if not 0 <= index < len(self.basket):
+            return False
+        item = self.basket[index]
+        self.mark_in, self.mark_out = item["start"], item["end"]
+        self._refresh_in_out()
+        ms = int(round(item["start"] * 1000))
+        self.player.setPosition(ms)
+        self.timeline.set_position(ms)
+        return True
+
+    def basket_busy(self):
+        return self.basket_exporter.busy
+
+    def export_basket(self, folder=None):
+        """〔全部輸出…〕：切片籃每一段輸出成一支影片（旁邊附對齊好的 .srt）。folder 省略時先問。回傳有沒有開始。"""
+        if not self.basket or not self.media_path:
+            return False
+        if self.basket_busy() or self.exporter.busy or self.track_exporter.busy or self.main_rebuilding():
+            self._set_basket(self.basket, "正在輸出，等這一件做完")
+            return False
+        if folder is None:
+            folder = self._ask_basket_folder(os.path.dirname(self.media_path))
+            if not folder:
+                return False
+        base = os.path.splitext(os.path.basename(self.media_path))[0]
+        paths = clipbasket.output_paths(self.basket, folder, base)
+        cues = [dict(c) for c in self.cues if str(c.get("text", "")).strip()]
+        jobs = [{"timeline": clipbasket.clip_timeline(self.media_path, item, self.main_adjust),
+                 "output": path, "cues": clipbasket.clip_cues(cues, item)}
+                for item, path in zip(self.basket, paths)]
+        self.basket_exporter.start(jobs, self.burn_style())
+        self._set_basket(self.basket, f"正在輸出切片籃…0%（共 {len(jobs)} 支）")
+        return True
+
+    def _ask_basket_folder(self, start):
+        return QFileDialog.getExistingDirectory(self, "切片籃要輸出到哪個資料夾", start)
+
+    def _on_basket_progress(self, ratio, message):
+        self._set_basket(self.basket, f"正在輸出切片籃…{int(round(ratio * 100))}%　{message}")
+
+    def _on_basket_done(self, outputs):
+        self.last_basket_export = outputs
+        folder = os.path.dirname(outputs[0]) if outputs else ""
+        note = f"輸出了 {len(outputs)} 支到 {folder}（每支旁邊附 .srt）"
+        self._set_basket(self.basket, note)
+        bar = self.window().statusBar() if hasattr(self.window(), "statusBar") else None
+        if bar is not None:
+            bar.showMessage(note, 10000)
+
+    def _on_basket_failed(self, message, outputs):
+        done = f"（前 {len(outputs)} 支已經輸出）" if outputs else ""
+        self._set_basket(self.basket, f"切片籃輸出失敗{done}：{message}")
+        self._show_track_error(f"切片籃輸出失敗{done}：{message}")
+
     def go_to_marker(self, index):
         """播放頭跳到第 index 個標記，回傳有沒有跳。"""
         if not 0 <= index < len(self.markers):
@@ -1621,6 +1732,7 @@ class PlayerPanel(QWidget):
             "style": clean_style(self._style),
             "bin": list(self.bin_paths),
             **({"markers": [dict(m) for m in self.markers]} if self.markers else {}),
+            **({"basket": [dict(x) for x in self.basket]} if self.basket else {}),
         }
 
     def _normalized_project(self):
@@ -1641,7 +1753,7 @@ class PlayerPanel(QWidget):
             return False
         return bool(self.tracks["overlays"] or self.tracks["music"] or self.main_adjust
                     or any(self.cut_overrides.values()) or self.manual_cuts
-                    or self.main_splits or self.segment_order or self.markers)
+                    or self.main_splits or self.segment_order or self.markers or self.basket)
 
     def save_project(self, path=None):
         """
@@ -1731,6 +1843,7 @@ class PlayerPanel(QWidget):
         self.main_splits = cutmarks.normalize_splits(state["cuts"].get("splits") or [])
         self.segment_order = cutmarks.normalize_order(state["cuts"].get("order") or [])
         self._set_markers(state.get("markers") or [])
+        self._set_basket(state.get("basket") or [])
         seam = state["seam"]
         # 專案的轉場可以比選單給的長（最多 assemble.MAX_TRANSITION）：放得下才不會悄悄被改短
         self.seam_spin.setMaximum(max(self.seam_spin.maximum(), seam["duration"]))
@@ -2711,6 +2824,49 @@ GAP_TIP = ("停頓門檻：句子之間空多久才剪（跟一般版的「最�
 BURN_TIP = ("<p>勾了：〔照剪點輸出〕〔輸出多軌〕把字幕照剪後的時間燒進畫面（樣式照字幕樣式面板），"
             "做出來就能直接上傳；旁邊照樣放一份 .srt。不勾：只附 .srt、畫面上沒有字。</p>")
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
+
+
+class BasketExporter(QObject):
+    """
+    切片籃（E-11e1）：在背景逐支輸出（`assemble.render`，每支是主片的一段），旁邊放一份對齊好的 .srt；
+    給了 burn_style 就把字幕燒進畫面（同〔字幕燒進畫面〕）。進度與結果用訊號送回主執行緒。
+    """
+
+    progress = Signal(float, str)
+    finished = Signal(object)  # [輸出的檔, …]
+    failed = Signal(str, object)  # (原因, 失敗前已經輸出的檔)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.busy = False
+
+    def start(self, jobs, burn_style=None):
+        self.busy = True
+        threading.Thread(target=self._run, args=([dict(j) for j in jobs], burn_style), daemon=True).start()
+
+    def _run(self, jobs, burn_style):
+        outputs = []
+        total = len(jobs)
+        try:
+            for n, job in enumerate(jobs, 1):
+                name = os.path.basename(job["output"])
+
+                def report(ratio, _message, _n=n, _name=name):
+                    self.progress.emit(((_n - 1) + max(0.0, min(float(ratio), 1.0))) / total, f"[{_n}/{total}] {_name}")
+
+                cues = job["cues"]
+                assemble_mod.render(job["timeline"], job["output"], report,
+                                    burn_cues=cues if burn_style is not None and cues else None,
+                                    burn_style=burn_style if cues else None)
+                if cues:
+                    cueedit.save_cues(cues, os.path.splitext(job["output"])[0] + ".srt")
+                outputs.append(job["output"])
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.busy = False
+            self.failed.emit(str(exc), outputs)
+            return
+        self.busy = False
+        self.finished.emit(outputs)
 
 
 class TrackExporter(QObject):
