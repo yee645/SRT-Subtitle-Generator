@@ -141,9 +141,7 @@ def source_range(mark_in, mark_out, length):
     來源監看的入出點 → 要用素材的 (開始, 結束)。沒標入點＝0、沒標出點＝素材結尾；夾在 0～length。
     出點不在入點之後 MIN_SOURCE 秒以上（或長度不明）：None。
     """
-    length = float(length or 0.0)
-    if length <= 0:
-        return None
+    length = float(length or 0.0)  # 長度不明（0）：下面的出點－入點一定不到 MIN_SOURCE，回傳 None
     start = 0.0 if mark_in is None else min(max(float(mark_in), 0.0), length)
     end = length if mark_out is None else min(max(float(mark_out), 0.0), length)
     if end - start < MIN_SOURCE - 1e-9:

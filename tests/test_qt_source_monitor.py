@@ -177,7 +177,9 @@ else:
     wait_until(lambda: sm.slider.maximum() > 7500, 10000)
     check("聲音：〔放到畫面軌〕停用、提示寫原因", not sm.overlay_btn.isEnabled() and "沒有畫面" in sm.overlay_btn.toolTip())
     check("換素材：入出點清掉", (sm.mark_in, sm.mark_out) == (None, None))
-    check("〔放到畫面軌〕直接叫也不放", not sm.place("overlays") and p.tracks["overlays"] == [])
+    before = len(errors)
+    check("〔放到畫面軌〕直接叫也不放（先擋下、不去讀檔跳錯誤）", not sm.place("overlays") and p.tracks["overlays"] == []
+          and len(errors) == before, str(errors[before:]))
     QTest.mouseClick(sm.music_btn, Qt.LeftButton)
     wait(60)
     mu = p.tracks["music"]
