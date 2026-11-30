@@ -168,6 +168,16 @@ else:
     check("〔刪除〕：拿掉選的那個、尺規少一面旗子、選取移到剩下的", [m["t"] for m in p.markers] == [5.0]
           and len(tv.marker_xs()) == 1 and ml.list.currentRow() == 0)
 
+    seek(6.5)
+    tv.setFocus()
+    key(Qt.Key_M)
+    rect = ml.list.visualItemRect(ml.list.item(1))
+    QTest.mouseClick(ml.list.viewport(), Qt.LeftButton, Qt.NoModifier, rect.center())
+    wait(40)
+    QTest.mouseClick(ml.remove_btn, Qt.LeftButton)
+    wait(40)
+    check("選第 2 個再〔刪除〕：拿掉的是選的那個（不是第一個）", [m["t"] for m in p.markers] == [5.0], str(p.markers))
+
     # ----- 7. 專案 -----
     seek(3.0)
     tv.setFocus()
