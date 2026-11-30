@@ -402,6 +402,10 @@ if old_app_src is not None:
         # 字幕，純資料與純計算、零 GUI 依賴、不 import config（全新檔案）。介面在 gui_qt/basket_list.py、
         # 輸出在 gui_qt/player.py 的 BasketExporter，test_clipbasket.py 驗規則。
         "subtitle/clipbasket.py",
+        # 剪輯器 E-11e3：切片籃匯出 CMX3600 EDL、審片標記匯出 Resolve 標記 EDL 與 YouTube 章節文字（章節照
+        # chaptercheck 的規則檢查），純計算、零 GUI 依賴、不 import config（全新檔案）。寫檔與介面在
+        # gui_qt/player.py、basket_list.py、marker_list.py，test_markexport.py 驗規則。
+        "subtitle/markexport.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

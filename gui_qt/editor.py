@@ -82,7 +82,9 @@ MENUS = (
               ("匯入素材…", "media_bin.import_btn", ""), None,
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
-              ("匯出…", "export_button", "Ctrl+E"), None, ("關閉視窗", "@close", ""))),
+              ("匯出…", "export_button", "Ctrl+E"), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
+              ("審片標記匯出 EDL…", "marker_list.edl_btn", ""), ("審片標記複製成 YouTube 章節", "marker_list.chapters_btn", ""),
+              None, ("關閉視窗", "@close", ""))),
     ("編輯", (("復原", "player_panel.undo_btn", "Ctrl+Z"), ("重做", "player_panel.redo_btn", "Ctrl+Shift+Z"), None,
               ("在播放頭分割", "split_tool", "Ctrl+B"), ("刪除選取", "delete_tool", "Delete"), None,
               ("標入點", "@mark:in", "I"), ("標出點", "@mark:out", "O"), ("剪掉入點到出點", "@mark:cut", "X"),
@@ -195,6 +197,8 @@ FEATURE_MAP = (
     ("審片標記清單（E-10c，新功能：M 加、Shift+M／Ctrl+Shift+M 跳、寫備註）", "marker_list", "inspector"),
     ("切片籃（E-11e1，新功能：I／O 標好按 B 加進來、取名、排順序、一次輸出多支）", "basket_list", "inspector"),
     ("審片段落加進切片籃（E-11e2，新功能：選取的段落一段一支）", "review_panel.basket_btn", "left:smart"),
+    ("切片籃匯出 EDL（E-11e3，新功能：Premiere／Resolve）", "basket_list.edl_btn", "inspector"),
+    ("審片標記匯出章節與 EDL（E-11e3，新功能：YouTube 章節、Resolve 標記）", "marker_list.chapters_btn", "inspector"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),
     ("剪後條（E-10d，新功能：剪掉的地方收起來看剪完多長、接幾刀，點了跳過去；E-10e 拖一塊換片段順序）", "cut_strip", "preview"),
     ("字幕的文字（逐句校對的編輯框，E-3a 搬到屬性面板）", "cue_panel.editor", "inspector"),
@@ -1685,12 +1689,14 @@ class EditorWindow(MainWindow):
     def _probe_fps(self):
         path = self.player_panel.media_path
         self.media_fps = playhead.DEFAULT_FPS
+        self.player_panel.media_fps = self.media_fps
         if path:
             self._fps_probe.start(path)
 
     def _on_fps(self, path, fps):
         if path == self.player_panel.media_path:
             self.media_fps = playhead.clean_fps(fps)
+            self.player_panel.media_fps = self.media_fps  # EDL 時間碼用（E-11e3）
 
     def step_frame(self, frames):
         """上一格（-1）／下一格（+1）：先暫停，再照影格率走；回傳新的位置（毫秒），沒開影片是 None。"""
