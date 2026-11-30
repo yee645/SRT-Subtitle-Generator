@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from gui_qt import icons, theme
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
+from gui_qt.cut_strip import CutStrip
 from gui_qt.marker_list import MarkerList
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
@@ -178,6 +179,7 @@ FEATURE_MAP = (
     ("疊加素材的畫面調整（E-8d 攤在屬性面板）", "overlay_picture", "inspector"),
     ("審片標記清單（E-10c，新功能：M 加、Shift+M／Ctrl+Shift+M 跳、寫備註）", "marker_list", "inspector"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),
+    ("剪後條（E-10d，新功能：剪掉的地方收起來看剪完多長、接幾刀，點了跳過去）", "cut_strip", "preview"),
     ("字幕的文字（逐句校對的編輯框，E-3a 搬到屬性面板）", "cue_panel.editor", "inspector"),
     ("字幕的開始／結束時間（E-3a；原本只能在時間軸上拖）", "cue_start_spin", "inspector"),
     ("字幕的開始／結束時間（結束）", "cue_end_spin", "inspector"),
@@ -704,6 +706,13 @@ class EditorWindow(MainWindow):
         p.view.setMinimumSize(320, 180)
         col.addWidget(p.view, 1)
         col.addWidget(p.slider)
+        # E-10d：剪後條（剪掉的地方收起來、保留片段接在一起；有剪點才出現）
+        self.cut_strip = CutStrip()
+        col.addWidget(self.cut_strip)
+        p.cutsChanged.connect(self._sync_cut_strip)
+        p.timeline.durationChanged.connect(lambda _d: self._sync_cut_strip())
+        p.player.positionChanged.connect(lambda ms: self.cut_strip.set_position(ms / 1000.0))
+        self.cut_strip.seekRequested.connect(self._seek_from_strip)
         row = QHBoxLayout()
         # E-6a：時間碼改成「時:分:秒.百分之一秒」（播放器原本那個「分:秒.十分之一秒」收起來，四頁籤照舊）
         p.time_label.setParent(self.legacy_central)  # 換父元件就藏起來了（收起來的外殼）
@@ -1080,6 +1089,18 @@ class EditorWindow(MainWindow):
         self._sync_timeline_empty()
         col.addWidget(self.timeline_stack)
         return panel
+
+    def _sync_cut_strip(self):
+        keep, duration, has_cuts = self.player_panel.kept_view()
+        self.cut_strip.set_cuts(keep, duration, has_cuts)
+        self.cut_strip.set_position(self.player_panel.player.position() / 1000.0)
+
+    def _seek_from_strip(self, seconds):
+        """點剪後條：跳到剪後那個位置對應的原片秒數（停在保留片段裡，不會落進剪掉的地方）。"""
+        ms = int(round(seconds * 1000))
+        self.player_panel.player.setPosition(ms)
+        self.player_panel.timeline.set_position(ms)
+        self.cut_strip.set_position(seconds)
 
     def _zoom_from_slider(self, value):
         self.player_panel.timeline.set_zoom(timeline_mod.slider_to_zoom(value))
@@ -1631,6 +1652,8 @@ class EditorWindow(MainWindow):
         if hasattr(self, "_timecode_side"):
             self._fit_timecode()  # 樣式表換了，時間碼的字寬跟著重量
         t = theme.tokens(self._theme)
+        if hasattr(self, "cut_strip"):
+            self.cut_strip.set_theme(self._theme)
         for btn, icon_name in self._icon_buttons:
             if btn is self.export_button:
                 btn.setIcon(icons.icon(icon_name, t["accent.text"], size=16))
