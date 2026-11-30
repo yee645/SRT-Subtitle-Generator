@@ -36,13 +36,53 @@ def insert_timeline(main_path, main_duration, at, clip_path, span):
     return {"main": main, "overlays": [], "music": []}
 
 
-def insert_output_path(main_path, exists=os.path.exists):
-    """新主片檔放在原本主片旁邊：「片名_插入1.mp4」，已經有就 2、3…（不蓋掉任何檔案）。"""
+def insert_output_path(main_path, exists=os.path.exists, tag="插入"):
+    """新主片檔放在原本主片旁邊：「片名_插入1.mp4」（接片是「片名_接片1.mp4」），已經有就 2、3…（不蓋掉任何檔案）。"""
     base, _ext = os.path.splitext(main_path)
     n = 1
-    while exists(f"{base}_插入{n}.mp4"):
+    while exists(f"{base}_{tag}{n}.mp4"):
         n += 1
-    return f"{base}_插入{n}.mp4"
+    return f"{base}_{tag}{n}.mp4"
+
+
+APPEND_TAG = "接片"
+
+
+def append_timeline(main_path, main_duration, clips):
+    """
+    接片（E-11d1）：主片整支＋clips 依序整支接在後面。clips＝[(路徑, 秒數)]。
+    回傳 (多軌時間軸, 每一支的 (接在哪一秒, 長度))；之後照 `append_state` 整理專案。
+    """
+    at = float(main_duration)
+    if at <= _EPS:
+        raise ValueError("主片還沒有長度，先開好影片再接")
+    main = [{"path": main_path, "in": 0.0, "out": round(at, 3)}]
+    steps = []
+    for path, seconds in clips:
+        seconds = float(seconds or 0.0)
+        if seconds <= _EPS:
+            raise ValueError(f"讀不出 {os.path.basename(str(path))} 的長度")
+        main.append({"path": path, "in": 0.0, "out": round(seconds, 3)})
+        steps.append((round(at, 3), round(seconds, 3)))
+        at += seconds
+    if not steps:
+        raise ValueError("沒有要接的影片")
+    return {"main": main, "overlays": [], "music": []}, steps
+
+
+def append_state(state, steps, new_media):
+    """
+    接片之後的專案狀態：每一支照 `shift_state` 在片尾插入（接縫各加一個主片切點，接上來的每一支是獨立的一段）。
+    接在最後、前面的字幕都沒動，所以自動剪點的微調照留（插入才需要清掉）。
+    """
+    overrides = copy.deepcopy((state.get("cuts") or {}).get("overrides") or {})
+    st = state
+    for at, length in steps:
+        st, _dropped = shift_state(st, at, length, new_media)
+    if not steps:
+        st = copy.deepcopy(state)
+    st.setdefault("cuts", {})["overrides"] = overrides
+    return st
 
 
 def shift_time(t, at, length):
