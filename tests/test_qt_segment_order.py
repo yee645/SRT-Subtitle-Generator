@@ -114,6 +114,13 @@ else:
 
     # ----- 2. 點、原位、Esc -----
     before = list(p.segment_order)
+    y = strip.height() // 2
+    QTest.mousePress(strip, Qt.LeftButton, Qt.NoModifier, QPoint(int(mid(1)), y))
+    QTest.mouseMove(strip, QPoint(int(mid(1)) + 3, y))
+    wait(20)
+    check("按著移動不到 6px：還不算拖曳（不畫插入線）", strip.drag_target == -1, str(strip.drag_target))
+    QTest.mouseRelease(strip, Qt.LeftButton, Qt.NoModifier, QPoint(int(mid(1)) + 3, y))
+    wait(40)
     drag(mid(1), mid(1) + 3, steps=1)
     check("移動不到 6px（點）：不換、照舊跳過去", p.segment_order == before and abs(p.player.position() - 1000) < 300,
           f"{p.segment_order} {p.player.position()}")

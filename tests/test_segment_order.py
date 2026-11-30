@@ -36,6 +36,7 @@ check("照排序重排", cm.ordered_keep(keep, o) == [(9.0, 10.0), (0.0, 2.0), (
 check("搬回原位：排序清空（照時間排不存）", cm.move_segment(keep, o, 0, 2) == [])
 check("搬超出範圍的段：排序不變", cm.move_segment(keep, o, 7, 0) == o)
 check("目標超出範圍：放最後", cm.move_segment(keep, [], 0, 99) == [3.5, 9.0, 0.0])
+check("目標是負的：當作最前面（第 1 段搬到最前面＝不變）", cm.move_segment(keep, [], 0, -1) == [])
 more = cm.split_keep(keep, [5.0])
 check("剪點改了：對得上的照舊、新切出來的接在原片裡前一段的後面",
       cm.ordered_keep(more, o) == [(9.0, 10.0), (0.0, 2.0), (3.5, 5.0), (5.0, 8.0)], str(cm.ordered_keep(more, o)))
