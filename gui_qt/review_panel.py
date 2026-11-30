@@ -215,6 +215,17 @@ class ThumbWorker(QObject):
         self.finished.emit(results)
 
 
+BASKET_TIP = ("選取的段落加進切片籃（屬性面板「專案」頁）：一段一支，名字用那段話的開頭；"
+              "之後在切片籃改名、選直式、一次全部輸出。已經在切片籃裡的不重複加")
+BASKET_NAME_CHARS = 12
+
+
+def basket_name(text):
+    """段落加進切片籃時的名字：那段話的開頭（空白收成一個，太長截掉加「…」）。"""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= BASKET_NAME_CHARS else text[:BASKET_NAME_CHARS] + "…"
+
+
 class ShortsWorker(QObject):
     """背景執行緒：逐支輸出直式短片（一般版同一個 `shorts.cut_vertical_clip`）。busy 由畫面那邊放下。"""
 
@@ -429,7 +440,11 @@ class ReviewPanel(QWidget):
         self.toggle_btn = QPushButton("切換保留")
         self.suggest_btn = QPushButton("套用建議")
         self.keep_all_btn = QPushButton("全部保留")
-        for w in (self.toggle_btn, self.suggest_btn, self.keep_all_btn):
+        # E-11e2：選取的段落加進切片籃（剪輯器屬性面板）；四頁籤沒有切片籃，剪輯器才露出來
+        self.basket_btn = QPushButton("加進切片籃")
+        self.basket_btn.setToolTip(BASKET_TIP)
+        self.basket_btn.setVisible(False)
+        for w in (self.toggle_btn, self.suggest_btn, self.keep_all_btn, self.basket_btn):
             ops.addWidget(w)
         ops.addSpacing(14)
         ops.addWidget(QLabel("顯示"))
@@ -667,6 +682,7 @@ class ReviewPanel(QWidget):
         self.worker.failed.connect(self._on_failed)
         self.analyze_btn.clicked.connect(self.start_analysis)
         self.toggle_btn.clicked.connect(self.toggle_selected)
+        self.basket_btn.clicked.connect(lambda _c=False: self.add_selected_to_basket())
         self.suggest_btn.clicked.connect(self.apply_suggestions)
         self.keep_all_btn.clicked.connect(self.keep_all)
         self.search_btn.clicked.connect(self.search_next)
@@ -813,6 +829,17 @@ class ReviewPanel(QWidget):
         rows = sorted(self.tree.indexOfTopLevelItem(row) for row in self.tree.selectedItems())
         return [self.visible[r] for r in rows if 0 <= r < len(self.visible)]
 
+    def add_selected_to_basket(self):
+        """〔加進切片籃〕（E-11e2）：選取的段落一段一段加進切片籃，名字用那段話的開頭。回傳加了幾段。"""
+        picked = [self.items[n] for n in self.selected_segments()]
+        if not picked:
+            self.status_label.setText("先在清單選段落（可以按住 Ctrl／Shift 多選），再按〔加進切片籃〕。")
+            return 0
+        ranges = [(i["start"], i["end"], basket_name(i.get("text", ""))) for i in picked]
+        added = self.player.add_ranges_to_basket(ranges, "從審片段落")
+        self.status_label.setText(self.player.basket_note + ("（在屬性面板的「切片籃」取名、全部輸出）" if added else ""))
+        return added
+
     def current_segment(self):
         row = self.tree.indexOfTopLevelItem(self.tree.currentItem()) if self.tree.currentItem() else -1
         return self.visible[row] if 0 <= row < len(self.visible) else -1
@@ -894,7 +921,7 @@ class ReviewPanel(QWidget):
         self.analyze_btn.setEnabled(idle)
         self.analyze_btn.setText("分析中…" if self.worker.busy else "開始分析")
         self.progress_bar.setVisible(not idle)
-        for w in (self.toggle_btn, self.suggest_btn, self.keep_all_btn, self.search_btn, self.search_edit,
+        for w in (self.toggle_btn, self.suggest_btn, self.keep_all_btn, self.basket_btn, self.search_btn, self.search_edit,
                   *self.filter_buttons.values(), *self.cut_buttons.values(), *self.export_buttons.values(),
                   *self.publish_buttons.values(), self.thumb_btn,
                   *self.shorts_buttons.values()):

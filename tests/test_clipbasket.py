@@ -8,6 +8,8 @@
 5. clip_timeline／clip_cues：主片那一段帶調整；字幕平移到 0 起、跨頭尾的切掉、外面的不要、空白的不要。
 6. shift（插入）：插入點之後推、跨過的變長、之前的不動。
 7. 專案：存得進去、讀得回來；空的不寫；壞的講是哪一段；插入時跟著推。
+8. E-11e2：直式（選填 vertical，橫式不寫）、檔名加「_直式」、清單標〔直式〕；一次加多段（跳過太短、重複的）；
+   審片標記 → 段落（標記到下一個、最後一個到片尾、名字用備註）。
 """
 import json
 import os
@@ -126,6 +128,33 @@ check("專案檔：存進檔案、讀得回來（含名字）", loaded.get("bask
 check("專案檔：空的不寫進檔案", '"basket"' not in json.dumps(project.to_document(dict(norm, basket=[]), proj_path)))
 appended = insertclip.append_state(norm, [(10.0, 3.0)], "/x/m_接片1.mp4")
 check("接片：切片籃不動", appended["basket"] == norm["basket"])
+
+# ----- 8 -----
+check("直式：存 True、橫式不寫", cb.normalize([{"start": 0, "end": 1, "vertical": True},
+                                         {"start": 1, "end": 2, "vertical": False}])
+      == [{"start": 0.0, "end": 1.0, "name": "", "vertical": True}, {"start": 1.0, "end": 2.0, "name": ""}])
+check("直式：不是 true／false 拒收", "直式" in raises(lambda: cb.normalize([{"start": 0, "end": 1, "vertical": "yes"}])))
+v = cb.set_vertical(three, 1, True)
+check("set_vertical：打開、不改傳進來的", v[1].get("vertical") is True and "vertical" not in three[1])
+check("set_vertical：關掉就拿掉", "vertical" not in cb.set_vertical(v, 1, False)[1])
+check("set_vertical：超出範圍不動", cb.set_vertical(three, 7, True) == three)
+check("直式的檔名加「_直式」（同一段的橫式分得開）", cb.output_paths(
+    [{"start": 0, "end": 1, "name": "開場"}, {"start": 0, "end": 1, "name": "開場", "vertical": True}], "o", "片",
+    lambda _p: False) == [os.path.join("o", "片_開場.mp4"), os.path.join("o", "片_開場_直式.mp4")])
+check("清單標〔直式〕、放在名字前面（長名字截掉也看得到）", cb.label(v, 1, two_lines=True).startswith("02　〔直式〕b\n")
+      and "〔直式〕" not in cb.label(v, 0), cb.label(v, 1, two_lines=True))
+check("插入時直式跟著留著", cb.shift(v, 0.0, 1.0, insertclip.shift_time)[1].get("vertical") is True)
+many, added, skipped = cb.add_many([{"start": 1.0, "end": 3.0, "name": "舊"}],
+                                   [(1.0, 3.0, "重複"), (5, 4, "反了"), (6, 6.02, "太短"), (7, 9, None), (7, 9, "又重複")],
+                                   duration=8.5)
+check("一次加多段：重複的、太短的跳過，反了的對調，超過片長夾住",
+      [(x["start"], x["end"], x["name"]) for x in many] == [(1.0, 3.0, "舊"), (4.0, 5.0, "反了"), (7.0, 8.5, "")]
+      and (added, skipped) == (2, 3), f"{many} {added} {skipped}")
+check("標記 → 段落：到下一個、最後一個到片尾、照時間排、名字用備註",
+      cb.marker_ranges([{"t": 6.0, "note": ""}, {"t": 1.0, "note": "開場"}], 10.0) == [(1.0, 6.0, "開場"), (6.0, 10.0, "")])
+check("標記 → 段落：太短的不要（兩個標記貼在一起、最後一個就在片尾）",
+      cb.marker_ranges([{"t": 1.0}, {"t": 1.02}, {"t": 9.98}], 10.0) == [(1.02, 9.98, "")])
+check("沒有標記：沒有段落", cb.marker_ranges([], 10.0) == [])
 
 print()
 print("FAIL:", len(failures)) if failures else print("全部通過")
