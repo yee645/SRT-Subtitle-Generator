@@ -78,6 +78,7 @@ class MediaBin(QWidget):
     """素材庫：〔匯入素材…〕＋縮圖格＋〔加到播放頭〕〔開成主片〕〔移除〕。"""
 
     changed = Signal()
+    previewRequested = Signal(str)  # E-10f：〔看素材〕在來源監看開這個檔
 
     def __init__(self, player, icon_for=None, parent=None):
         super().__init__(parent)
@@ -105,12 +106,14 @@ class MediaBin(QWidget):
         self.add_btn.setToolTip("選取的素材放到播放頭的位置：影片與圖片疊在畫面上、聲音放音樂軌（一個接一個）")
         self.main_btn = QPushButton("開成主片")
         self.main_btn.setToolTip("把選取的影片當主片開啟（換主片會清掉素材軌與畫面調整，沒存的會先問）")
+        self.preview_btn = QPushButton("看素材")
+        self.preview_btn.setToolTip("在來源監看播這個影片或聲音（不動主片）：標入出點，只把那一段放到時間軸的播放頭")
         self.remove_btn = QPushButton("移除")
         self.remove_btn.setToolTip("從素材庫拿掉（不刪檔案，已經放上時間軸的不受影響）")
 
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
-        for btn in (self.add_btn, self.main_btn, self.remove_btn):
+        for btn in (self.add_btn, self.preview_btn, self.main_btn, self.remove_btn):
             buttons.addWidget(btn)
         buttons.addStretch(1)
         layout = QVBoxLayout(self)
@@ -127,6 +130,7 @@ class MediaBin(QWidget):
         self.add_btn.clicked.connect(lambda _c=False: self.add_selected())
         self.main_btn.clicked.connect(lambda _c=False: self.open_selected_as_main())
         self.remove_btn.clicked.connect(lambda _c=False: self.remove_selected())
+        self.preview_btn.clicked.connect(lambda _c=False: self.preview_selected())
         self.list.itemSelectionChanged.connect(self._update_buttons)
         self.list.itemDoubleClicked.connect(lambda _item: self.add_selected())
         player.binRestored.connect(self.restore)
@@ -181,6 +185,14 @@ class MediaBin(QWidget):
     # ----- 動作 -----
     def selected_paths(self):
         return [item.data(Qt.UserRole) for item in self.list.selectedItems()]
+
+    def preview_selected(self):
+        """〔看素材〕（E-10f）：選了一個影片或聲音就送去來源監看。回傳送了沒有。"""
+        paths = self.selected_paths()
+        if len(paths) != 1 or mediabin.kind_of(paths[0]) not in ("video", "audio"):
+            return False
+        self.previewRequested.emit(paths[0])
+        return True
 
     def add_selected(self):
         """選取的素材放到播放頭（一個接一個）；回傳放了幾個。"""
@@ -246,3 +258,4 @@ class MediaBin(QWidget):
         self.add_btn.setEnabled(bool(paths) and ready)
         self.main_btn.setEnabled(len(paths) == 1 and mediabin.kind_of(paths[0]) == "video")
         self.remove_btn.setEnabled(bool(paths))
+        self.preview_btn.setEnabled(len(paths) == 1 and mediabin.kind_of(paths[0]) in ("video", "audio"))

@@ -129,3 +129,49 @@ def file_filter():
     every = VIDEO_EXTS + IMAGE_EXTS + AUDIO_EXTS
     return (f"影片、圖片、聲音 ({globs(every)});;影片 ({globs(VIDEO_EXTS)});;圖片 ({globs(IMAGE_EXTS)});;"
             f"聲音 ({globs(AUDIO_EXTS)});;所有檔案 (*)")
+
+
+# ---- 來源監看（E-10f）：在素材本身上標入出點，放到時間軸的播放頭 ---------------------------------
+
+MIN_SOURCE = 0.1  # 入出點之間至少這麼長（秒）
+
+
+def source_range(mark_in, mark_out, length):
+    """
+    來源監看的入出點 → 要用素材的 (開始, 結束)。沒標入點＝0、沒標出點＝素材結尾；夾在 0～length。
+    出點不在入點之後 MIN_SOURCE 秒以上（或長度不明）：None。
+    """
+    length = float(length or 0.0)
+    if length <= 0:
+        return None
+    start = 0.0 if mark_in is None else min(max(float(mark_in), 0.0), length)
+    end = length if mark_out is None else min(max(float(mark_out), 0.0), length)
+    if end - start < MIN_SOURCE - 1e-9:
+        return None
+    return round(start, 3), round(end, 3)
+
+
+def trim_item(item, span):
+    """
+    素材軌的一段（`assemble.new_overlay`／`new_music` 的結果）只用素材的 span＝(開始, 結束)。
+    圖片（沒有 in／out）或 span 是 None：原樣（複本）。
+    """
+    out = dict(item)
+    if span is not None and "in" in out:
+        out["in"], out["out"] = round(float(span[0]), 3), round(float(span[1]), 3)
+    return out
+
+
+def range_label(mark_in, mark_out, length):
+    """來源監看下面那一行：「入點 0:01.2　出點 0:04.0　用 2.8 秒」；沒標的寫「頭」「尾」。"""
+    span = source_range(mark_in, mark_out, length)
+    left = "頭" if mark_in is None else _clock(mark_in)
+    right = "尾" if mark_out is None else _clock(mark_out)
+    used = f"用 {span[1] - span[0]:.1f} 秒" if span else "出點要在入點之後"
+    return f"入點 {left}　出點 {right}　{used}"
+
+
+def _clock(seconds):
+    tenths = int(round(max(float(seconds), 0.0) * 10))
+    minutes, rest = divmod(tenths, 600)
+    return f"{minutes}:{rest // 10:02d}.{rest % 10}"
