@@ -95,7 +95,7 @@ from gui_qt.picture_panel import PictureDialog
 from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
-from subtitle import mediabin
+from subtitle import insertclip, mediabin
 from subtitle import cueedit, cutmarks, picture, playhead
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
@@ -1016,6 +1016,24 @@ class PlayerPanel(QWidget):
         self.refresh_tracks()
         self.timeline.select_track_item(kind, len(self.tracks[kind]) - 1, seek=False)
         return True
+
+    def apply_insert(self, new_media, at, length):
+        """
+        來源監看〔插入〕輸出好新主片之後（E-10f2）：整條專案狀態在 at 之後往後推 length 秒、主片換成新檔
+        （`subtitle/insertclip.shift_state`），照專案還原。專案檔路徑照舊（存的時候存成新的樣子）。
+        回傳清掉幾筆自動剪點的微調（推不動的）；還原失敗回傳 None。
+        """
+        state, dropped = insertclip.shift_state(self.project_state(), at, length, new_media)
+        try:
+            state = project_mod.normalize_state(state)
+        except project_mod.ProjectError as exc:
+            self._show_track_error(f"插入後的專案整理不起來：{exc}")
+            return None
+        saved, path = self._saved_project, self.project_path
+        self.apply_project(state)
+        self._saved_project, self.project_path = saved, path  # 還是同一個專案：跟上次存的比，算有變更
+        self._refresh_info()
+        return dropped
 
     def drop_files(self, paths, row, seconds):
         """

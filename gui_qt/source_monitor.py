@@ -6,13 +6,17 @@
 - Space 播／停、拖進度條、I／O 標入點出點（下面那行寫「入點 0:01.2　出點 0:04.0　用 2.8 秒」，Alt+X 清掉）；
 - 〔放到畫面軌〕〔放到音樂軌〕：只用入點到出點那一段，放在主片時間軸的播放頭（照舊走 `add_track` 的檢查、
   可以 Ctrl+Z）。沒有畫面的檔不能放畫面軌、沒有聲音的不能放音樂軌（按鈕停用，提示寫原因）。
+- E-10f2〔插入到主片〕：那一段插進主片的播放頭、後面全部往後推。主片是一支檔案，所以在背景輸出一支新的主片
+  （原本的不動，放在旁邊叫「片名_插入1.mp4」），好了以後字幕、剪點、標記、素材照 `insertclip.shift_state` 推，
+  插進來的那段在畫面軌上是獨立一段。輸出要一點時間，進度寫在下面那行；輸出中按鈕停用。
 規則（入出點怎麼夾、標籤怎麼寫、只用一段）在 `subtitle/mediabin.py`。顏色只用色票名稱（樣式表照主題）。
 """
 from __future__ import annotations
 
 import os
+import threading
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QObject, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
@@ -20,7 +24,36 @@ from PySide6.QtWidgets import (QDialog, QGraphicsScene, QGraphicsView, QHBoxLayo
                                QVBoxLayout)
 
 from subtitle import assemble as assemble_mod
-from subtitle import mediabin
+from subtitle import insertclip, mediabin
+
+
+INSERT_TIP = ("入點到出點那一段插進主片的播放頭、後面全部往後推（字幕、剪點、標記、素材跟著推）。"
+              "會在主片旁邊輸出一支新的主片（原本的不動），要一點時間")
+
+
+class _InsertWorker(QObject):
+    """在背景輸出插入後的新主片（`assemble.render`）。"""
+    progress = Signal(float)
+    finished = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.busy = False
+
+    def start(self, timeline, output_path):
+        self.busy = True
+        threading.Thread(target=self._run, args=(timeline, output_path), daemon=True).start()
+
+    def _run(self, timeline, output_path):
+        try:
+            assemble_mod.render(timeline, output_path, lambda ratio, _m: self.progress.emit(float(ratio)))
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.busy = False
+            self.failed.emit(str(exc))
+            return
+        self.busy = False
+        self.finished.emit(output_path)
 
 
 def _clock(ms):
@@ -73,6 +106,13 @@ class SourceMonitor(QDialog):
         self.range_label = QLabel("")
         self.overlay_btn = QPushButton("放到畫面軌")
         self.music_btn = QPushButton("放到音樂軌")
+        self.insert_btn = QPushButton("插入到主片")
+        self.insert_btn.setToolTip(INSERT_TIP)
+        self._insert = _InsertWorker(self)
+        self._insert.progress.connect(lambda r: self.range_label.setText(f"正在輸出插入後的主片…{int(r * 100)}%"))
+        self._insert.finished.connect(self._on_inserted)
+        self._insert.failed.connect(self._on_insert_failed)
+        self._pending_insert = None
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
@@ -86,6 +126,7 @@ class SourceMonitor(QDialog):
         place.addWidget(self.range_label, 1)
         place.addWidget(self.overlay_btn)
         place.addWidget(self.music_btn)
+        place.addWidget(self.insert_btn)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
@@ -106,6 +147,7 @@ class SourceMonitor(QDialog):
         self.clear_btn.clicked.connect(lambda _c=False: self.clear_marks())
         self.overlay_btn.clicked.connect(lambda _c=False: self.place("overlays"))
         self.music_btn.clicked.connect(lambda _c=False: self.place("music"))
+        self.insert_btn.clicked.connect(lambda _c=False: self.insert())
         for key, slot in (("Space", self.toggle_play), ("I", lambda: self.set_mark("in")),
                           ("O", lambda: self.set_mark("out")), ("Alt+X", self.clear_marks)):
             QShortcut(QKeySequence(key), self, activated=slot, context=Qt.WidgetWithChildrenShortcut)
@@ -183,6 +225,48 @@ class SourceMonitor(QDialog):
             5000)
         return True
 
+    def inserting(self):
+        return self._insert.busy
+
+    def insert(self):
+        """〔插入到主片〕（E-10f2）：開始在背景輸出新主片。回傳是否開始。"""
+        p = self.player_panel
+        span = self.span()
+        if (not self.path or span is None or not self.has_video or self._insert.busy or not p.media_path
+                or p.media_duration() <= 0 or p.exporter.busy or p.track_exporter.busy):
+            return False
+        at = round(p.player.position() / 1000.0, 3)
+        try:
+            timeline = insertclip.insert_timeline(p.media_path, p.media_duration(), at, self.path, span)
+        except ValueError as exc:
+            p._show_track_error(str(exc))
+            return False
+        output = insertclip.insert_output_path(p.media_path)
+        self._pending_insert = (at, round(span[1] - span[0], 3), output)
+        self._insert.start(timeline, output)
+        self._refresh()
+        self.range_label.setText("正在輸出插入後的主片…0%")
+        return True
+
+    def _on_inserted(self, output):
+        at, length, _out = self._pending_insert
+        self._pending_insert = None
+        dropped = self.player_panel.apply_insert(output, at, length)
+        self._refresh()
+        if dropped is None:
+            return
+        note = (f"插入了 {length:.1f} 秒到 {_clock(at * 1000)}，後面往後推；新主片是 {os.path.basename(output)}"
+                "（原本的主片沒動）")
+        if dropped:
+            note += f"。自動剪點的 {dropped} 筆微調推不動，清掉了"
+        self.player_panel.window().statusBar().showMessage(note, 8000)
+        self.range_label.setText(note)
+
+    def _on_insert_failed(self, message):
+        self._pending_insert = None
+        self._refresh()
+        self.player_panel._show_track_error(f"插入失敗：{message}")
+
     # ---- 內部 ----------------------------------------------------------
 
     def _can(self, kind):
@@ -234,11 +318,16 @@ class SourceMonitor(QDialog):
         for w in (self.play_btn, self.in_btn, self.out_btn, self.slider):
             w.setEnabled(has)
         self.clear_btn.setEnabled(has and (self.mark_in is not None or self.mark_out is not None))
-        self.range_label.setText(mediabin.range_label(self.mark_in, self.mark_out, self.length) if has
-                                 else "在素材庫選一個影片或聲音按〔看素材〕")
+        if not (hasattr(self, "_insert") and self._insert.busy):
+            self.range_label.setText(mediabin.range_label(self.mark_in, self.mark_out, self.length) if has
+                                     else "在素材庫選一個影片或聲音按〔看素材〕")
         ok = has and self.span() is not None
         self.overlay_btn.setEnabled(ok and self.has_video)
         self.music_btn.setEnabled(ok and self.has_audio)
+        busy = self._insert.busy if hasattr(self, "_insert") else False
+        if hasattr(self, "insert_btn"):
+            self.insert_btn.setEnabled(ok and self.has_video and not busy)
+            self.insert_btn.setToolTip(INSERT_TIP if self.has_video or not has else "這個檔沒有畫面，不能插進主片")
         self.overlay_btn.setToolTip("入點到出點那一段疊在主片的播放頭（Ctrl+Z 復原）" if self.has_video or not has
                                     else "這個檔沒有畫面，不能放畫面軌")
         self.music_btn.setToolTip("入點到出點那一段放到音樂軌的播放頭（Ctrl+Z 復原）" if self.has_audio or not has

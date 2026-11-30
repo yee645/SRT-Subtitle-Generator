@@ -149,7 +149,7 @@ FEATURE_MAP = (
     ("深淺色", "theme_tool", "top"),
     ("匯出", "export_button", "top"),
     ("素材庫（匯入一批、縮圖、拖到時間軸、加到播放頭、開成主片；E-4）", "media_bin", "left:media"),
-    ("來源監看（E-10f，新功能：素材庫〔看素材〕播素材本身、I／O 標一段、放到畫面軌或音樂軌的播放頭）",
+    ("來源監看（E-10f，新功能：素材庫〔看素材〕播素材本身、I／O 標一段、放到畫面軌或音樂軌的播放頭；E-10f2 插入到主片）",
      "media_bin.preview_btn", "left:media"),
     ("開啟影片", "player_panel.open_btn", "left:media"),
     ("載入字幕", "player_panel.subs_btn", "left:media"),
