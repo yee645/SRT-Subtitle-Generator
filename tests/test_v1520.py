@@ -394,6 +394,10 @@ if old_app_src is not None:
         # 狀態在插入點之後往後推），純計算、零 GUI 依賴（全新檔案）。介面在 gui_qt/source_monitor.py，
         # test_insertclip.py 驗規則。
         "subtitle/insertclip.py",
+        # 剪輯器 E-11d3：接片不重新壓縮——讀串流規格、判斷能不能直接複製串流、ffmpeg concat demuxer 的清單與
+        # 指令。零 GUI 依賴、不 import config（全新檔案）；跑 ffprobe／ffmpeg 的地方可以換 runner。
+        # 介面在 gui_qt/player.py 的 MainRenderWorker，test_concatcopy.py 驗規則。
+        "subtitle/concatcopy.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
