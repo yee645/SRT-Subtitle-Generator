@@ -40,7 +40,7 @@ import os
 import subprocess
 from typing import Callable, Optional
 
-from . import picture
+from . import burner, picture
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff")
 SAMPLE_RATE = 48000
@@ -259,14 +259,16 @@ def _fmt(value):
 
 
 def build_command(timeline: dict, output_path: str, media: dict,
-                  canvas: Optional[tuple] = None, duck: Optional[dict] = None) -> list:
+                  canvas: Optional[tuple] = None, duck: Optional[dict] = None,
+                  burn: Optional[str] = None) -> list:
     """
     組出 ffmpeg 指令。timeline 要先 normalize。
 
     media：{路徑: {"video": bool, "audio": bool}}——每個素材有沒有畫面、有沒有聲音
     （圖片看副檔名）。canvas：(寬, 高, fps)，時間軸沒指定的部分用它補（render 會拿主軌
     第一段量到的值）；兩邊都沒有就用 1920x1080、30fps。duck：閃避的 {"threshold", "ratio"}，
-    省略用 DEFAULT_DUCK。
+    省略用 DEFAULT_DUCK。burn（E-11a）：疊加都疊好之後再套在畫面上的濾鏡（燒字幕的 `ass='…'`），
+    在片頭片尾淡入淡出之前——淡出時字幕跟畫面一起暗。
     """
     duck = dict(DEFAULT_DUCK, **(duck or {}))
     cw, ch, cfps = canvas or (None, None, None)
@@ -402,6 +404,10 @@ def build_command(timeline: dict, output_path: str, media: dict,
         audio_label = "aout"
     else:
         audio_label = "voice"
+
+    if burn:
+        filters.append(f"[{video}]{burn}[vsub]")
+        video = "vsub"
 
     # ---- 片頭淡入、片尾淡出：整個畫面（含疊加）與混好的聲音一起 ----
     fades_v, fades_a = [], []
@@ -1000,10 +1006,11 @@ def duck_settings(timeline: dict, media: dict, config: Optional[dict] = None) ->
 
 def render(timeline: dict, output_path: str,
            progress_cb: Optional[Callable[[float, str], None]] = None,
-           config: Optional[dict] = None) -> dict:
+           config: Optional[dict] = None, burn_cues=None, burn_style: Optional[dict] = None) -> dict:
     """
     照時間軸輸出一支影片。回傳 {"output", "duration", "width", "height", "fps"}。
-    config：完整設定（只用到 ducking）。
+    config：完整設定（只用到 ducking）。burn_cues（E-11a）：照剪後時間對齊好的字幕，照 burn_style
+    燒進畫面（同一次編碼）；None 或空的照舊不燒。
 
     素材不存在、輸出蓋到任何一個素材、ffmpeg 失敗 → 拋錯（AssembleError／RuntimeError）。
     先寫到同資料夾的暫存檔，成功才換名：失敗或中途停下（progress_cb 拋例外，例如使用者
@@ -1024,12 +1031,18 @@ def render(timeline: dict, output_path: str,
         # 第一段裁過或轉過：畫布照調整完的大小（直的轉成橫的不會被補一圈黑邊）
         canvas = picture.output_size(timeline["main"][0]["adjust"], first["width"], first["height"]) + (canvas[2],)
     duck = duck_settings(timeline, media, config) if any(m["duck"] for m in timeline["music"]) else None
+    with burner.burn_filter(burn_cues, burn_style, output_path) as burn:
+        return _run_render(timeline, output_path, progress_cb, media, canvas, duck, burn)
+
+
+def _run_render(timeline, output_path, progress_cb, media, canvas, duck, burn):
+    """render 的後半：組指令、跑 ffmpeg、成功才把暫存檔換名（burn 是燒字幕的濾鏡，暫存 ASS 由 render 管）。"""
     root, ext = os.path.splitext(output_path)
     temp = f"{root}.tmp-{os.getpid()}{ext or '.mp4'}"
-    command = build_command(timeline, temp, media, canvas, duck)
+    command = build_command(timeline, temp, media, canvas, duck, burn)
     total = main_duration(timeline)
     if progress_cb:
-        progress_cb(0.0, "正在組合時間軸…")
+        progress_cb(0.0, "正在組合時間軸…" if not burn else "正在組合時間軸、燒進字幕…")
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    text=True, encoding="utf-8", errors="ignore")

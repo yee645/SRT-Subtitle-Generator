@@ -142,8 +142,11 @@ def remap_cues(cues: list, keep_segments: list) -> list:
 
 
 def _build_filter_complex(keep_segments: list, has_video: bool,
-                          has_audio: bool) -> tuple:
-    """組出 trim+concat 的 filter_complex，回傳 (filter_complex, map 參數清單)。"""
+                          has_audio: bool, video_tail: Optional[str] = None) -> tuple:
+    """
+    組出 trim+concat 的 filter_complex，回傳 (filter_complex, map 參數清單)。
+    video_tail：接好之後再套在畫面上的濾鏡（E-11a 燒字幕的 `ass='…'`），一次編碼做完。
+    """
     parts = []
     concat_inputs = []
     for index, (start, end) in enumerate(keep_segments):
@@ -162,6 +165,9 @@ def _build_filter_complex(keep_segments: list, has_video: bool,
         f"{''.join(concat_inputs)}concat=n={len(keep_segments)}:"
         f"v={int(has_video)}:a={int(has_audio)}"
         f"{'[vout][aout]' if n_streams == 2 else ('[vout]' if has_video else '[aout]')}")
+    if has_video and video_tail:
+        parts[-1] = parts[-1].replace("[vout]", "[vcat]", 1)
+        parts.append(f";[vcat]{video_tail}[vout]")
     maps = []
     if has_video:
         maps += ["-map", "[vout]"]
@@ -182,6 +188,7 @@ def cut_media_segments(
     output_path: str,
     progress_cb: Optional[Callable[[float, str], None]] = None,
     label: str = "剪輯",
+    video_tail: Optional[str] = None,
 ) -> float:
     """
     依「要保留的片段」清單實際執行 ffmpeg trim+concat 裁切，回傳剪後秒數。
@@ -202,7 +209,7 @@ def cut_media_segments(
 
     kept_seconds = sum(end - start for start, end in keep_segments)
     filter_complex, maps = _build_filter_complex(
-        keep_segments, has_video, has_audio)
+        keep_segments, has_video, has_audio, video_tail)
     command = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-i", media_path,
