@@ -71,10 +71,13 @@ check("疊加列：影片、圖片放疊加；聲音不收", mediabin.track_for(
       and mediabin.track_for("overlays", "image") == "overlays" and mediabin.track_for("overlays", "audio") is None)
 check("音樂列：聲音、影片放音樂；圖片不收", mediabin.track_for("music", "audio") == "music"
       and mediabin.track_for("music", "video") == "music" and mediabin.track_for("music", "image") is None)
-check("其他列（字幕、畫面、列外）照種類放", all(mediabin.track_for(row, "audio") == "music"
+check("其他列（字幕、波形、列外）照種類放", all(mediabin.track_for(row, "audio") == "music"
                                              and mediabin.track_for(row, "video") == "overlays"
                                              and mediabin.track_for(row, "image") == "overlays"
-                                             for row in ("cues", "thumbs", "wave", "cuts", "ruler", "")))
+                                             for row in ("cues", "wave", "cuts", "ruler", "")))
+# E-11d2：畫面列的影片改成接在主片後面（原本跟其他列一樣放疊加）
+check("畫面列：影片接到主片後面（main）、圖片放疊加、聲音放音樂", mediabin.track_for("thumbs", "video") == "main"
+      and mediabin.track_for("thumbs", "image") == "overlays" and mediabin.track_for("thumbs", "audio") == "music")
 check("不認得的種類不收", mediabin.track_for("overlays", None) is None and mediabin.track_for("", "text") is None)
 
 # ----- 4 -----

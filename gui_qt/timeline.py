@@ -818,6 +818,8 @@ class TimelineView(QGraphicsView):
         self._drop_key, self._drop_plan = key, plan
         t = {k: QColor(v) for k, v in designtokens.TOKENS[palette_theme(self)].items()}
         x = seconds * self.px_per_sec
+        if plan["main"] and not (plan["overlays"] or plan["music"]):
+            x = self.duration * self.px_per_sec  # E-11d2：只有要接片的，線畫在主片片尾（接在那裡）
         line = QGraphicsLineItem(x, self.row_y["thumbs"], x, self.total_h)
         line.setPen(QPen(t["accent"], 2))
         line.setZValue(8)
@@ -828,6 +830,10 @@ class TimelineView(QGraphicsView):
             if plan[track]:
                 self._drop_chip(track, x, f"＋{len(plan[track])} 個（從 {when}）", t["accent"], t["accent.text"],
                                 "accept")
+        if plan["main"]:
+            end = self.duration * self.px_per_sec
+            self._drop_chip("thumbs", max(0.0, end - 4), f"＋{len(plan['main'])} 支接到主片後面", t["accent"],
+                            t["accent.text"], "accept")
         if plan["refused"] and row in self.row_y and row != "ruler":
             offset = self._drop_chip_right if plan.get(row) else x
             self._drop_chip(row, offset, mediabin.refused_note(row, plan["refused"]), t["track.cut"],
