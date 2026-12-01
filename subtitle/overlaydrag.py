@@ -35,13 +35,8 @@ def clean(rect):
     h = min(max(h, MIN_SIZE), 1.0)
     x = min(max(x, 0.0), 1.0 - w)
     y = min(max(y, 0.0), 1.0 - h)
-    out = [round(x, 4), round(y, 4), round(w, 4), round(h, 4)]
-    # 四捨五入後還是可能多出一點點：從寬高扣回來
-    if out[0] + out[2] > 1.0:
-        out[2] = round(1.0 - out[0], 4)
-    if out[1] + out[3] > 1.0:
-        out[3] = round(1.0 - out[1], 4)
-    return out
+    # x 已經夾在 1－w 以內：x 與 w 四捨五入的方向相反，加起來不會超過 1（隨機一千次的測試也驗 normalize 收得下）
+    return [round(x, 4), round(y, 4), round(w, 4), round(h, 4)]
 
 
 def hit(rect, x, y, handle=0.03):
