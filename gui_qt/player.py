@@ -273,6 +273,7 @@ class PlayerPanel(QWidget):
         self.media_fps = playhead.DEFAULT_FPS  # 剪輯器量到的影格率（EDL 時間碼用；E-11e3）
         self.basket = []  # E-11e1：切片籃 [{"start", "end", "name"}]（subtitle/clipbasket.py）
         self.basket_note = ""  # 切片籃下面那一行（加不進去的原因、輸出進度與結果）
+        self.basket_selected = -1  # 切片籃選的那一段（E-11j2：選直式的段落，直式框改那一段的焦點）
         self.last_basket_export = None
         self._index = CueIndex([])
         self._subtitle_path = ""
@@ -330,7 +331,8 @@ class PlayerPanel(QWidget):
         self.vertical_frame.focusCommitted.connect(self._on_vertical_focus)
         self.scene.addItem(self.vertical_frame)
         _shorts = shorts.resolve_shorts_settings(self._config)
-        self.vertical_frame.set_focus(_shorts["focus_x"], _shorts["mode"])
+        self._shared_focus = (_shorts["focus_x"], _shorts["mode"])  # 智慧剪輯的焦點與版式（大家共用）
+        self.vertical_frame.set_focus(*self._shared_focus)
 
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
@@ -1541,6 +1543,8 @@ class PlayerPanel(QWidget):
 
     def _set_basket(self, items, note=None):
         self.basket = clipbasket.normalize(items)
+        if self.basket_selected >= len(self.basket):
+            self.basket_selected = -1
         if note is not None:
             self.basket_note = note
         self.basketChanged.emit()
@@ -1647,6 +1651,7 @@ class PlayerPanel(QWidget):
         jobs = [{"timeline": clipbasket.clip_timeline(self.media_path, item, self.main_adjust),
                  "output": path, "cues": clipbasket.clip_cues(cues, item),
                  **({"vertical": dict(vertical, media=self.media_path, start=item["start"], end=item["end"],
+                                      focus_x=clipbasket.focus_of(item, vertical["focus_x"]),  # E-11j2：這段自己的
                                       source_cues=cues)} if item.get("vertical") else {})}
                 for item, path in zip(self.basket, paths)]
         self.basket_exporter.start(jobs, self.burn_style(), self.output_spec())
@@ -2701,7 +2706,45 @@ class PlayerPanel(QWidget):
 
     def set_vertical_focus(self, focus_x, mode=None):
         """智慧剪輯改了焦點或版式：框跟著移（不送 verticalFocusChanged，免得來回）。"""
-        self.vertical_frame.set_focus(focus_x, mode or self.vertical_frame.mode)
+        self._shared_focus = (float(focus_x), mode or self._shared_focus[1])
+        self._sync_frame_focus()
+
+    def frame_basket_index(self):
+        """直式框現在改的是切片籃的哪一段（選了直式的段落、版式是裁切）；改共用的焦點回傳 -1。"""
+        i = self.basket_selected
+        if 0 <= i < len(self.basket) and self.basket[i].get("vertical") and self._shared_focus[1] == "crop":
+            return i
+        return -1
+
+    def _sync_frame_focus(self):
+        """框照現在要改的那一個焦點畫：切片籃選的直式段落（有自己的用自己的），不然用共用的。"""
+        shared, mode = self._shared_focus
+        i = self.frame_basket_index()
+        if i >= 0:
+            item = self.basket[i]
+            self.vertical_frame.set_focus(clipbasket.focus_of(item, shared), mode,
+                                          clipbasket.display_name(self.basket, i))
+        else:
+            self.vertical_frame.set_focus(shared, mode)
+
+    def select_basket(self, index):
+        """切片籃選了第 index 段（-1＝沒選）：直式框跟著換成那段的焦點（E-11j2）。"""
+        self.basket_selected = index if 0 <= index < len(self.basket) else -1
+        self._sync_frame_focus()
+
+    def set_basket_focus(self, index, focus):
+        """第 index 段（直式的）自己的焦點；None 改回用智慧剪輯的。回傳有沒有改。"""
+        if not 0 <= index < len(self.basket) or not self.basket[index].get("vertical"):
+            return False
+        items = clipbasket.set_focus(self.basket, index, focus)
+        if items == self.basket:
+            return False
+        name = clipbasket.display_name(items, index)
+        note = (f"{name}的直式焦點改成 {items[index]['focus_x']:.2f}（只有這一段）" if focus is not None
+                else f"{name}改回用智慧剪輯的焦點")
+        self._set_basket(items, note)
+        self._sync_frame_focus()
+        return True
 
     def vertical_frame_note(self):
         """框打開了卻沒畫的原因（白話）；有畫、或沒打開回傳空字串。"""
@@ -2720,7 +2763,11 @@ class PlayerPanel(QWidget):
         self.vertical_frame.setVisible(show)
 
     def _on_vertical_focus(self, focus_x):
-        """直式框放開了：寫進設定（shorts.focus_x），告訴智慧剪輯。"""
+        """直式框放開了：切片籃選了直式段落就只改那一段（E-11j2）；不然寫進設定（shorts.focus_x），告訴智慧剪輯。"""
+        index = self.frame_basket_index()
+        if index >= 0:
+            self.set_basket_focus(index, focus_x)
+            return
         current = dict(self._config.get("shorts") or {})
         current["focus_x"] = round(float(focus_x), 2)
         self._config["shorts"] = current
