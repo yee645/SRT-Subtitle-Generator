@@ -1916,6 +1916,7 @@ class EditorWindow(MainWindow):
             self.cut_strip.set_theme(self._theme)
         if hasattr(self, "player_panel"):
             self.player_panel.vertical_frame.set_theme(self._theme)
+            self.player_panel.overlay_handles.set_theme(self._theme)
         if hasattr(self, "ripple_view"):
             self.ripple_view.set_theme(self._theme)
         if getattr(self, "source_monitor", None) is not None:

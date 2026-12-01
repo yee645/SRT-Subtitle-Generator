@@ -95,10 +95,11 @@ from gui_qt import picture_preview
 from gui_qt.overlay_preview import OverlayPreview
 from gui_qt.picture_panel import PictureDialog
 from gui_qt.vertical_frame import VerticalFrameItem
+from gui_qt.overlay_handles import OverlayHandlesItem
 from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
-from subtitle import insertclip, mediabin, verticalframe
+from subtitle import insertclip, mediabin, overlaydrag, verticalframe
 from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
@@ -333,6 +334,12 @@ class PlayerPanel(QWidget):
         _shorts = shorts.resolve_shorts_settings(self._config)
         self._shared_focus = (_shorts["focus_x"], _shorts["mode"])  # 智慧剪輯的焦點與版式（大家共用）
         self.vertical_frame.set_focus(*self._shared_focus)
+        # E-11k2：選了疊加畫面時，預覽上畫它的框與四個角的把手：拖位置、拉角改大小
+        self.overlay_handles = OverlayHandlesItem()
+        self.overlay_handles.rectDragged.connect(self._on_overlay_dragging)
+        self.overlay_handles.rectCommitted.connect(self._on_overlay_rect)
+        self._overlay_drag = None  # 拖到一半：(第幾段, rect)，預覽先照它畫（放開才寫回）
+        self.scene.addItem(self.overlay_handles)
 
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
@@ -506,7 +513,8 @@ class PlayerPanel(QWidget):
         self.position_combo = QComboBox()
         for key, label, _rect in assemble_mod.OVERLAY_POSITIONS:
             self.position_combo.addItem(label, key)
-        self.position_combo.setToolTip("疊上去的畫面放在哪裡：蓋滿，或四個角落的小畫面")
+        self.position_combo.addItem(CUSTOM_POSITION_LABEL, "custom")  # E-11k2：在預覽上拖好的位置
+        self.position_combo.setToolTip(POSITION_TIP)
         self.overlay_audio_box = QCheckBox("帶聲音")
         self.overlay_audio_box.setToolTip("疊加的影片自己的聲音也混進去（預設不帶，只用畫面）")
         self.overlay_picture_btn = QPushButton("調畫面…")
@@ -630,8 +638,7 @@ class PlayerPanel(QWidget):
         self.volume_spin.editingFinished.connect(self.history.end_merge)
         self.loop_box.toggled.connect(lambda on: self.set_track_props(loop=bool(on)))
         self.duck_box.toggled.connect(lambda on: self.set_track_props(duck=bool(on)))
-        self.position_combo.currentIndexChanged.connect(
-            lambda _i: self.set_track_props(rect=assemble_mod.position_rect(self.position_combo.currentData())))
+        self.position_combo.currentIndexChanged.connect(lambda _i: self._on_position_choice())
         self.overlay_audio_box.toggled.connect(lambda on: self.set_track_props(audio=bool(on)))
         self.timeline.trackItemMoved.connect(self._on_track_moved)
         self.timeline.trackItemDeleteRequested.connect(self.remove_track)
@@ -980,9 +987,15 @@ class PlayerPanel(QWidget):
         # 輸出的畫布是主片調整完的大小（裁過、轉過）：疊加素材的框照它算
         canvas = None if native.isEmpty() else picture.output_size(
             self.main_adjust, int(round(native.width())), int(round(native.height())))
-        self.overlay_preview.show(self.tracks["overlays"], seconds, self.media_duration(), self._video_rect(),
+        overlays = self.tracks["overlays"]
+        drag = getattr(self, "_overlay_drag", None)
+        if drag is not None and 0 <= drag[0] < len(overlays):  # 拖到一半（E-11k2）：先照拖到的位置畫
+            overlays = [dict(o, rect=drag[1]) if i == drag[0] else o for i, o in enumerate(overlays)]
+        self.overlay_preview.show(overlays, seconds, self.media_duration(), self._video_rect(),
                                   canvas,
                                   enabled=self.preview_box.isChecked())
+        if hasattr(self, "overlay_handles"):
+            self._sync_overlay_handles(seconds)
 
     def _update_track_buttons(self):
         ready = bool(self.media_path) and self.media_duration() > 0
@@ -1005,6 +1018,8 @@ class PlayerPanel(QWidget):
                 w.setVisible(name == kind)
                 w.setEnabled(idle)
         self.prop_label.setText(os.path.basename(item["path"]) if item else PROP_HINT)
+        if hasattr(self, "overlay_handles"):
+            self._sync_overlay_handles()
         if (kind == "overlays" and self._picture_dialog_open() and self.picture_dialog.target != "main"
                 and self.picture_dialog.target[1] != selected[1]):
             self._set_picture_target(("overlays", selected[1]))  # 小視窗開著時改選別段：跟著改調那一段
@@ -1023,6 +1038,8 @@ class PlayerPanel(QWidget):
             else:
                 where = assemble_mod.overlay_position(item)
                 self.position_combo.setCurrentIndex(max(self.position_combo.findData(where), 0))
+                self.position_combo.setToolTip(overlaydrag.describe(item.get("rect")) if where == "custom"
+                                               else POSITION_TIP)
                 image = assemble_mod.is_image(item["path"])
                 self.overlay_audio_box.setChecked(bool(item.get("audio")) and not image)
                 # 圖片沒有聲音可帶
@@ -1031,6 +1048,45 @@ class PlayerPanel(QWidget):
             for widgets in self._prop_widgets.values():
                 for w in widgets:
                     w.blockSignals(False)
+
+    def _on_position_choice(self):
+        """位置選單選了預設位置：照它擺。「自訂位置」只是顯示（在預覽上拖出來的），選它不改。"""
+        key = self.position_combo.currentData()
+        if key != "custom":
+            self.set_track_props(rect=assemble_mod.position_rect(key))
+
+    def selected_overlay(self):
+        """選了第幾段疊加畫面（沒選、選的是音樂回傳 -1）。"""
+        selected = self.timeline.track_selected
+        if selected and selected[0] == "overlays" and 0 <= selected[1] < len(self.tracks["overlays"]):
+            return selected[1]
+        return -1
+
+    def _sync_overlay_handles(self, seconds=None):
+        """選了的疊加畫面此刻在預覽上看得到才畫框與把手（E-11k2）；輸出中、關掉預覽畫面素材時不畫。"""
+        index = self.selected_overlay()
+        if seconds is None:
+            seconds = self.player.position() / 1000.0
+        show = (index >= 0 and self.preview_box.isChecked() and not self.track_exporter.busy
+                and any(i == index for i, _src in assemble_mod.overlays_at(self.tracks["overlays"], seconds,
+                                                                             self.media_duration())))
+        self.overlay_handles.set_geometry(self._video_rect())
+        self.overlay_handles.set_rect(self.tracks["overlays"][index].get("rect") or [0.0, 0.0, 1.0, 1.0]
+                                      if show else None)
+
+    def _on_overlay_dragging(self, rect):
+        """拖到一半：預覽的疊加畫面先照新的位置畫（還沒寫回，復原也還沒記）。"""
+        index = self.selected_overlay()
+        self._overlay_drag = (index, list(rect)) if index >= 0 else None
+        self.refresh_overlays()
+
+    def _on_overlay_rect(self, rect):
+        """放開：寫回那段素材的 rect（同一疊復原、輸出照新的位置）。"""
+        self._overlay_drag = None
+        if self.set_track_props(rect=overlaydrag.clean(rect)):
+            self._status(overlaydrag.describe(rect) + "（Ctrl+Z 復原）", 5000)
+        else:
+            self.refresh_overlays()
 
     def set_track_props(self, **changes):
         """
@@ -3041,6 +3097,10 @@ class CutExporter(QObject):
 
 
 logger = logging.getLogger(__name__)
+# E-11k2：疊加畫面的位置選單多一項「自訂」（在預覽上拖出來的位置；選它不改）
+CUSTOM_POSITION_LABEL = "自訂位置（預覽上拖）"
+POSITION_TIP = ("疊上去的畫面放在哪裡：蓋滿，或四個角落的小畫面。也可以在預覽上直接拖：按住框裡面搬位置、"
+                "拉四個角改大小（播放頭要在這段素材裡面才看得到框）")
 PROP_HINT = "（點時間軸上的素材可改屬性）"
 AUTOSAVE_MS = 60000  # 自動存檔的間隔（E-11b）
 TALK_TIP = ("一鍵剪口播：句間停頓、重講的較早那次、口頭禪（呃、嗯…）一次標成剪點，並勾「預覽剪後」——"
