@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import branding
+from subtitle import branding, introshift
 from subtitle.burner import ffmpeg_available
 from subtitle.errors import describe_exception
 from subtitle.pipeline import unique_path
@@ -31,7 +31,8 @@ from subtitle.pipeline import unique_path
 VIDEO_FILTER = "影片檔 (*.mp4 *.mov *.mkv *.avi *.webm *.m4v);;所有檔案 (*)"
 IMAGE_FILTER = "圖片檔 (*.png *.jpg *.jpeg *.webp *.bmp);;所有檔案 (*)"
 NOTE = ("幫影片接上片頭、片尾，疊上浮水印（Logo），設定一次、之後每支沿用。建議順序：燒錄→套版；"
-        "④燒錄完，來源會自動換成剛燒好的那一支。輸出成新檔（來源檔名加「_套版」），原檔不動；輸出到一半不能停。")
+        "④燒錄完，來源會自動換成剛燒好的那一支。輸出成新檔（來源檔名加「_套版」），原檔不動；輸出到一半不能停。"
+        "來源旁邊有字幕檔（或來源就是②開著的影片）時，會照片頭長度往後推、另存一份在套版影片旁邊。")
 IDLE = "設定好片頭／片尾／浮水印其中至少一項後，按「輸出套版影片」。"
 NO_SOURCE = "沒有來源影片：請先在②字幕頁開影片，或在「來源影片」另外選一支。"
 NO_FFMPEG = "找不到 ffmpeg，品牌套版需要它：請先按主視窗上方的「自動安裝 ffmpeg」。"
@@ -75,6 +76,8 @@ class BrandingBox(QGroupBox):
         self.config = player._config
         self.other_busy = other_busy
         self.last_output = ""
+        self.last_subtitle = None  # E-11i：上一次套版附的字幕（introshift.plan 的結果＋寫好沒有）
+        self._job = None  # (來源, 輸出, 設定)：套完時算附的字幕要推多少
         settings = branding.resolve_branding_settings(self.config)
 
         layout = QVBoxLayout(self)
@@ -152,6 +155,11 @@ class BrandingBox(QGroupBox):
         row.addWidget(self.progress_bar)
         row.addWidget(self.status_label, 1)
         layout.addLayout(row)
+        # E-11i：附的字幕推了多少、存在哪（另一行，狀態那一行照舊）
+        self.subtitle_note = QLabel()
+        self.subtitle_note.setWordWrap(True)
+        self.subtitle_note.setVisible(False)
+        layout.addWidget(self.subtitle_note)
 
         self.worker = BrandingWorker(self)
         self.worker.progress.connect(self._on_progress)
@@ -202,7 +210,9 @@ class BrandingBox(QGroupBox):
         if not (branding.has_intro_or_outro(settings) or branding.has_watermark(settings)):
             return self._refuse(NOTHING_SET)
         output = unique_path(branding.suggest_output_path(source))
+        self._job = (source, output, dict(settings))
         self.worker.start(source, output, settings)
+        self.subtitle_note.setVisible(False)  # 上一次的字幕說明不留到這一次
         self.progress_bar.setValue(0)
         self._set_busy(True)
         self.status_label.setText(f"套版中（輸出到一半不能停）：{os.path.basename(source)}")
@@ -239,4 +249,35 @@ class BrandingBox(QGroupBox):
         self.last_output = path
         self.worker.busy = False
         self._set_busy(False)
+        note = self.write_shifted_subtitle(path)
         self.status_label.setText(f"套版完成：{path}")
+        self.subtitle_note.setText(note)
+        self.subtitle_note.setVisible(bool(note))
+
+    def write_shifted_subtitle(self, output):
+        """
+        E-11i：套版接了片頭，附的字幕照片頭長度往後推，存在套版影片旁邊（同名 .srt／.vtt）。
+        字幕從哪來：來源旁邊的字幕檔優先，來源就是②開著的影片時用②的字幕；量不到片頭多長就不寫。
+        回傳給狀態列的一句話（沒什麼好講回傳空字串）。
+        """
+        from subtitle.exporter import export
+        from subtitle.importer import load_subtitle_file
+
+        source, _out, settings = self._job or (self.source_path(), output, self.collect_settings())
+        offset = introshift.intro_length(settings, self._probe_intro)
+        info = introshift.plan(source, output, offset, self.player.media_path or "", bool(self.player.cues))
+        info["written"] = False
+        self.last_subtitle = info
+        if not info["write"]:
+            return info["reason"] if branding.has_intro_or_outro(settings) else ""
+        try:
+            cues = (load_subtitle_file(info["input"])["cues"] if info["from"] == "sidecar"
+                    else [dict(c) for c in self.player.cues])
+            export(introshift.shift(cues, info["offset"]), info["output"], self.config.get("subtitle_style"))
+        except Exception as exc:  # noqa: BLE001 —— 影片已經套好，字幕沒附成照實講
+            return f"附的字幕沒寫成：{describe_exception(exc)}"
+        info["written"] = True
+        return introshift.summary(info)
+
+    def _probe_intro(self, path):  # 測試換掉
+        return introshift.probe_seconds(path)
