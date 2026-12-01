@@ -116,6 +116,8 @@ else:
     check("改成自訂：視窗跟著長高、三格沒被擠扁", all(f.height() >= f.sizeHint().height() for f in fields)
           and d.notice.height() >= d.notice.heightForWidth(d.notice.width()) - 1,
           str([(f.height(), f.sizeHint().height()) for f in fields]))
+    need = d.layout().totalHeightForWidth(d.width())
+    check("改成自訂：視窗長到版面要的高度（說明不會被截）", d.height() >= need, f"{d.height()} < {need}")
     d.resize(d.width(), 100)  # 使用者把視窗拉到最小
     wait(50)
     check("視窗拉到最小：三格與下拉照樣不擠扁", all(f.height() >= f.sizeHint().height()
