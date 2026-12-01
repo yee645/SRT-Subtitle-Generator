@@ -112,6 +112,16 @@ else:
     d.service_box.setCurrentIndex(1)
     wait(20)
     check("改成自訂：三格出現", all(f.isVisible() for f in fields))
+    wait(50)
+    check("改成自訂：視窗跟著長高、三格沒被擠扁", all(f.height() >= f.sizeHint().height() for f in fields)
+          and d.notice.height() >= d.notice.heightForWidth(d.notice.width()) - 1,
+          str([(f.height(), f.sizeHint().height()) for f in fields]))
+    d.resize(d.width(), 100)  # 使用者把視窗拉到最小
+    wait(50)
+    check("視窗拉到最小：三格與下拉照樣不擠扁", all(f.height() >= f.sizeHint().height()
+                                         for f in (*fields, d.service_box)),
+          str([(f.height(), f.sizeHint().height()) for f in (*fields, d.service_box)]))
+    d.resize(d.width(), 700)
     check("改成自訂：寫回設定", cfg[ep.CONFIG_KEY]["enabled"] is True)
     check("沒填網址：講原因、不能按", "網址" in d.service_note.text() and not d.start_btn.isEnabled()
           and "網址" in d.notice.text(), d.notice.text())

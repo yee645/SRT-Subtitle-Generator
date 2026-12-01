@@ -23,7 +23,7 @@ import threading
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QVBoxLayout,
+    QLayout, QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QVBoxLayout,
 )
 
 from subtitle import endpoint as ep
@@ -205,6 +205,7 @@ class TranslateDialog(QDialog):
         self.service_note.setWordWrap(True)
         service_box = QGroupBox("翻譯服務")
         service_form = QFormLayout(service_box)
+        service_form.setVerticalSpacing(8)  # 間距 4／8（editor-ui-review）
         service_form.addRow("送到：", self.service_box)
         service_form.addRow("網址：", self.url_edit)
         service_form.addRow("模型：", self.model_edit)
@@ -230,6 +231,8 @@ class TranslateDialog(QDialog):
         layout.addWidget(self.status)
         layout.addLayout(buttons)
         self.setMinimumWidth(460)
+        # E-11h2：切成自訂服務會多三格——視窗一律至少是版面需要的大小，不會把欄位擠扁、字被截
+        layout.setSizeConstraint(QLayout.SetMinimumSize)
 
         self.start_btn.clicked.connect(self.start)
         self.stop_btn.clicked.connect(self.stop)
@@ -297,6 +300,23 @@ class TranslateDialog(QDialog):
             self.service_note.setText("送到 OpenAI（用「轉寫與金鑰」裡的金鑰，照用量收費）。")
         self.refresh()
 
+    def showEvent(self, event):  # noqa: N802 —— Qt 的命名
+        super().showEvent(event)
+        self._grow_to_fit()  # 打開時樣式表才套上：照套上後的高度再量一次
+
+    def _grow_to_fit(self):
+        """多了欄位或說明變長：視窗長高到版面想要的高度（只長高、不縮，使用者拉大的照留）。"""
+        layout = self.layout()
+        if layout is None:
+            return
+        for w in (self.service_box, self.url_edit, self.model_edit, self.key_edit):
+            w.ensurePolished()  # 樣式表套上之後的高度（套之前比較矮）
+            w.setMinimumHeight(w.sizeHint().height())  # 視窗被拉小也不擠扁（字不會被截）
+        layout.activate()
+        want = layout.totalHeightForWidth(self.width()) if layout.hasHeightForWidth() else self.sizeHint().height()
+        if want > self.height():
+            self.resize(self.width(), want)
+
     def refresh(self):
         """照目前的字幕與金鑰重寫說明、決定能不能按開始。"""
         summary = translator.outgoing_summary(self.player.cues)
@@ -347,6 +367,7 @@ class TranslateDialog(QDialog):
         self.pack_dedupe.setEnabled(not busy)
         if not busy and not self.status.text():
             self.status.setText(f"一共 {len(self.player.cues)} 句。")
+        self._grow_to_fit()  # 說明變長、多了欄位：視窗跟著長高（E-11h2）
 
     def start(self):
         """開始翻譯（背景跑）。回傳是否開始了。"""
