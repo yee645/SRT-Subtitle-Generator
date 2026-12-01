@@ -73,7 +73,8 @@ class TranslateWorker(QObject):
             self.progress.emit(float(ratio), str(message))
 
         try:
-            result = translator.translate_cues(cues, settings, api_key, progress_cb=report, endpoint=endpoint)
+            extra = {"endpoint": endpoint} if endpoint else {}  # 沒用自訂服務照舊的呼叫法
+            result = translator.translate_cues(cues, settings, api_key, progress_cb=report, **extra)
         except _Stopped:
             self.busy = False
             self.stopped.emit()
@@ -118,7 +119,8 @@ class PackWorker(QObject):
 
         result = multilang.write_language_pack(cues, languages, api_key, media_path, out_dir,
                                                batch_size=batch_size, dedupe=dedupe, style=style or None,
-                                               progress_cb=report, endpoint=endpoint)
+                                               progress_cb=report,
+                                               **({"endpoint": endpoint} if endpoint else {}))
         # 最後一個語言存好之後才按停止：檔都存好了，result 照實說存好了
         self.busy = False
         self.finished.emit(result)

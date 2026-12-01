@@ -145,17 +145,18 @@ def translate_to_language(cues: list, language: str, api_key: str,
     if not cues:
         return []
     texts = [cue.get("text", "") or "" for cue in cues]
+    extra = {"endpoint": endpoint} if endpoint else {}  # 沒給照舊的呼叫法（E-11h2）
 
     if dedupe:
         unique, mapping = dedupe_texts(texts)
         done = translate_texts(unique, language, api_key,
                                progress_cb=progress_cb,
-                               batch_size=batch_size, endpoint=endpoint)
+                               batch_size=batch_size, **extra)
         translated = expand_translations(done, mapping)
     else:
         translated = translate_texts(texts, language, api_key,
                                      progress_cb=progress_cb,
-                                     batch_size=batch_size, endpoint=endpoint)
+                                     batch_size=batch_size, **extra)
 
     new_cues = []
     for cue, original, target in zip(cues, texts, translated):
@@ -293,7 +294,8 @@ def write_language_pack(cues: list, languages: list, api_key: str, media_path: s
         try:
             report(0.0, "開始翻譯…")
             cues_out = translate_to_language(cues, language, api_key, batch_size=batch_size,
-                                             dedupe=dedupe, progress_cb=report, endpoint=endpoint)
+                                             dedupe=dedupe, progress_cb=report,
+                                             **({"endpoint": endpoint} if endpoint else {}))
             target = pack_path(media_path or "字幕", language, out_dir)
             export(cues_out, target, style)
             result["pack"][language] = cues_out

@@ -227,9 +227,10 @@ def translate_cues(
     if not cues:
         return []
     texts = [cue.get("text", "") for cue in cues]
+    extra = {"endpoint": endpoint} if endpoint else {}  # 沒給照舊的呼叫法（E-11h2）
     translated = translate_texts(
         texts, settings["target_language"], api_key,
-        progress_cb=progress_cb, batch_size=settings["batch_size"], endpoint=endpoint)
+        progress_cb=progress_cb, batch_size=settings["batch_size"], **extra)
 
     mode = settings.get("mode", "bilingual")
     new_cues = []
