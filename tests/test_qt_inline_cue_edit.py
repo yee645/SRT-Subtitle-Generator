@@ -95,7 +95,9 @@ else:
     flags = [bool(t.item(0, c).flags() & Qt.ItemIsEditable) for c in range(3)]
     check("只有字幕那一欄能改", flags == [False, False, True], flags)
     check("提示講雙擊直接改", cpm.INLINE_TIP in t.item(0, 2).toolTip(), t.item(0, 2).toolTip())
-    check("說明寫清單上也能雙擊改", "雙擊" in cp.note.text() or "雙擊" in cp.hint, cp.note.text())
+    check("「字幕內容」欄名的提示講雙擊直接改（說明那一行只講位置，照 E-9 的規矩）",
+          t.horizontalHeaderItem(2).toolTip() == cpm.INLINE_TIP)
+    check("四頁籤的說明寫清單上也能雙擊改", "雙擊" in cpm.HINT)
 
     # ----- 2 -----
     double_click(0)

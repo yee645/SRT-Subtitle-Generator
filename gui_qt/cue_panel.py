@@ -134,6 +134,7 @@ class CueListPanel(QWidget):
 
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["#", "時間", "字幕內容"])
+        self.table.horizontalHeaderItem(2).setToolTip(INLINE_TIP)  # E-11k1：說明那一行只講位置，怎麼改寫在提示
         self.table.verticalHeader().setVisible(False)
         # E-11k1：字幕那一欄雙擊或 F2 直接改（第幾句、時間那兩欄不能改；改時間在時間軸或屬性裡）
         self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
