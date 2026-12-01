@@ -433,6 +433,10 @@ if old_app_src is not None:
         # 字裡本來就有「 / 」的句子切不回去就不在清單上改；純計算、零 GUI 依賴、不 import config（全新檔案）。
         # 介面在 gui_qt/cue_panel.py，test_inlinetext.py 驗規則。
         "subtitle/inlinetext.py",
+        # 剪輯器 E-11k2：疊加畫面在預覽上拖位置、拉角改大小——按到哪裡（角、框裡）、搬動與拉角（不出畫布、
+        # 至少 5%）、靠邊貼齊、整理成 assemble.normalize 收得下的 rect；純計算、零 GUI 依賴、不 import config
+        # （全新檔案）。框與把手在 gui_qt/overlay_handles.py，test_overlaydrag.py 驗規則。
+        "subtitle/overlaydrag.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
