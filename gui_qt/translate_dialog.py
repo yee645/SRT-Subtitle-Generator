@@ -23,11 +23,15 @@ import threading
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QVBoxLayout,
+    QLayout, QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QVBoxLayout,
 )
 
-from subtitle import multilang, netpolicy, translator
+from subtitle import endpoint as ep
+from subtitle import multilang, translator
 
+SERVICE_TIP = ("<p>翻譯字幕、多語字幕包、即時查譯要送去哪裡翻。</p>"
+               "<p>自訂服務：公司內部或這台電腦上 OpenAI 相容的服務（例如 Ollama、LM Studio、vLLM），"
+               "字幕只送到你填的網址、不送 OpenAI；OpenAI 的金鑰也不會送給它。</p>")
 MODE_LABELS = (("bilingual", "雙語（原文在上、譯文在下）"), ("replace", "只留譯文（取代原文）"))
 NO_KEY = "還沒有 OpenAI API 金鑰：請先按主視窗右上角的〔轉寫與金鑰…〕填好，再回來翻譯。"
 
@@ -49,16 +53,17 @@ class TranslateWorker(QObject):
         self.busy = False
         self._stop = threading.Event()
 
-    def start(self, cues, settings, api_key):
+    def start(self, cues, settings, api_key, endpoint=None):
         self.busy = True
         self._stop.clear()
-        threading.Thread(target=self._run, args=([dict(c) for c in cues], dict(settings), api_key),
+        threading.Thread(target=self._run, args=([dict(c) for c in cues], dict(settings), api_key,
+                                                  dict(endpoint) if endpoint else None),
                          daemon=True).start()
 
     def stop(self):
         self._stop.set()
 
-    def _run(self, cues, settings, api_key):
+    def _run(self, cues, settings, api_key, endpoint=None):
         last = [""]
 
         def report(ratio, message):
@@ -68,7 +73,8 @@ class TranslateWorker(QObject):
             self.progress.emit(float(ratio), str(message))
 
         try:
-            result = translator.translate_cues(cues, settings, api_key, progress_cb=report)
+            extra = {"endpoint": endpoint} if endpoint else {}  # 沒用自訂服務照舊的呼叫法
+            result = translator.translate_cues(cues, settings, api_key, progress_cb=report, **extra)
         except _Stopped:
             self.busy = False
             self.stopped.emit()
@@ -95,17 +101,17 @@ class PackWorker(QObject):
         self.busy = False
         self._stop = threading.Event()
 
-    def start(self, cues, languages, api_key, media_path, out_dir, batch_size, dedupe, style):
+    def start(self, cues, languages, api_key, media_path, out_dir, batch_size, dedupe, style, endpoint=None):
         self.busy = True
         self._stop.clear()
         args = ([dict(c) for c in cues], list(languages), api_key, media_path, out_dir, batch_size, dedupe,
-                dict(style or {}))
+                dict(style or {}), dict(endpoint) if endpoint else None)
         threading.Thread(target=self._run, args=args, daemon=True).start()
 
     def stop(self):
         self._stop.set()
 
-    def _run(self, cues, languages, api_key, media_path, out_dir, batch_size, dedupe, style):
+    def _run(self, cues, languages, api_key, media_path, out_dir, batch_size, dedupe, style, endpoint=None):
         def report(ratio, message):
             if self._stop.is_set():
                 raise multilang.PackStopped()
@@ -113,7 +119,8 @@ class PackWorker(QObject):
 
         result = multilang.write_language_pack(cues, languages, api_key, media_path, out_dir,
                                                batch_size=batch_size, dedupe=dedupe, style=style or None,
-                                               progress_cb=report)
+                                               progress_cb=report,
+                                               **({"endpoint": endpoint} if endpoint else {}))
         # 最後一個語言存好之後才按停止：檔都存好了，result 照實說存好了
         self.busy = False
         self.finished.emit(result)
@@ -179,6 +186,36 @@ class TranslateDialog(QDialog):
         pack_layout.addWidget(self.pack_dedupe)
         pack_layout.addWidget(self.pack_note)
 
+        # E-11h2：翻譯服務——OpenAI 或自訂（OpenAI 相容的本機／公司內部服務），翻譯、多語包、即時查譯共用
+        svc = ep.settings_of(player._config)
+        self.service_box = QComboBox()
+        self.service_box.addItem("OpenAI", False)
+        self.service_box.addItem("自訂服務（OpenAI 相容）", True)
+        self.service_box.setCurrentIndex(1 if svc["enabled"] else 0)
+        self.service_box.setToolTip(SERVICE_TIP)
+        self.url_edit = QLineEdit(svc["base_url"])
+        self.url_edit.setPlaceholderText(ep.EXAMPLE_URL)
+        self.url_edit.setToolTip("服務的網址（OpenAI 相容的 API，多半以 /v1 結尾）。")
+        self.model_edit = QLineEdit(svc["model"])
+        self.model_edit.setPlaceholderText("例如 qwen2.5")
+        self.model_edit.setToolTip("那個服務上的模型名稱（照它列出的名字）。")
+        self.key_edit = QLineEdit(svc["api_key"])
+        self.key_edit.setEchoMode(QLineEdit.Password)
+        self.key_edit.setPlaceholderText("不用金鑰的服務留空")
+        self.key_edit.setToolTip("那個服務自己的金鑰；留空就不送金鑰。OpenAI 的金鑰不會送給自訂服務。")
+        self.service_note = QLabel()
+        self.service_note.setWordWrap(True)
+        service_box = QGroupBox("翻譯服務")
+        service_form = QFormLayout(service_box)
+        service_form.setVerticalSpacing(8)  # 間距 4／8（editor-ui-review）
+        service_form.addRow("送到：", self.service_box)
+        service_form.addRow("網址：", self.url_edit)
+        service_form.addRow("模型：", self.model_edit)
+        service_form.addRow("金鑰：", self.key_edit)
+        service_form.addRow(self.service_note)
+        self._service_form = service_form
+        self.service_group = service_box
+
         form = QFormLayout()
         form.addRow("翻成：", self.language_box)
         form.addRow("做法：", modes)
@@ -189,12 +226,15 @@ class TranslateDialog(QDialog):
         buttons.addWidget(self.close_btn)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
+        layout.addWidget(service_box)
         layout.addWidget(self.notice)
         layout.addWidget(pack_box)
         layout.addWidget(self.progress)
         layout.addWidget(self.status)
         layout.addLayout(buttons)
         self.setMinimumWidth(460)
+        # E-11h2：切成自訂服務會多三格——視窗一律至少是版面需要的大小，不會把欄位擠扁、字被截
+        layout.setSizeConstraint(QLayout.SetMinimumSize)
 
         self.start_btn.clicked.connect(self.start)
         self.stop_btn.clicked.connect(self.stop)
@@ -208,7 +248,10 @@ class TranslateDialog(QDialog):
         self.pack_dedupe.toggled.connect(lambda *_a: self.refresh())
         self.pack_worker.progress.connect(self._on_progress)
         self.pack_worker.finished.connect(self._on_pack_finished)
-        self.refresh()
+        self.service_box.currentIndexChanged.connect(lambda *_a: self._service_changed())
+        for edit_ in (self.url_edit, self.model_edit, self.key_edit):
+            edit_.textChanged.connect(lambda *_a: self._service_changed())
+        self._service_changed()
 
     # ---- 對外 ----------------------------------------------------------
 
@@ -230,8 +273,51 @@ class TranslateDialog(QDialog):
         return self.worker.busy or self.pack_worker.busy
 
     def blocked_reason(self):
-        """E-11h1：「只限本機」開著就不送（回傳原因；能送回傳空字串）。"""
-        return netpolicy.blocked_reason("translate", self.player._config)
+        """E-11h1／E-11h2：只限本機、自訂服務設定不對就不送（回傳原因；能送回傳空字串）。"""
+        return ep.blocked_reason("translate", self.player._config)
+
+    def has_key(self):
+        """用 OpenAI 要有金鑰；用自訂服務不用（它的金鑰可以留空）。"""
+        return bool(self.api_key()) or not ep.needs_openai_key(self.player._config)
+
+    def endpoint(self):
+        """給翻譯函式的自訂服務參數；用 OpenAI 回傳 None。"""
+        return ep.request_args(self.player._config)
+
+    def _service_changed(self):
+        """改了翻譯服務：寫進設定（關掉 Qt 版時存回 config.json）、欄位只在自訂時出現、重寫說明。"""
+        custom = bool(self.service_box.currentData())
+        self.player._config[ep.CONFIG_KEY] = ep.normalize({
+            "enabled": custom, "base_url": self.url_edit.text(), "model": self.model_edit.text(),
+            "api_key": self.key_edit.text()})
+        for w in (self.url_edit, self.model_edit, self.key_edit):
+            w.setVisible(custom)
+            label = self._service_form.labelForField(w)
+            if label is not None:
+                label.setVisible(custom)
+        if custom:
+            problem = ep.validate(self.player._config[ep.CONFIG_KEY])
+            self.service_note.setText(problem or f"會送到 {ep.destination(self.player._config)}，不送 OpenAI。")
+        else:
+            self.service_note.setText("送到 OpenAI（用「轉寫與金鑰」裡的金鑰，照用量收費）。")
+        self.refresh()
+
+    def showEvent(self, event):  # noqa: N802 —— Qt 的命名
+        super().showEvent(event)
+        self._grow_to_fit()  # 打開時樣式表才套上：照套上後的高度再量一次
+
+    def _grow_to_fit(self):
+        """多了欄位或說明變長：視窗長高到版面想要的高度（只長高、不縮，使用者拉大的照留）。"""
+        layout = self.layout()
+        if layout is None:
+            return
+        for w in (self.service_box, self.url_edit, self.model_edit, self.key_edit):
+            w.ensurePolished()  # 樣式表套上之後的高度（套之前比較矮）
+            w.setMinimumHeight(w.sizeHint().height())  # 視窗被拉小也不擠扁（字不會被截）
+        layout.activate()
+        want = layout.totalHeightForWidth(self.width()) if layout.hasHeightForWidth() else self.sizeHint().height()
+        if want > self.height():
+            self.resize(self.width(), want)
 
     def refresh(self):
         """照目前的字幕與金鑰重寫說明、決定能不能按開始。"""
@@ -242,14 +328,19 @@ class TranslateDialog(QDialog):
             self.notice.setText(blocked)
         elif not self.player.cues:
             self.notice.setText("還沒有字幕可以翻。")
-        elif not self.api_key():
+        elif not self.has_key():
             self.notice.setText(NO_KEY)
+        elif ep.in_use(self.player._config):
+            self.notice.setText(
+                f"按「開始翻譯」會把這 {summary['lines']} 句字幕的文字（約 {summary['chars']} 個字）送到 "
+                f"{ep.destination(self.player._config)} 翻譯；時間、檔名、影片和聲音都不會送出，也不送 OpenAI。"
+                "譯文是 AI 產生的，建議抽查幾句；翻完按 Ctrl+Z 可以一次退回。")
         else:
             self.notice.setText(
                 f"按「開始翻譯」會把這 {summary['lines']} 句字幕的文字（約 {summary['chars']} 個字）送到 "
                 "OpenAI 翻譯；時間、檔名、影片和聲音都不會送出。用的是「轉寫與金鑰」裡的金鑰，"
                 "OpenAI 會照用量收費。譯文是 AI 產生的，建議抽查幾句；翻完按 Ctrl+Z 可以一次退回。")
-        ready = bool(self.player.cues) and bool(self.api_key()) and not blocked
+        ready = bool(self.player.cues) and self.has_key() and not blocked
         self.start_btn.setEnabled(ready and not busy)
         self.stop_btn.setEnabled(busy)
         self.language_box.setEnabled(not busy)
@@ -259,7 +350,7 @@ class TranslateDialog(QDialog):
         languages = self.pack_languages()
         if blocked:  # E-11h1：只限本機——不講「會送去翻」
             self.pack_note.setText("「只限本機」開著：多語字幕包也要送去翻，已停用。")
-        elif not self.player.cues or not self.api_key():
+        elif not self.player.cues or not self.has_key():
             self.pack_note.setText("每個語言一個單語檔，可以直接在 YouTube Studio 逐一上傳；上面的雙語是給燒錄用的。")
         elif not languages:
             self.pack_note.setText("填語言代碼，例如 en,ja,ko（跟原文同一種的會略過）。")
@@ -269,17 +360,20 @@ class TranslateDialog(QDialog):
             base = os.path.splitext(os.path.basename(self.player.media_path or "字幕"))[0]
             self.pack_note.setText(
                 f"會把 {pack['lines']} 句字幕的文字（約 {pack['chars']} 個字）各送一次去翻 {pack['languages']} 個"
-                f"語言（{names}），一共約 {pack['total_chars']} 個字，OpenAI 照用量收費。存成「{base}.{languages[0]}.srt」"
+                f"語言（{names}），一共約 {pack['total_chars']} 個字，送到 {ep.destination(self.player._config)}"
+                + ("" if ep.in_use(self.player._config) else "，OpenAI 照用量收費")
+                + f"。存成「{base}.{languages[0]}.srt」"
                 "這樣的檔，放在你選的資料夾；目前的字幕不會改。")
         self.pack_btn.setEnabled(ready and bool(languages) and not busy)
         self.pack_edit.setEnabled(not busy)
         self.pack_dedupe.setEnabled(not busy)
         if not busy and not self.status.text():
             self.status.setText(f"一共 {len(self.player.cues)} 句。")
+        self._grow_to_fit()  # 說明變長、多了欄位：視窗跟著長高（E-11h2）
 
     def start(self):
         """開始翻譯（背景跑）。回傳是否開始了。"""
-        if self.busy() or not self.player.cues or not self.api_key() or self.blocked_reason():
+        if self.busy() or not self.player.cues or not self.has_key() or self.blocked_reason():
             return False
         settings = self.settings()
         # 記住這次選的，下次打開預設就是它——寫進這次開啟的設定，關掉 Qt 版時存回 config.json
@@ -289,7 +383,7 @@ class TranslateDialog(QDialog):
         self._snapshot = [dict(c) for c in self.player.cues]
         self.progress.setValue(0)
         self.status.setText("準備送出…")
-        self.worker.start(self._snapshot, settings, self.api_key())
+        self.worker.start(self._snapshot, settings, self.api_key(), self.endpoint())
         self.refresh()
         return True
 
@@ -315,7 +409,8 @@ class TranslateDialog(QDialog):
         self.progress.setValue(0)
         self.status.setText("準備送出…")
         self.pack_worker.start(self.player.cues, languages, self.api_key(), media, out_dir, batch,
-                               self.pack_dedupe.isChecked(), self.player._config.get("subtitle_style"))
+                               self.pack_dedupe.isChecked(), self.player._config.get("subtitle_style"),
+                               self.endpoint())
         self.refresh()
         return True
 

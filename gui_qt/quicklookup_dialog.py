@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 import config as config_module
 from gui_qt.places import here
 from subtitle import clipwatch as cw
-from subtitle import netpolicy
+from subtitle import endpoint as ep
 from subtitle import hotkey as hk
 from subtitle import quicklookup as ql
 from subtitle import quicktranslate as qt
@@ -130,19 +130,40 @@ def selected_text_of(widget):
     return ""
 
 
+CUSTOM_NO_TERMS = "自訂翻譯服務只翻譯、不附關鍵詞解說（關鍵詞解說要用 OpenAI）。"
+
+
+def custom_snippet(source, settings, cache, endpoint):
+    """
+    E-11h2：用自訂翻譯服務查譯。翻譯沿用 translator.translate_texts（同一套送法，帶 endpoint），
+    只翻譯、不附關鍵詞解說；結果一樣存快取。回傳跟 translate_snippet 同樣的格式。
+    """
+    from subtitle import translator
+
+    translation = translator.translate_texts([source], settings["target_language"], "", endpoint=endpoint)[0]
+    result = {"source": source, "translation": translation, "terms": [], "cached": False, "custom": True}
+    if cache is not None:
+        cache.put(source, settings["target_language"], dict(result), settings["explain"])
+    return result
+
+
 class LookupWorker(QObject):
     """背景執行緒呼叫 translate_snippet；結果帶著請求編號送回（舊的請求作廢）。"""
 
     finished = Signal(int, str, object)  # (請求編號, 原文, 結果)
     failed = Signal(int, str, object)
 
-    def start(self, request_id, source, api_key, settings, cache):
-        threading.Thread(target=self._run, args=(request_id, source, api_key, dict(settings), cache),
+    def start(self, request_id, source, api_key, settings, cache, endpoint=None):
+        threading.Thread(target=self._run, args=(request_id, source, api_key, dict(settings), cache,
+                                                  dict(endpoint) if endpoint else None),
                          daemon=True).start()
 
-    def _run(self, request_id, source, api_key, settings, cache):
+    def _run(self, request_id, source, api_key, settings, cache, endpoint=None):
         try:
-            result = qt.translate_snippet(source, api_key, settings=settings, cache=cache)
+            if endpoint:
+                result = custom_snippet(source, settings, cache, endpoint)
+            else:
+                result = qt.translate_snippet(source, api_key, settings=settings, cache=cache)
         except Exception as exc:  # noqa: BLE001 —— 背景執行緒的例外一律送回畫面上講
             self.failed.emit(request_id, source, exc)
             return
@@ -205,6 +226,7 @@ class QuickLookupDialog(QDialog):
         hint = QLabel(here(self, HINT))
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        self.hint_label = hint
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
 
@@ -303,6 +325,7 @@ class QuickLookupDialog(QDialog):
         clip_hint = QLabel(CLIP_HINT)
         clip_hint.setWordWrap(True)
         page_layout.addWidget(clip_hint)
+        self.clip_hint_label = clip_hint
         self.tabs.addTab(page, "查譯")
 
         # ----- 生字本 -----
@@ -380,6 +403,7 @@ class QuickLookupDialog(QDialog):
         self.vocab = ql.load_vocab(vocab_path())
         self._refresh_vocab()
         self._refresh_key_state()
+        self._refresh_destination()
         if not self._watching:
             QApplication.instance().installEventFilter(self)
             self._watching = True
@@ -436,8 +460,27 @@ class QuickLookupDialog(QDialog):
         """每次要送之前重讀：一般版填好金鑰、這次開啟的設定換了就跟著走。"""
         return str((self.config_data.get("transcription") or {}).get("api_key") or "").strip()
 
+    def dest_text(self, text):
+        """E-11h2：用自訂翻譯服務時，說明裡的「送到 OpenAI」照實改成送去哪（寧可講清楚）。"""
+        if not ep.in_use(self.config_data):
+            return text
+        dest = ep.destination(self.config_data)
+        return (text.replace("送到 OpenAI（照用量收費，短句約千分之一美元）", f"送到 {dest}（不送 OpenAI）")
+                .replace("（送到 OpenAI）", f"（送到 {dest}，不送 OpenAI）")
+                .replace("視 OpenAI 回應速度", "視翻譯服務回應速度"))
+
+    def _refresh_destination(self):
+        """說明照現在的翻譯服務重寫（換服務是在〔翻譯字幕〕裡改，回到這個面板時重讀）。"""
+        if hasattr(self, "hint_label"):
+            self.hint_label.setText(self.dest_text(here(self, HINT)))
+            self.clip_hint_label.setText(self.dest_text(CLIP_HINT))
+
+    def has_key(self):
+        """用 OpenAI 要有金鑰；用自訂翻譯服務（E-11h2）不用。"""
+        return bool(self.api_key()) or not ep.needs_openai_key(self.config_data)
+
     def _refresh_key_state(self, force=False):
-        has_key = bool(self.api_key())
+        has_key = self.has_key()
         if not force and has_key == self._has_key:
             return
         self._has_key = has_key
@@ -520,17 +563,17 @@ class QuickLookupDialog(QDialog):
             self._failures = 0
             self._show_result(result, source)
             return True
-        blocked = netpolicy.blocked_reason("lookup", self.config_data)
-        if blocked:  # E-11h1：只限本機（快取在本機，上面照樣顯示）
+        blocked = ep.blocked_reason("lookup", self.config_data)
+        if blocked:  # E-11h1：只限本機；E-11h2：自訂服務設定不對（快取在本機，上面照樣顯示）
             self.status_label.setText(blocked)
             return False
         api_key = self.api_key()
-        if not api_key:
+        if not self.has_key():
             self.status_label.setText(NOKEY_STATUS)
             return False
-        self._show(src=source, dst="", terms="", status=LOADING)
+        self._show(src=source, dst="", terms="", status=self.dest_text(LOADING))
         self._request_id += 1
-        self.worker.start(self._request_id, source, api_key, settings, self.cache)
+        self.worker.start(self._request_id, source, api_key, settings, self.cache, ep.request_args(self.config_data))
         return True
 
     def _on_finished(self, request_id, source, result):
@@ -557,6 +600,8 @@ class QuickLookupDialog(QDialog):
         terms = result.get("terms") or []
         if terms:
             term_text = "\n".join(f"・「{t['word']}」：{t['meaning']}" for t in terms)
+        elif result.get("custom") and self.explain_box.isChecked():
+            term_text = CUSTOM_NO_TERMS
         elif not self.explain_box.isChecked():
             term_text = EXPLAIN_OFF
         else:
