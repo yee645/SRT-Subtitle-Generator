@@ -653,6 +653,12 @@ class ReviewPanel(QWidget):
         self.shorts_buttons["selected"].clicked.connect(lambda _c=False: self.start_shorts("selected"))
         self.shorts_buttons["auto"].clicked.connect(lambda _c=False: self.start_shorts("auto"))
         self.shorts_mode_box.currentIndexChanged.connect(lambda _i: self._sync_shorts_widgets())
+        # E-11j1：預覽上的直式框跟焦點、版式同步（拖框改這裡，這裡改框跟著移）
+        if hasattr(player, "verticalFocusChanged"):
+            player.verticalFocusChanged.connect(self.shorts_focus_spin.setValue)
+            self.shorts_focus_spin.valueChanged.connect(lambda _v: self._sync_vertical_frame())
+            self.shorts_mode_box.currentIndexChanged.connect(lambda _i: self._sync_vertical_frame())
+            self._sync_vertical_frame()
         self.shorts_safe_box.toggled.connect(lambda _on: self._sync_shorts_widgets())
         self._sync_shorts_widgets()
         self.last_thumbs = []  # 上一次輸出的 [{"path", "time", "score"}, ...]
@@ -1270,6 +1276,10 @@ class ReviewPanel(QWidget):
         self.shorts_focus_spin.setEnabled(self.shorts_mode_box.currentData() == "crop")
         for spin in self.shorts_safe_spins.values():
             spin.setEnabled(self.shorts_safe_box.isChecked())
+
+    def _sync_vertical_frame(self):
+        """預覽上的直式框照這裡的焦點與版式畫（E-11j1）。"""
+        self.player.set_vertical_focus(round(self.shorts_focus_spin.value(), 2), self.shorts_mode_box.currentData())
 
     def shorts_settings(self):
         """畫面上的直式短片設定寫進這次開啟的設定（shorts，跟一般版同一個區塊；別的項目留著）。"""

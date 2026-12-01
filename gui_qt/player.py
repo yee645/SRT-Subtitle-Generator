@@ -94,10 +94,11 @@ from gui_qt import timeline as timeline_mod
 from gui_qt import picture_preview
 from gui_qt.overlay_preview import OverlayPreview
 from gui_qt.picture_panel import PictureDialog
+from gui_qt.vertical_frame import VerticalFrameItem
 from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
-from subtitle import insertclip, mediabin
+from subtitle import insertclip, mediabin, verticalframe
 from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
@@ -251,6 +252,8 @@ class PlayerPanel(QWidget):
     info_sep = "　"
     pictureChanged = Signal()  # 主片或疊加素材的畫面調整可能變了（剪輯器的屬性面板照著重填；E-8d）
     binRestored = Signal(list)  # 開專案還原了素材庫的清單（剪輯器版面的素材庫照著重排；E-8a）
+    # E-11j1：預覽上的直式框放開了（新的焦點）；智慧剪輯「直式短片」的焦點跟著改
+    verticalFocusChanged = Signal(float)
 
     def __init__(self, parent=None, style=None, config=None):
         super().__init__(parent)
@@ -321,6 +324,13 @@ class PlayerPanel(QWidget):
         self.scene.addItem(self.subtitle_item)
         # 疊加軌的預覽（第 7 項第四階段）：疊在影片上、字幕底下
         self.overlay_preview = OverlayPreview(self.scene, self)
+        # E-11j1：9:16 直式框（檢視選單打開）：框外調暗、左右拖改直式短片的焦點
+        self.vertical_frame = VerticalFrameItem()
+        self.vertical_frame_on = False
+        self.vertical_frame.focusCommitted.connect(self._on_vertical_focus)
+        self.scene.addItem(self.vertical_frame)
+        _shorts = shorts.resolve_shorts_settings(self._config)
+        self.vertical_frame.set_focus(_shorts["focus_x"], _shorts["mode"])
 
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
@@ -2679,6 +2689,42 @@ class PlayerPanel(QWidget):
             self.video_item.setTransform(transform)
         self._place_subtitle()
         self.refresh_overlays()
+        self._place_vertical_frame()
+
+    # ---- 直式框（E-11j1） ------------------------------------------------------
+
+    def set_vertical_frame_visible(self, on):
+        """打開／關掉預覽上的 9:16 直式框。回傳框現在有沒有畫出來（沒開影片、畫面調整過就不畫）。"""
+        self.vertical_frame_on = bool(on)
+        self._place_vertical_frame()
+        return self.vertical_frame.isVisible()
+
+    def set_vertical_focus(self, focus_x, mode=None):
+        """智慧剪輯改了焦點或版式：框跟著移（不送 verticalFocusChanged，免得來回）。"""
+        self.vertical_frame.set_focus(focus_x, mode or self.vertical_frame.mode)
+
+    def vertical_frame_note(self):
+        """框打開了卻沒畫的原因（白話）；有畫、或沒打開回傳空字串。"""
+        if not self.vertical_frame_on or self.vertical_frame.isVisible():
+            return ""
+        if not self.media_path or self.video_item.nativeSize().isEmpty():
+            return "還沒開影片（或還沒有畫面），開了影片直式框就會出現。"
+        return verticalframe.hidden_reason(self.main_adjust)
+
+    def _place_vertical_frame(self):
+        native = self.video_item.nativeSize()
+        show = (self.vertical_frame_on and bool(self.media_path) and not native.isEmpty()
+                and not verticalframe.hidden_reason(self.main_adjust))
+        if show:
+            self.vertical_frame.set_geometry(self._video_rect(), native.width(), native.height())
+        self.vertical_frame.setVisible(show)
+
+    def _on_vertical_focus(self, focus_x):
+        """直式框放開了：寫進設定（shorts.focus_x），告訴智慧剪輯。"""
+        current = dict(self._config.get("shorts") or {})
+        current["focus_x"] = round(float(focus_x), 2)
+        self._config["shorts"] = current
+        self.verticalFocusChanged.emit(current["focus_x"])
 
     # ---- 畫面調整（3.0 第 9 項第二階段） ------------------------------------
 
