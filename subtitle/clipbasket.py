@@ -7,6 +7,7 @@
 
 一段＝{"start": 秒, "end": 秒, "name": 名字（可以空白，輸出時用「片段01」）}，時間是主片的秒數；
 E-11e2 加選填的 "vertical": True（這一段輸出成 9:16 直式，照智慧剪輯「直式短片」的設定），橫式的不寫。
+E-11j2 加選填的 "focus_x"：這一段自己的直式焦點（0～1、兩位小數；只有直式的段落才留，沒寫就用智慧剪輯的焦點）。
 存在專案的 "basket"（選填，沒有就不寫，舊專案與舊程式照舊）。插入（E-10f2）時照 `insertclip.shift_time` 推。
 
 只放資料與純計算（零 GUI 依賴、不 import config）；介面在 `gui_qt/basket_list.py`，輸出在 `gui_qt/player.py`。
@@ -16,7 +17,7 @@ import os
 import re
 
 MIN_CLIP = 0.1  # 一段至少多長（秒）
-KEYS = {"start", "end", "name", "vertical"}
+KEYS = {"start", "end", "name", "vertical", "focus_x"}
 VERTICAL_TAG = "直式"  # 直式那幾支的檔名後面加「_直式」，跟同一段的橫式分得開
 _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 
@@ -38,7 +39,7 @@ def _seconds(value, what):
 def normalize_item(item, duration=None, what="這一段"):
     """檢查一段、整理成 {"start", "end", "name"}（時間到毫秒、夾在片長內）；不合理丟 BasketError。"""
     if not isinstance(item, dict) or "start" not in item or "end" not in item or set(item) - KEYS:
-        raise BasketError(f"{what}要是 {{\"start\", \"end\", \"name\"}}（可以加 \"vertical\"）")
+        raise BasketError(f"{what}要是 {{\"start\", \"end\", \"name\"}}（可以加 \"vertical\"、\"focus_x\"）")
     start = max(_seconds(item["start"], f"{what}的開始"), 0.0)
     end = _seconds(item["end"], f"{what}的結束")
     if duration:
@@ -54,7 +55,21 @@ def normalize_item(item, duration=None, what="這一段"):
     out = {"start": round(start, 3), "end": round(end, 3), "name": " ".join(name.split())}
     if vertical:  # 選填（E-11e2）：橫式的不寫，E-11e1 的專案照舊
         out["vertical"] = True
+        if item.get("focus_x") is not None:  # 選填（E-11j2）：這段自己的焦點；橫式的段落用不到，不留
+            out["focus_x"] = _focus(item["focus_x"], what)
     return out
+
+
+def _focus(value, what="這一段"):
+    if isinstance(value, bool):
+        raise BasketError(f"{what}的焦點要是 0～1 的數字")
+    try:
+        focus = float(value)
+    except (TypeError, ValueError):
+        raise BasketError(f"{what}的焦點要是 0～1 的數字") from None
+    if not 0.0 <= focus <= 1.0:  # NaN 也擋在這裡
+        raise BasketError(f"{what}的焦點要是 0～1 的數字")
+    return round(focus, 2)
 
 
 def normalize(items, duration=None):
@@ -87,13 +102,30 @@ def rename(items, index, name):
 
 
 def set_vertical(items, index, on):
-    """第 index 段改成直式（on）或橫式。"""
+    """第 index 段改成直式（on）或橫式（改回橫式時自己的焦點一起拿掉）。"""
     out = [dict(x) for x in items]
     if 0 <= index < len(out):
         out[index].pop("vertical", None)
         if on:
             out[index]["vertical"] = True
+        else:
+            out[index].pop("focus_x", None)
     return out
+
+
+def set_focus(items, index, focus):
+    """第 index 段（直式的）自己的焦點；focus 是 None 改回用智慧剪輯的焦點。橫式的段落不改。"""
+    out = [dict(x) for x in items]
+    if 0 <= index < len(out) and out[index].get("vertical"):
+        out[index].pop("focus_x", None)
+        if focus is not None:
+            out[index]["focus_x"] = _focus(focus)
+    return out
+
+
+def focus_of(item, default):
+    """這段輸出直式用的焦點：有自己的用自己的，沒有用 default（智慧剪輯的焦點）。"""
+    return item["focus_x"] if item.get("vertical") and item.get("focus_x") is not None else default
 
 
 def add_many(items, ranges, duration=None):
@@ -169,7 +201,10 @@ def label(items, index, two_lines=False):
     length = item["end"] - item["start"]
     span = f"{_clock(item['start'])}–{_clock(item['end'])}（{length:.1f} 秒）"
     # 〔直式〕放在名字前面：長名字在窄的面板被截成「…」時照樣看得到
-    head = f"{index + 1:02d}　{'〔直式〕' if item.get('vertical') else ''}{display_name(items, index)}"
+    tag = ""
+    if item.get("vertical"):  # 有自己的焦點寫出來（E-11j2）
+        tag = f"〔直式 {item['focus_x']:.2f}〕" if item.get("focus_x") is not None else "〔直式〕"
+    head = f"{index + 1:02d}　{tag}{display_name(items, index)}"
     return f"{head}\n　　{span}" if two_lines else f"{head}　{span}"
 
 

@@ -10,7 +10,7 @@
   焦點決定左右；本來就是直的（或更窄）整個畫面都在框裡、焦點沒有作用。
 - `movable(src_w, src_h)`：框可以左右移多少（原畫面寬的比例）；0＝拖了也沒用。
 - `drag(focus_x, dx, src_w, src_h)`：從 focus_x 開始往右拖 dx（原畫面寬的比例），新的焦點（夾在 0～1、兩位小數）。
-- `label(focus_x)`：寫在框上的一句話（偏左／置中／偏右＋數字）。
+- `label(focus_x, scope)`：寫在框上的一句話（偏左／置中／偏右＋數字；E-11j2 改切片籃某一段時寫是哪一段）。
 - `hidden_reason(adjust)`：主片做過裁切、旋轉、翻轉時，預覽看到的不是原畫面，直式短片卻從原畫面裁——
   框畫上去會對不準，所以不畫，回傳一句原因（寧可不畫，也不畫一個騙人的框）。顏色（亮度等）不影響。
 
@@ -57,10 +57,11 @@ def drag(focus_x, dx, src_w, src_h):
     return round(_clamp(focus_x + float(dx) / room), 2)
 
 
-def label(focus_x):
+def label(focus_x, scope=""):
+    """框上的字；scope 是在改哪一段（切片籃選的那段，E-11j2），空的是大家共用的焦點。"""
     focus_x = _clamp(focus_x)
     where = "偏左" if focus_x < 0.4 else "偏右" if focus_x > 0.6 else "置中"
-    return f"直式 9:16｜{where}（焦點 {focus_x:.2f}）"
+    return f"直式 9:16｜{scope + '｜' if scope else ''}{where}（焦點 {focus_x:.2f}）"
 
 
 def hidden_reason(adjust):

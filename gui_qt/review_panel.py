@@ -1278,8 +1278,12 @@ class ReviewPanel(QWidget):
             spin.setEnabled(self.shorts_safe_box.isChecked())
 
     def _sync_vertical_frame(self):
-        """預覽上的直式框照這裡的焦點與版式畫（E-11j1）。"""
-        self.player.set_vertical_focus(round(self.shorts_focus_spin.value(), 2), self.shorts_mode_box.currentData())
+        """
+        預覽上的直式框照這裡的焦點與版式畫（E-11j1）。E-11j2：同時寫回設定——切片籃的直式輸出讀設定，
+        以前要按過「直式短片」的輸出才寫，改了數字直接輸出切片籃會用到舊的焦點。
+        """
+        settings = self.shorts_settings()
+        self.player.set_vertical_focus(settings["focus_x"], settings["mode"])
 
     def shorts_settings(self):
         """畫面上的直式短片設定寫進這次開啟的設定（shorts，跟一般版同一個區塊；別的項目留著）。"""

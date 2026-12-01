@@ -5,6 +5,7 @@
 用 I、O 標好一段 → 〔加進切片籃〕（B），一段一段累積；點一段＝播放頭跳過去、入出點標回那一段；
 下面那一欄改名字（Enter 存）；〔上移〕〔下移〕〔刪除〕；〔全部輸出…〕選資料夾，一次輸出成多支。
 E-11e3：〔匯出 EDL…〕（Premiere／Resolve）。E-11e2：〔從標記加〕（審片標記之間的段落）、每段可勾〔直式（9:16）〕；智慧剪輯的段落清單也有〔加進切片籃〕。
+E-11j2：直式段落可以有自己的焦點（選那段、在預覽上拖直式框），〔改回共用〕用回智慧剪輯的焦點。
 資料在播放器（`PlayerPanel.basket`，存專案），規則在 `subtitle/clipbasket.py`。
 """
 from __future__ import annotations
@@ -23,6 +24,8 @@ MARKERS_TIP = ("審片標記（M）變成段落加進來：每個標記到下一
                "已經在切片籃裡的不重複加")
 VERTICAL_TIP = ("選取的這段輸出成 9:16 直式：照智慧剪輯「直式短片」那一頁的版式（裁切／模糊背景）、焦點、字幕安全區、"
                 "響度；檔名後面加「_直式」。畫面調整（亮度等）只套在橫式")
+FOCUS_TIP = ("直式的段落可以有自己的焦點（雙人 Podcast：這段講話的人在左邊、那段在右邊）。"
+             "選這一段、開「檢視 → 顯示直式框（9:16）」左右拖框，就只改這一段；沒拖過的段落用智慧剪輯的焦點")
 EDL_TIP = ("切片籃匯出成 CMX3600 EDL：一段一個事件、照切片籃的順序接起來，段名寫在註解；"
            "在 Premiere（檔案 → 匯入）或 Resolve（匯入時間軸）打開，來源指到主片就能接著細修")
 EXPORT_TIP = ("切片籃每一段輸出成一支影片（主片那一段，帶畫面調整），旁邊附對齊好的 .srt；"
@@ -62,6 +65,18 @@ class BasketList(QWidget):
         self.vertical_box = QCheckBox("這段輸出成直式（9:16）")
         self.vertical_box.setToolTip(VERTICAL_TIP)
         col.addWidget(self.vertical_box)
+        # E-11j2：這段自己的焦點（在預覽上開直式框拖；沒拖過用智慧剪輯的焦點）
+        focus_row = QHBoxLayout()
+        focus_row.setContentsMargins(0, 0, 0, 0)
+        self.focus_label = QLabel("")
+        self.focus_label.setProperty("secondary", True)
+        self.focus_label.setWordWrap(True)
+        self.focus_label.setToolTip(FOCUS_TIP)
+        focus_row.addWidget(self.focus_label, 1)
+        self.focus_reset_btn = QPushButton("改回共用")
+        self.focus_reset_btn.setToolTip("這段不用自己的焦點，改回用智慧剪輯「直式短片」的焦點")
+        focus_row.addWidget(self.focus_reset_btn)
+        col.addLayout(focus_row)
         row = QHBoxLayout()
         row.setSpacing(4)
         self.up_btn = QPushButton("上移")
@@ -90,6 +105,7 @@ class BasketList(QWidget):
         self.add_btn.clicked.connect(lambda _c=False: self.add())
         self.markers_btn.clicked.connect(lambda _c=False: self.player.add_markers_to_basket())
         self.vertical_box.toggled.connect(self._on_vertical)
+        self.focus_reset_btn.clicked.connect(lambda _c=False: self.player.set_basket_focus(self.list.currentRow(), None))
         self.list.currentRowChanged.connect(self._on_row)
         self.list.itemClicked.connect(lambda item: self.player.go_to_basket(self.list.row(item)))
         self.name_edit.editingFinished.connect(self._save_name)
@@ -144,7 +160,23 @@ class BasketList(QWidget):
         self.vertical_box.blockSignals(True)
         self.vertical_box.setChecked(has and bool(items[row].get("vertical")))
         self.vertical_box.blockSignals(False)
+        if hasattr(self.player, "select_basket"):
+            self.player.select_basket(row)
+        self._sync_focus(row)
         self._sync_buttons()
+
+    def _sync_focus(self, row):
+        """直式段落那一行：用自己的焦點還是共用的（E-11j2）。"""
+        items = self.player.basket
+        vertical = 0 <= row < len(items) and bool(items[row].get("vertical"))
+        own = vertical and items[row].get("focus_x") is not None
+        if own:
+            self.focus_label.setText(f"這段的焦點 {items[row]['focus_x']:.2f}")
+        elif vertical:
+            self.focus_label.setText("焦點：共用")
+        self.focus_label.setVisible(vertical)
+        self.focus_reset_btn.setVisible(own)  # 只有自己的焦點時才出現（窄的面板，字才不會被擠得折行）
+        self.focus_reset_btn.setEnabled(own)
 
     def _on_vertical(self, on):
         row = self.list.currentRow()

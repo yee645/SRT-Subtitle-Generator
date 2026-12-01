@@ -30,6 +30,7 @@ class VerticalFrameItem(QGraphicsObject):
         self._src = (0, 0)
         self.focus_x = 0.5
         self.mode = "crop"
+        self.scope = ""  # 在改哪一段（E-11j2：切片籃選的直式段落）；空的＝大家共用的焦點
         self._drag = None  # (按下的 x, 按下時的焦點)
         self._colors = theme.tokens("dark")
         self.setZValue(20)
@@ -48,9 +49,10 @@ class VerticalFrameItem(QGraphicsObject):
         self._src = (int(src_w or 0), int(src_h or 0))
         self.update()
 
-    def set_focus(self, focus_x, mode="crop"):
+    def set_focus(self, focus_x, mode="crop", scope=""):
         self.focus_x = float(focus_x)
         self.mode = mode if mode in ("crop", "blur") else "crop"
+        self.scope = scope or ""
         self.setCursor(Qt.SizeHorCursor if self.draggable() else Qt.ArrowCursor)
         self.update()
 
@@ -68,7 +70,7 @@ class VerticalFrameItem(QGraphicsObject):
         return QRectF(v.x() + f[0] * v.width(), v.y() + f[1] * v.height(), f[2] * v.width(), f[3] * v.height())
 
     def text(self):
-        return BLUR_NOTE if self.mode == "blur" else verticalframe.label(self.focus_x)
+        return BLUR_NOTE if self.mode == "blur" else verticalframe.label(self.focus_x, self.scope)
 
     # ----- 畫 -----
     def boundingRect(self):  # noqa: N802 —— Qt 的命名
