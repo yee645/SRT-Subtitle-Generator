@@ -6,7 +6,8 @@
 3. plan：旁邊有 .srt 優先（.vtt 也行、副檔名跟著）；沒有旁邊的、來源是②開著的影片又有字幕 → 用②的；
    都沒有、量不到片頭 → 不寫、講原因。
 4. shift：整份推、逐字時間一起推、0 秒原樣、不改傳入的。
-5. 真的套版（有 ffmpeg）：2 秒片頭接在 3 秒主片前，輸出長度＝主片＋量到的片頭（誤差一格內）。
+5. 真的套版（有 ffmpeg）：2 秒片頭接在 3 秒主片前，輸出長度＝主片＋量到的片頭（誤差一格內）；
+   片頭的聲音比畫面長時量影片軌；片頭檔不見了用預設量法也是 None。
 """
 import os
 import shutil
@@ -104,6 +105,15 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
     check("真的片頭：量到 2 秒", offset is not None and abs(offset - 2.0) < 0.05, str(offset))
     check("真的套版：輸出＝主片＋片頭（一格內）", total is not None and abs(total - 3.0 - offset) < 1 / 30 + 0.01,
           f"{total} {offset}")
+    # 片頭的聲音比畫面長（套版照影片軌接主片）：要量影片軌的 2 秒，不是整個檔的 3 秒
+    long_audio = os.path.join(tmp, "片頭_聲音較長.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=2",
+                    "-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", long_audio], check=True)
+    seconds = ins.probe_seconds(long_audio)
+    check("聲音比畫面長：量影片軌（2 秒，不是 3 秒）", seconds is not None and abs(seconds - 2.0) < 0.05, str(seconds))
+    check("片頭檔不見了：預設量法回傳 None（不是 60 秒）",
+          ins.intro_length({"intro_path": os.path.join(tmp, "不見了.mp4")}) is None)
 else:
     print("SKIP 真的套版（沒有 ffmpeg）")
 
