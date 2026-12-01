@@ -141,6 +141,15 @@ else:
     p.redo()
     wait(30)
 
+    p.set_cues(p.cues[:4] + [{"start": 4.0, "end": 5.0, "text": "  原檔前後有空白  "}])
+    wait(30)
+    stack = copy.deepcopy(p.cues)
+    double_click(4)
+    type_and(Qt.Key_Return, "原檔前後有空白")
+    check("原文帶前後空白、清單上只修掉空白：不算改（字幕照原檔）", p.cues == stack, p.cues[4])
+    p.set_cues(p.cues[:4])
+    wait(30)
+
     # ----- 5 -----
     t.setCurrentCell(0, 2)
     t.setFocus()

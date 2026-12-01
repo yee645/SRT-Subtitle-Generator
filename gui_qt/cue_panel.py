@@ -529,8 +529,6 @@ class CueListPanel(QWidget):
         if text == cueedit.clean_text(before) or text == before:
             self.refresh()  # 只改了空白：清單照原本的樣子
             return
-        if self._editing == index:
-            self._loaded_text = text  # 編輯框裡的舊字不要在離開時又寫回去
         try:
             self.player.set_cue_text(index, text)
         except ValueError as exc:
