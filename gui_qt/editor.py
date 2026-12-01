@@ -108,6 +108,10 @@ MENUS = (
 )
 # 預覽放大（E-6b）：看字幕邊緣、畫面細節；放大時可以用滑鼠拖著看別的地方
 PREVIEW_ZOOMS = (("符合視窗", 1.0), ("放大 2 倍", 2.0), ("放大 4 倍", 4.0))
+# 預覽上的 9:16 直式框（E-11j1）
+VERTICAL_FRAME_LABEL = "顯示直式框（9:16）"
+VERTICAL_FRAME_TIP = ("預覽上畫出直式短片（9:16）會留下的範圍，框外調暗。左右拖框改焦點，"
+                      "智慧剪輯「直式短片」與切片籃的直式輸出跟著用這個焦點。")
 # 右上角圖示旁邊的字（E-11g）
 TOP_TOOL_TEXT = {"key": "金鑰", "translate": "查譯", "help": "說明", "moon": "深淺色"}
 
@@ -176,6 +180,8 @@ FEATURE_MAP = (
     ("審片助手（分析、粗剪、精彩合輯、章節、封面候選、直式短片）", "review_panel", "left:smart"),
     ("健檢中心（18 項檢查、一鍵修復、發佈文字、封面圖、系列一致性）", "health_panel", "left:health"),
     ("影片畫面與字幕疊加", "player_panel.view", "preview"),
+    ("直式框（E-11j1，新功能：檢視 →〔顯示直式框（9:16）〕，框外調暗、左右拖框改直式短片的焦點）",
+     "player_panel.view", "preview"),
     ("播放／暫停", "play_tool", "preview"),
     ("播放進度", "player_panel.slider", "preview"),
     ("時間（E-6a 改成時:分:秒.百分之一秒）", "timecode_label", "preview"),
@@ -1648,7 +1654,22 @@ class EditorWindow(MainWindow):
                     group.addAction(act)
                     act.triggered.connect(lambda _c=False, k=key: self.set_font_scale(k))
                     self.font_scale_actions[key] = act
+                # E-11j1：預覽上的 9:16 直式框（拖框改直式短片的焦點）
+                menu.addSeparator()
+                self.vertical_frame_action = menu.addAction(VERTICAL_FRAME_LABEL)
+                self.vertical_frame_action.setCheckable(True)
+                self.vertical_frame_action.setToolTip(VERTICAL_FRAME_TIP)
+                self.vertical_frame_action.toggled.connect(self.set_vertical_frame)
         self._sync_menus()
+
+    def set_vertical_frame(self, on):
+        """檢視 →〔顯示直式框（9:16）〕：預覽上畫直式短片會裁到的範圍。沒畫出來時狀態列講原因。回傳有沒有畫。"""
+        shown = self.player_panel.set_vertical_frame_visible(on)
+        if on:
+            note = self.player_panel.vertical_frame_note()
+            self.statusBar().showMessage(note or "直式框：框外是直式短片會裁掉的部分；左右拖框改焦點"
+                                         "（智慧剪輯「直式短片」的焦點跟著改）", 6000)
+        return shown
 
     def _sync_menus(self):
         for action, widget in self._menu_sources:
@@ -1893,6 +1914,8 @@ class EditorWindow(MainWindow):
         t = theme.tokens(self._theme)
         if hasattr(self, "cut_strip"):
             self.cut_strip.set_theme(self._theme)
+        if hasattr(self, "player_panel"):
+            self.player_panel.vertical_frame.set_theme(self._theme)
         if hasattr(self, "ripple_view"):
             self.ripple_view.set_theme(self._theme)
         if getattr(self, "source_monitor", None) is not None:

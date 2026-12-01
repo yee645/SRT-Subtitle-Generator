@@ -426,6 +426,9 @@ if old_app_src is not None:
         # 字幕從哪來、存到哪、整份推（沿用 insertclip.shift_cues）；純計算、零 GUI 依賴、不 import config
         # （全新檔案）。讀寫檔在 gui_qt/branding_box.py，test_introshift.py 驗規則。
         "subtitle/introshift.py",
+        # 剪輯器 E-11j1：預覽上的 9:16 直式框——框的位置（跟 shorts._crop_params 同一套算法）、拖曳換算焦點、
+        # 畫面調整動到形狀時不畫（全新檔案）。框在 gui_qt/vertical_frame.py，test_verticalframe.py 驗規則與真的輸出。
+        "subtitle/verticalframe.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
