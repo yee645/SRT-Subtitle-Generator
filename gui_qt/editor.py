@@ -145,7 +145,7 @@ EXPORT_NOTES = {
 INSPECTOR_HINT = "點時間軸上的字幕或素材，這裡會換成它的屬性。"
 TRACK_TITLES = {"overlays": "疊加的畫面", "music": "音樂"}
 # 逐句清單下面那行只講位置（E-9b）；怎麼套用寫在屬性面板編輯框的提示裡，不整段攤在畫面上
-CUE_EDIT_HINT = "文字與時間在右邊的屬性裡改。"
+CUE_EDIT_HINT = "文字與時間在右邊的屬性裡改；清單上的字也可以雙擊直接改。"
 CUE_APPLY_TIP = "改完按 Ctrl+Enter、點別句或離開編輯框就套用，Esc 放回原本的。"
 # 健檢頁兩個收合區塊在剪輯器裡的字（E-9d）：短的放按鈕上，括號裡的說明放提示
 HEALTH_PUBLISH_LABELS = ("▸ 發佈文字與章節（選填）", "▾ 發佈文字與章節（選填）")

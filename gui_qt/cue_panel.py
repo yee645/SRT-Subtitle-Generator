@@ -27,7 +27,10 @@
 第三十三階段：尋找取代多〔存為自動修正〕〔自動修正詞庫…〕（gui_qt/corrections_dialog.py）——一般版尋找取代視窗
 下面的「自動修正詞庫」，之後每次生成字幕自動改掉存過的慣性錯字。
 
-清單只是看與選；字幕本身只有播放器那一份（`PlayerPanel.cues`），改過就照 `cuesChanged` 重畫。
+剪輯器 E-11k1：清單上的字雙擊（或 F2）直接改，Enter 套用、Esc 取消，跟編輯框走同一條路（同一疊復原、空的不收）。
+字本身就有「 / 」的句子在清單上切不回原本的換行，雙擊改到編輯框（`subtitle/inlinetext.py`）。
+
+清單只是看、選與快速改字；字幕本身只有播放器那一份（`PlayerPanel.cues`），改過就照 `cuesChanged` 重畫。
 """
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -36,10 +39,13 @@ from PySide6.QtWidgets import (
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from subtitle import cueedit
+from subtitle import cueedit, inlinetext
 from subtitle.textedit import count_occurrences, find_in_cues
 
-HINT = "選一句來改文字：改完按 Ctrl+Enter、點別句或離開編輯框就套用，Esc 放回原本的。"
+HINT = "選一句來改文字：改完按 Ctrl+Enter、點別句或離開編輯框就套用，Esc 放回原本的。清單上的字也可以雙擊直接改。"
+# E-11k1：清單上雙擊改字的提示；字裡本來就有「 / 」的那幾句改到編輯框
+INLINE_TIP = "雙擊（或 F2）直接改字，Enter 套用、Esc 取消；雙行字幕用「 / 」分開兩行"
+INLINE_UNSAFE_TIP = "這句的字裡本來就有「 / 」，在清單上改會分不出哪裡換行：雙擊改到下面的編輯框"
 EMPTY_HINT = "還沒有字幕：在播放器那邊按「載入字幕」或「開專案…」，或按「新增一句」自己打。"
 ADD_HINT = "新的一句（{start} → {end}）：打好字按 Ctrl+Enter 或離開編輯框就加進去，Esc 取消。"
 
@@ -53,7 +59,7 @@ def format_seconds(seconds):
 
 def display_text(text):
     """清單裡一行放得下：雙行字幕用「 / 」接起來。"""
-    return " / ".join(line for line in str(text).split("\n"))
+    return inlinetext.to_inline(text)
 
 
 def numbers(indices):
@@ -129,7 +135,8 @@ class CueListPanel(QWidget):
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["#", "時間", "字幕內容"])
         self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        # E-11k1：字幕那一欄雙擊或 F2 直接改（第幾句、時間那兩欄不能改；改時間在時間軸或屬性裡）
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setWordWrap(False)
@@ -180,6 +187,8 @@ class CueListPanel(QWidget):
         self.find_edit.returnPressed.connect(self.find_next)
         self.find_edit.textChanged.connect(self._update_buttons)
         self.table.itemSelectionChanged.connect(self._on_selection)
+        self.table.itemChanged.connect(self._on_inline_edit)
+        self.table.cellDoubleClicked.connect(self._on_double_click)
         player.cuesChanged.connect(self.refresh)
         player.cuesGenerated.connect(self.note.setText)
         player.timeline.cueSelected.connect(self._on_timeline_cue)
@@ -205,7 +214,14 @@ class CueListPanel(QWidget):
                             item.setTextAlignment(Qt.AlignCenter)
                         self.table.setItem(row, col, item)
                     item.setText(value)
-                    item.setToolTip(cue.get("text", "") if col == 2 else "")
+                    editable = col == 2 and inlinetext.inline_safe(cue.get("text", ""))
+                    flags = item.flags() | Qt.ItemIsEditable if editable else item.flags() & ~Qt.ItemIsEditable
+                    item.setFlags(flags)
+                    if col == 2:
+                        tip = INLINE_TIP if editable else INLINE_UNSAFE_TIP
+                        item.setToolTip(f"{cue.get('text', '')}\n\n{tip}")
+                    else:
+                        item.setToolTip("")
             if 0 <= keep < len(cues):
                 self.table.selectRow(keep)
             else:
@@ -498,6 +514,36 @@ class CueListPanel(QWidget):
         if 0 <= index < len(self.player.cues):
             self.player.player.setPosition(int(round(self.player.cues[index]["start"] * 1000)))
             self.player.timeline.select_cue(index, seek=False)
+
+    def _on_inline_edit(self, item):
+        """清單上改好一句（E-11k1）：照「 / 」切回兩行、走播放器的 set_cue_text（同一疊復原）；空的不收、放回原本的。"""
+        if self._updating or item.column() != 2:
+            return
+        index = item.row()
+        cues = self.player.cues
+        if not 0 <= index < len(cues):
+            return
+        before = cues[index].get("text", "")
+        text = inlinetext.from_inline(item.text())
+        if text == cueedit.clean_text(before) or text == before:
+            self.refresh()  # 只改了空白：清單照原本的樣子
+            return
+        if self._editing == index:
+            self._loaded_text = text  # 編輯框裡的舊字不要在離開時又寫回去
+        try:
+            self.player.set_cue_text(index, text)
+        except ValueError as exc:
+            self.refresh()
+            self.note.setText(f"沒有套用：{exc}，已放回原本的文字。要整句拿掉請按「刪除這句」。")
+            return
+        self.note.setText(f"第 {index + 1} 句改好了（Ctrl+Z 復原）。")
+
+    def _on_double_click(self, row, column):
+        """雙擊不能在清單上改的格子（字裡有「 / 」的句子）：改到編輯框。"""
+        item = self.table.item(row, column)
+        if column == 2 and item is not None and not item.flags() & Qt.ItemIsEditable and self.editor.isEnabled():
+            self.editor.setFocus()
+            self.editor.selectAll()
 
     def _on_timeline_cue(self, index):
         if index != self.selected_index() and 0 <= index < self.table.rowCount():

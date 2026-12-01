@@ -429,6 +429,10 @@ if old_app_src is not None:
         # 剪輯器 E-11j1：預覽上的 9:16 直式框——框的位置（跟 shorts._crop_params 同一套算法）、拖曳換算焦點、
         # 畫面調整動到形狀時不畫（全新檔案）。框在 gui_qt/vertical_frame.py，test_verticalframe.py 驗規則與真的輸出。
         "subtitle/verticalframe.py",
+        # 剪輯器 E-11k1：字幕清單上直接改字——雙行字幕接成「上 / 下」一行、改完切回兩行（只認前後有空白的「 / 」）、
+        # 字裡本來就有「 / 」的句子切不回去就不在清單上改；純計算、零 GUI 依賴、不 import config（全新檔案）。
+        # 介面在 gui_qt/cue_panel.py，test_inlinetext.py 驗規則。
+        "subtitle/inlinetext.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
