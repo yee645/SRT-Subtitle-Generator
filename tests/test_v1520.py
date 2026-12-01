@@ -418,6 +418,10 @@ if old_app_src is not None:
         # 純判斷、零 GUI 依賴、不 import config（全新檔案）。各視窗（翻譯、即時查譯、生成、批次、下載安裝、查新版）
         # 自己呼叫，test_netpolicy.py 驗規則。
         "subtitle/netpolicy.py",
+        # 剪輯器 E-11h2：翻譯改用自訂端點（OpenAI 相容的本機／公司內部服務）——設定整理、網址檢查、是不是本機、
+        # 給翻譯函式的 endpoint 參數（沒填金鑰用佔位字串、絕不帶 OpenAI 金鑰）、只限本機時只放行本機服務；
+        # 純判斷、零 GUI 依賴、不 import config（全新檔案）。介面在 gui_qt/translate_dialog.py，test_endpoint.py 驗規則。
+        "subtitle/endpoint.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

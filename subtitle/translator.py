@@ -103,12 +103,21 @@ def _parse_batch_response(content: str) -> list:
     return parsed if isinstance(parsed, list) else []
 
 
+def _client_for(openai_cls, api_key, endpoint=None):
+    """(client, 模型, 服務名稱)：沒給 endpoint 照舊 OpenAI＋_CHAT_MODEL；給了用它的網址、模型、金鑰（E-11h2）。"""
+    if not endpoint:
+        return openai_cls(api_key=api_key), _CHAT_MODEL, "OpenAI"
+    return (openai_cls(api_key=str(endpoint.get("api_key") or "no-key"), base_url=str(endpoint["base_url"])),
+            str(endpoint["model"]), "自訂翻譯服務")
+
+
 def translate_texts(
     texts: list,
     target_language: str,
     api_key: str,
     progress_cb: Optional[Callable[[float, str], None]] = None,
     batch_size: int = 30,
+    endpoint: Optional[dict] = None,
 ) -> list:
     """
     呼叫 OpenAI API 把字幕文字批次翻成目標語言。
@@ -120,6 +129,8 @@ def translate_texts(
         api_key: 轉寫設定共用的 OpenAI API 金鑰。
         progress_cb: (ratio, message) 進度回呼。
         batch_size: 每次 API 請求的句數。
+        endpoint: 剪輯器 E-11h2 自訂服務（OpenAI 相容）{"base_url", "model", "api_key"}；
+            給了就送那裡、用它的模型與金鑰（**不用 api_key**），沒給照舊送 OpenAI。
     回傳：
         與 texts 等長的譯文清單。單句解析失敗或批次長度不符時，
         該筆保留原文並計入 fallback，絕不因此中斷整體流程或漏句。
@@ -127,7 +138,7 @@ def translate_texts(
     if not texts:
         return []
     api_key = (api_key or "").strip()
-    if not api_key:
+    if not api_key and not endpoint:
         raise RuntimeError("已啟用 API 模式，但尚未填入 OpenAI API 金鑰。")
 
     try:
@@ -137,7 +148,7 @@ def translate_texts(
             "未安裝 openai 函式庫。請執行：pip install openai"
         ) from exc
 
-    client = OpenAI(api_key=api_key)
+    client, model, service = _client_for(OpenAI, api_key, endpoint)
     language_label = LANGUAGE_LABELS.get(target_language, target_language)
 
     batches = list(_chunk(texts, max(int(batch_size or 30), 1)))
@@ -159,7 +170,7 @@ def translate_texts(
         user_prompt = json.dumps(batch, ensure_ascii=False)
         try:
             response = client.chat.completions.create(
-                model=_CHAT_MODEL,
+                model=model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -167,7 +178,7 @@ def translate_texts(
             )
             content = response.choices[0].message.content
         except Exception as exc:
-            raise RuntimeError(f"呼叫 OpenAI API 失敗：{exc}") from exc
+            raise RuntimeError(f"呼叫 {service} API 失敗：{exc}") from exc
 
         parsed = _parse_batch_response(content)
         for i, original in enumerate(batch):
@@ -200,6 +211,7 @@ def translate_cues(
     settings: dict,
     api_key: str,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    endpoint: Optional[dict] = None,
 ) -> list:
     """
     把整份字幕 cue 清單翻譯成雙語或取代版本，回傳全新的 cue 清單。
@@ -217,7 +229,7 @@ def translate_cues(
     texts = [cue.get("text", "") for cue in cues]
     translated = translate_texts(
         texts, settings["target_language"], api_key,
-        progress_cb=progress_cb, batch_size=settings["batch_size"])
+        progress_cb=progress_cb, batch_size=settings["batch_size"], endpoint=endpoint)
 
     mode = settings.get("mode", "bilingual")
     new_cues = []

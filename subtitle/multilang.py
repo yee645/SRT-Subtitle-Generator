@@ -131,7 +131,8 @@ def expand_translations(translated: list, mapping: list) -> list:
 
 def translate_to_language(cues: list, language: str, api_key: str,
                           batch_size: int = 30, dedupe: bool = True,
-                          progress_cb: Optional[Callable] = None) -> list:
+                          progress_cb: Optional[Callable] = None,
+                          endpoint: Optional[dict] = None) -> list:
     """
     把字幕翻成單一語言，回傳**單語**的新 cue 清單（不含原文）。
 
@@ -149,12 +150,12 @@ def translate_to_language(cues: list, language: str, api_key: str,
         unique, mapping = dedupe_texts(texts)
         done = translate_texts(unique, language, api_key,
                                progress_cb=progress_cb,
-                               batch_size=batch_size)
+                               batch_size=batch_size, endpoint=endpoint)
         translated = expand_translations(done, mapping)
     else:
         translated = translate_texts(texts, language, api_key,
                                      progress_cb=progress_cb,
-                                     batch_size=batch_size)
+                                     batch_size=batch_size, endpoint=endpoint)
 
     new_cues = []
     for cue, original, target in zip(cues, texts, translated):
@@ -264,7 +265,7 @@ def pack_summary(cues: list, languages: list, dedupe: bool = True) -> dict:
 
 def write_language_pack(cues: list, languages: list, api_key: str, media_path: str, out_dir: str,
                         batch_size: int = 30, dedupe: bool = True, style: Optional[dict] = None,
-                        progress_cb: Optional[Callable] = None) -> dict:
+                        progress_cb: Optional[Callable] = None, endpoint: Optional[dict] = None) -> dict:
     """
     逐語言翻譯並各存一個單語 SRT（`pack_path` 的檔名），一般版與 3.0 共用。
 
@@ -292,7 +293,7 @@ def write_language_pack(cues: list, languages: list, api_key: str, media_path: s
         try:
             report(0.0, "開始翻譯…")
             cues_out = translate_to_language(cues, language, api_key, batch_size=batch_size,
-                                             dedupe=dedupe, progress_cb=report)
+                                             dedupe=dedupe, progress_cb=report, endpoint=endpoint)
             target = pack_path(media_path or "字幕", language, out_dir)
             export(cues_out, target, style)
             result["pack"][language] = cues_out

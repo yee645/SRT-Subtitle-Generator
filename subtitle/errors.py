@@ -129,6 +129,14 @@ def describe_exception(exc: Union[BaseException, str]) -> FriendlyError:
                      "檢查金鑰狀態與剩餘額度；問題持續時重新產生一組金鑰。",
             details=text, kind=KIND_NETWORK)
 
+    if "呼叫 自訂翻譯服務 API 失敗" in text:  # 剪輯器 E-11h2
+        return FriendlyError(
+            "自訂翻譯服務呼叫失敗",
+            cause="常見原因：服務沒有開、網址或埠號打錯、模型名稱那個服務沒有、需要金鑰但沒填。",
+            solution="確認服務正在執行、網址照它的說明填（多半以 /v1 結尾）、模型名稱照它列出的名字；"
+                     "到〔翻譯字幕〕的「翻譯服務」改設定，或改回 OpenAI。",
+            details=text, kind=KIND_NETWORK)
+
     if ("未能從音訊辨識到任何人聲" in text
             or "辨識完成但未取得任何文字內容" in text):
         return FriendlyError(
