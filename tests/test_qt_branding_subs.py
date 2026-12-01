@@ -96,9 +96,12 @@ else:
     p.set_cues([{"start": 0.1, "end": 1.0, "text": "第一句"}, {"start": 1.2, "end": 2.5, "text": "第二句"}])
     box = bb.BrandingBox(p)
 
+    stale = []
+
     def run(source=""):
         box.source_edit.setText(source)
         started = box.start()
+        stale.append(box.subtitle_note.isVisibleTo(box))  # 開始時上一次的字幕說明要收起來
         wait_until(lambda: not box.busy())
         return started and bool(box.last_output) and os.path.exists(box.last_output)
 
@@ -110,14 +113,16 @@ else:
     check("②的字幕：存成「主片_套版.srt」", os.path.basename(srt).startswith("主片_套版") and len(got) == 2, srt)
     check("每句往後推 2 秒", [(round(c["start"], 2), round(c["end"], 2)) for c in got] == [(2.1, 3.0), (3.2, 4.5)]
           if got else False, str(got))
-    check("狀態列講推了幾秒、存成什麼", "往後推 2.00 秒" in box.status_label.text()
-          and os.path.basename(srt) in box.status_label.text(), box.status_label.text())
+    check("狀態那一行照舊（套版完成：路徑）；下一行講推了幾秒、存成什麼", box.status_label.text() == f"套版完成：{box.last_output}"
+          and box.subtitle_note.isVisibleTo(box) and "往後推 2.00 秒" in box.subtitle_note.text()
+          and os.path.basename(srt) in box.subtitle_note.text(), box.subtitle_note.text())
     check("推完的第一句開始時已經是主片（片頭最後一刻還是藍的）", got and not blue_at(box.last_output, got[0]["start"])
           and blue_at(box.last_output, 1.9))
 
     # ----- 2 -----
     check("另外選的來源：影片套好", run(other))
     got = load_subtitle_file(os.path.splitext(box.last_output)[0] + ".srt")["cues"]
+    check("開始下一次時：上一次的字幕說明先收起來", stale == [False, False], str(stale))
     check("旁邊有 .srt：用那一份、推 2 秒", [(c["text"], round(c["start"], 2)) for c in got] == [("旁邊的字幕", 2.5)],
           str(got))
 
@@ -125,7 +130,7 @@ else:
     box._probe_intro = lambda path: None
     check("量不到片頭：影片照樣套好", run())
     check("量不到片頭：不寫字幕檔、講原因", not os.path.exists(os.path.splitext(box.last_output)[0] + ".srt")
-          and "量不到" in box.status_label.text(), box.status_label.text())
+          and "量不到" in box.subtitle_note.text(), box.subtitle_note.text())
     del box._probe_intro
 
     # ----- 4 -----
@@ -134,7 +139,7 @@ else:
     check("只有浮水印：影片套好", run(other))
     got = load_subtitle_file(os.path.splitext(box.last_output)[0] + ".srt")["cues"]
     check("只有浮水印：照原本的時間附一份、講不用推", round(got[0]["start"], 2) == 0.5
-          and "不用推" in box.status_label.text(), box.status_label.text())
+          and "不用推" in box.subtitle_note.text(), box.subtitle_note.text())
     win.close()
     wait(50)
 

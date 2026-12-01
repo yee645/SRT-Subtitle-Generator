@@ -155,6 +155,11 @@ class BrandingBox(QGroupBox):
         row.addWidget(self.progress_bar)
         row.addWidget(self.status_label, 1)
         layout.addLayout(row)
+        # E-11i：附的字幕推了多少、存在哪（另一行，狀態那一行照舊）
+        self.subtitle_note = QLabel()
+        self.subtitle_note.setWordWrap(True)
+        self.subtitle_note.setVisible(False)
+        layout.addWidget(self.subtitle_note)
 
         self.worker = BrandingWorker(self)
         self.worker.progress.connect(self._on_progress)
@@ -207,6 +212,7 @@ class BrandingBox(QGroupBox):
         output = unique_path(branding.suggest_output_path(source))
         self._job = (source, output, dict(settings))
         self.worker.start(source, output, settings)
+        self.subtitle_note.setVisible(False)  # 上一次的字幕說明不留到這一次
         self.progress_bar.setValue(0)
         self._set_busy(True)
         self.status_label.setText(f"套版中（輸出到一半不能停）：{os.path.basename(source)}")
@@ -244,7 +250,9 @@ class BrandingBox(QGroupBox):
         self.worker.busy = False
         self._set_busy(False)
         note = self.write_shifted_subtitle(path)
-        self.status_label.setText(f"套版完成：{path}" + (f"\n{note}" if note else ""))
+        self.status_label.setText(f"套版完成：{path}")
+        self.subtitle_note.setText(note)
+        self.subtitle_note.setVisible(bool(note))
 
     def write_shifted_subtitle(self, output):
         """
