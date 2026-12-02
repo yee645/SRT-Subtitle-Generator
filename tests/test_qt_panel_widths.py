@@ -2,9 +2,9 @@
 """
 剪輯器 E-12a：剛打開剪輯器時三欄照設計寬度擺。
 
-原本建構時 splitter 還沒拿到真實寬度，setSizes 的值被等比例縮掉：1440×900 打開時左側只有 300px、屬性面板 240px，
+原本建構時 splitter 還沒拿到真實寬度，setSizes 的值被等比例縮掉：1440×900 打開時左側只有 300px，
 媒體頁要 312px → 橫捲軸、〔移除〕只露一半、說明字被切。
-1. 1440×900 剛打開（還沒開影片）：左側＝媒體頁的寬度、屬性面板＝INSPECTOR_WIDTH；媒體頁沒有橫捲軸、按鈕整顆看得到。
+1. 1440×900 剛打開（還沒開影片）：左側＝媒體頁的寬度、屬性面板＝INSPECTOR_FIRST_WIDTH（一直以來的 240）；媒體頁沒有橫捲軸、按鈕整顆看得到。
 2. 只在第一次顯示時擺：之後使用者拉的寬度，藏起來再顯示不會被改回去；拉得比設計寬的不縮。
 3. 最小視窗（1100×700）剛打開：預覽區不比它的最窄寬度窄，左側面板照樣放得下媒體頁。
 4. 字放大（大）的設定打開：兩邊跟著放寬。
@@ -81,7 +81,7 @@ else:
     sizes = win.hsplit.sizes()
     check("1440×900 剛打開：在媒體頁", win.current_section() == "media", win.current_section())
     check("左側＝媒體頁的寬度", sizes[0] == ed.SECTION_WIDTH["media"], sizes)
-    check("屬性面板＝設計寬度", sizes[2] == ed.INSPECTOR_WIDTH, sizes)
+    check("屬性面板＝剛打開的寬度（預覽是主角）", sizes[2] == ed.INSPECTOR_FIRST_WIDTH, sizes)
     found, bars, cut = media_clipped(win)
     check("（準備）找得到媒體頁的捲動區", found)
     check("媒體頁沒有橫捲軸", not bars, len(bars))
@@ -118,7 +118,7 @@ else:
     sizes = win.hsplit.sizes()
     check("（準備）字是大的", win.font_scale == "large" and factor > 1, win.font_scale)
     check("字放大：左側、屬性面板跟著放寬", sizes[0] >= round(ed.SECTION_WIDTH["media"] * factor)
-          and sizes[2] >= round(ed.INSPECTOR_WIDTH * factor), sizes)
+          and sizes[2] >= round(ed.INSPECTOR_FIRST_WIDTH * factor), sizes)
     win.close()
     wait(50)
     shutil.rmtree(tmp, ignore_errors=True)
