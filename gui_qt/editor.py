@@ -1508,8 +1508,8 @@ class EditorWindow(MainWindow):
         """
         E-12a：第一次顯示時左側照目前那一頁的寬度（SECTION_WIDTH，乘字級）擺。建構時 splitter 還沒拿到真實寬度，
         setSizes 的值會被等比例縮掉（左側只剩 300、媒體頁要 312 → 橫捲軸、按鈕被切）。屬性面板照一直以來的
-        INSPECTOR_FIRST_WIDTH（乘字級）：預覽是主角，不跟它搶。預覽區至少留它的最窄寬度（不夠時先縮屬性面板、
-        再縮左側）；使用者已經拉得更寬的不動。回傳新的三欄寬。
+        INSPECTOR_FIRST_WIDTH（乘字級）：預覽是主角，不跟它搶。放不下時 QSplitter 自己守住預覽區的最窄寬度
+        （setMinimumWidth，E-9f）；使用者已經拉得更寬的不動。回傳新的三欄寬。
         """
         sizes = self.hsplit.sizes()
         total = sum(sizes)
@@ -1518,10 +1518,6 @@ class EditorWindow(MainWindow):
         factor = designtokens.font_scale(self.font_scale)
         left = max(sizes[0], int(round(SECTION_WIDTH[self.current_section()] * factor)))
         right = max(sizes[2], int(round(INSPECTOR_FIRST_WIDTH * factor)))
-        room = total - max(360, self._preview_panel.minimumWidth())
-        if left + right > room:
-            right = max(self.inspector_panel.minimumSizeHint().width(), room - left, 1)
-            left = max(1, min(left, room - right))
         if [left, right] != [sizes[0], sizes[2]]:
             self.hsplit.setSizes([left, total - left - right, right])
         return self.hsplit.sizes()

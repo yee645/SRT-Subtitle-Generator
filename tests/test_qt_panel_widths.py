@@ -8,6 +8,7 @@
 2. 只在第一次顯示時擺：之後使用者拉的寬度，藏起來再顯示不會被改回去；拉得比設計寬的不縮。
 3. 最小視窗（1100×700）剛打開：預覽區不比它的最窄寬度窄，左側面板照樣放得下媒體頁。
 4. 字放大（大）的設定打開：兩邊跟著放寬。
+5. 最小視窗＋特大字（兩邊要的加起來放不下）：預覽區照樣不比最窄寬度窄。
 """
 import copy
 import os
@@ -119,6 +120,19 @@ else:
     check("（準備）字是大的", win.font_scale == "large" and factor > 1, win.font_scale)
     check("字放大：左側、屬性面板跟著放寬", sizes[0] >= round(ed.SECTION_WIDTH["media"] * factor)
           and sizes[2] >= round(ed.INSPECTOR_FIRST_WIDTH * factor), sizes)
+    win.close()
+
+    # ----- 5 -----
+    cfg = copy.deepcopy(config.DEFAULT_CONFIG)
+    cfg["qt_font_scale"] = "xlarge"
+    win = fresh(tuple(ed.EDITOR_MIN), cfg)
+    sizes = win.hsplit.sizes()
+    want = round(ed.SECTION_WIDTH["media"] * designtokens.font_scale("xlarge")) + \
+        round(ed.INSPECTOR_FIRST_WIDTH * designtokens.font_scale("xlarge"))
+    check("（準備）最小視窗＋特大字：兩邊要的加起來放不下", want > sum(sizes) - win._preview_panel.minimumWidth(),
+          (want, sizes, win._preview_panel.minimumWidth()))
+    check("放不下：預覽區照樣不比最窄寬度窄", sizes[1] >= win._preview_panel.minimumWidth(),
+          f"{sizes} min={win._preview_panel.minimumWidth()}")
     win.close()
     wait(50)
     shutil.rmtree(tmp, ignore_errors=True)
