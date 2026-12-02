@@ -202,6 +202,7 @@ FEATURE_MAP = (
     ("還原剪點", "player_panel.cut_reset_btn", "inspector"),
     ("素材屬性：音量、循環、講話時壓低、配樂設定", "player_panel.volume_spin", "inspector"),
     ("素材屬性：位置、帶聲音", "player_panel.position_combo", "inspector"),
+    ("素材屬性：不透明度（E-12b 新增，四頁籤也有）", "player_panel.opacity_spin", "inspector"),
     ("疊加素材的畫面調整（E-8d 攤在屬性面板）", "overlay_picture", "inspector"),
     ("審片標記清單（E-10c，新功能：M 加、Shift+M／Ctrl+Shift+M 跳、寫備註）", "marker_list", "inspector"),
     ("切片籃（E-11e1，新功能：I／O 標好按 B 加進來、取名、排順序、一次輸出多支）", "basket_list", "inspector"),

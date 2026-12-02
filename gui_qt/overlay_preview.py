@@ -27,7 +27,7 @@ import subprocess
 import threading
 
 from PySide6.QtCore import QObject, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsSimpleTextItem
 
 from gui_qt import picture_preview
@@ -38,6 +38,16 @@ POSTER_STEP = 1.0     # 影片素材的預覽格多久換一次（秒）
 POSTER_WIDTH = 480    # 抽出來的預覽格縮到多寬（夠看清楚就好，抽得快）
 MAX_POSTERS = 120     # 記住幾張預覽格（大約兩分鐘的 B-roll）
 Z_VALUE = 0.5         # 影片是 0、字幕是 1
+
+
+def _composed(pixmap, box, x, y):
+    """框大小的一張圖：黑底、圖貼在 (x, y)（框裡等比置中的位置）。"""
+    out = QPixmap(max(1, round(box.width())), max(1, round(box.height())))
+    out.fill(QColor(0, 0, 0))
+    painter = QPainter(out)
+    painter.drawPixmap(round(x), round(y), pixmap)
+    painter.end()
+    return out
 
 
 def poster_time(source_seconds):
@@ -112,7 +122,7 @@ class OverlayPreview(QObject):
             # 拿來當記住調好的圖的鍵：裁切是 list，換成 tuple 才能當鍵
             adjust = tuple(sorted((k, tuple(v) if isinstance(v, list) else v)
                                   for k, v in picture_mod.changes(item.get("adjust")).items()))
-            plan.append((index, path, rect, art, adjust))
+            plan.append((index, path, rect, art, adjust, assemble_mod.overlay_opacity(item)))
         native = tuple(native_size) if native_size else None
         signature = (tuple(plan), (video_rect.x(), video_rect.y(), video_rect.width(), video_rect.height()),
                      native)
@@ -124,7 +134,7 @@ class OverlayPreview(QObject):
             (video_rect.width(), video_rect.height())
         scale_x = video_rect.width() / float(canvas_w) if canvas_w else 1.0
         scale_y = video_rect.height() / float(canvas_h) if canvas_h else 1.0
-        for index, path, rect, art, adjust in plan:
+        for index, path, rect, art, adjust, opacity in plan:
             ox, oy, ow, oh = assemble_mod.overlay_box(rect, int(round(canvas_w)), int(round(canvas_h)))
             box = QRectF(video_rect.x() + ox * scale_x, video_rect.y() + oy * scale_y,
                          ow * scale_x, oh * scale_y)
@@ -132,6 +142,7 @@ class OverlayPreview(QObject):
             frame.setBrush(QBrush(QColor(0, 0, 0)))
             frame.setPen(QPen(Qt.NoPen))
             frame.setZValue(Z_VALUE + index * 0.001)  # 後加的疊在上面（跟輸出一樣）
+            frame.setOpacity(opacity)  # E-12b：整個框（含補的黑邊）一起變淡，同輸出
             image = self._image(art) if isinstance(art, str) else self._posters.get(art) if art else None
             if image is not None and not image.isNull() and adjust:
                 image = self._adjust(art, image, adjust)
@@ -139,6 +150,12 @@ class OverlayPreview(QObject):
                 x, y, w, h = assemble_mod.fit_inside(image.width(), image.height(), box.width(), box.height())
                 pixmap = QPixmap.fromImage(image).scaled(max(1, round(w)), max(1, round(h)),
                                                          Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+                if opacity < 1.0:
+                    # 半透明（E-12b）：Qt 的不透明度是一個一個元件各自淡，黑底與圖疊在一起會淡兩次；
+                    # 先把黑邊與圖合成一張再整張淡（同 ffmpeg 對整個框做 colorchannelmixer）
+                    pixmap = _composed(pixmap, box, x, y)
+                    frame.setBrush(QBrush(Qt.NoBrush))
+                    x, y = 0.0, 0.0
                 picture = QGraphicsPixmapItem(pixmap, frame)
                 picture.setPos(box.x() + x, box.y() + y)
             else:

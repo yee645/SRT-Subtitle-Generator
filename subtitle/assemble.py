@@ -10,7 +10,8 @@
 * **疊加軌 `overlays`**：B-roll／圖片 `{"path", "at", "in", "out", "rect", "audio"}`，
   在輸出時間 `at` 秒開始蓋在主軌上，長度 `out - in`。`rect` 是畫布上的位置與大小
   （0～1 的比例：`[x, y, w, h]`，省略＝整張蓋滿）。圖片沒有 in/out，用 `duration`。
-  `audio` 預設 False：B-roll 通常只要畫面，聲音要的話再打開。
+  `audio` 預設 False：B-roll 通常只要畫面，聲音要的話再打開。`opacity` 不透明度（0.1～1，
+  省略＝1 完全不透明；浮水印、半透明子母畫面用），整個框一起變淡（框裡補的黑邊也是，跟預覽一樣）。
 * **音樂軌 `music`**：`{"path", "at", "in", "out", "volume", "loop", "duck"}`，從輸出
   時間 `at` 開始放；`loop` 會重複到片尾；`duck` 講話時自動把音樂壓低（沿用
   `audio.py` 背景音樂閃避：config 的 `ducking` 參數，「自動適應人聲音量」打開時先量
@@ -47,6 +48,7 @@ SAMPLE_RATE = 48000
 MIN_CLIP = 0.05          # 片段最短幾秒（太短的 trim 會讓 concat 出錯）
 MAX_MAIN_CLIPS = 200     # filter_complex 太長會很慢；跟 jumpcut.MAX_SEGMENTS 同一個量級
 DEFAULT_IMAGE_SECONDS = 3.0
+OPACITY_MIN = 0.1  # 疊加畫面最淡 10%（再淡就看不到了，不如刪掉）
 DEFAULT_MUSIC_VOLUME = 0.35   # 與 audio.DEFAULT_DUCKING["music_volume"] 一致
 DEFAULT_DUCK = {"threshold": 0.06, "ratio": 8.0}  # 與 audio.DEFAULT_DUCKING 的手動預設值一致
 # 轉場：名稱 → (說明, ffmpeg xfade 的 transition)
@@ -166,6 +168,11 @@ def normalize(timeline: dict) -> dict:
             raise AssembleError(f"{where}的 rect 要在畫布裡（0～1 的比例，[x, y, w, h]）")
         entry = {"path": str(item["path"]), "at": at, "in": start, "out": end,
                  "rect": rect, "audio": bool(item.get("audio", False))}
+        opacity = _num(item.get("opacity", 1.0), "opacity", where)
+        if not OPACITY_MIN <= opacity <= 1.0:
+            raise AssembleError(f"{where}的不透明度要在 {OPACITY_MIN:.0%}～100% 之間")
+        if opacity < 1.0:
+            entry["opacity"] = round(opacity, 2)  # 完全不透明不記（跟以前的專案一模一樣）
         _put_adjust(entry, item, where)
         out["overlays"].append(entry)
 
@@ -351,7 +358,11 @@ def build_command(timeline: dict, output_path: str, media: dict,
             idx = add_input(item["path"], seek=(item["in"], length))
             fit(f"{idx}:v", f"ov{n}", ow, oh, pts_offset=item["at"], adjust=item.get("adjust"))
         end = round(item["at"] + length, 3)
-        filters.append(f"[{video}][ov{n}]overlay={ox}:{oy}:eof_action=pass:"
+        layer = f"ov{n}"
+        if item.get("opacity", 1.0) < 1.0:  # 不透明度：整個框（含補的黑邊）一起變淡，同預覽
+            filters.append(f"[ov{n}]format=yuva420p,colorchannelmixer=aa={_fmt(item['opacity'])}[ovo{n}]")
+            layer = f"ovo{n}"
+        filters.append(f"[{video}][{layer}]overlay={ox}:{oy}:eof_action=pass:"
                        f"enable='between(t,{_fmt(item['at'])},{_fmt(end)})'[base{n + 1}]")
         video = f"base{n + 1}"
         if item["audio"] and meta["audio"] and not is_image(item["path"]):
@@ -677,6 +688,17 @@ def overlay_position(item: dict) -> str:
         if all(abs(a - b) < 1e-6 for a, b in zip(rect, preset)):
             return key
     return "custom"
+
+
+def overlay_opacity(item: dict) -> float:
+    """這段疊加的不透明度（0.1～1；沒給、壞掉的值＝1）。預覽與屬性面板用；輸出照 normalize 檢查過的。"""
+    try:
+        value = float(item.get("opacity", 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+    if value != value:  # NaN
+        return 1.0
+    return min(max(value, OPACITY_MIN), 1.0)
 
 
 def position_rect(key: str) -> list:
