@@ -517,11 +517,19 @@ class PlayerPanel(QWidget):
         self.position_combo.setToolTip(POSITION_TIP)
         self.overlay_audio_box = QCheckBox("帶聲音")
         self.overlay_audio_box.setToolTip("疊加的影片自己的聲音也混進去（預設不帶，只用畫面）")
+        # E-12b：疊加畫面的不透明度（浮水印、半透明子母畫面）
+        self.opacity_spin = QSpinBox()
+        self.opacity_spin.setRange(int(round(assemble_mod.OPACITY_MIN * 100)), 100)
+        self.opacity_spin.setSingleStep(5)
+        self.opacity_spin.setSuffix("%")
+        self.opacity_spin.setPrefix("不透明度 ")
+        self.opacity_spin.setToolTip(OPACITY_TIP)
         self.overlay_picture_btn = QPushButton("調畫面…")
         self.overlay_picture_btn.setToolTip("調這段素材的亮度、對比、飽和度，或轉正、翻轉（跟主片的「畫面調整…」"
                                             "同一個小視窗）")
         self._prop_widgets = {"music": (self.volume_spin, self.loop_box, self.duck_box, self.music_settings_btn),
-                              "overlays": (self.position_combo, self.overlay_audio_box, self.overlay_picture_btn)}
+                              "overlays": (self.position_combo, self.opacity_spin, self.overlay_audio_box,
+                                           self.overlay_picture_btn)}
         self.last_assemble = None  # 上一次多軌輸出成功的結果
 
         controls = QHBoxLayout()
@@ -640,6 +648,9 @@ class PlayerPanel(QWidget):
         self.duck_box.toggled.connect(lambda on: self.set_track_props(duck=bool(on)))
         self.position_combo.currentIndexChanged.connect(lambda _i: self._on_position_choice())
         self.overlay_audio_box.toggled.connect(lambda on: self.set_track_props(audio=bool(on)))
+        # 不透明度同音量：按住上下鍵、滾輪的一連串只記一筆復原；100% 不記（跟沒調過的一樣）
+        self.opacity_spin.valueChanged.connect(lambda v: self._set_track_props_merged("opacity", **_opacity_change(v)))
+        self.opacity_spin.editingFinished.connect(self.history.end_merge)
         self.timeline.trackItemMoved.connect(self._on_track_moved)
         self.timeline.trackItemDeleteRequested.connect(self.remove_track)
         self.timeline.filesDropped.connect(self.drop_files)
@@ -1040,6 +1051,7 @@ class PlayerPanel(QWidget):
                 self.position_combo.setCurrentIndex(max(self.position_combo.findData(where), 0))
                 self.position_combo.setToolTip(overlaydrag.describe(item.get("rect")) if where == "custom"
                                                else POSITION_TIP)
+                self.opacity_spin.setValue(int(round(assemble_mod.overlay_opacity(item) * 100)))
                 image = assemble_mod.is_image(item["path"])
                 self.overlay_audio_box.setChecked(bool(item.get("audio")) and not image)
                 # 圖片沒有聲音可帶
@@ -1090,7 +1102,7 @@ class PlayerPanel(QWidget):
 
     def set_track_props(self, **changes):
         """
-        改選取的那段素材的屬性（volume／loop／duck／rect／audio）。回傳是否改了；沒選取、
+        改選取的那段素材的屬性（volume／loop／duck／rect／audio／opacity；給 None＝拿掉）。回傳是否改了；沒選取、
         輸出中、或改了會不合理（normalize 不收）就不改。
         """
         selected = self.timeline.track_selected
@@ -1100,6 +1112,8 @@ class PlayerPanel(QWidget):
         if not 0 <= index < len(self.tracks.get(kind, ())):
             return False
         item = dict(self.tracks[kind][index], **changes)
+        for key in [k for k, v in changes.items() if v is None]:
+            item.pop(key)  # None＝拿掉這個屬性（回到預設，例如不透明度 100%）
         try:
             assemble_mod.normalize({"main": [{"path": self.media_path or "x", "out": self.media_duration()}],
                                     kind: [item]})
@@ -3097,6 +3111,14 @@ class CutExporter(QObject):
 
 
 logger = logging.getLogger(__name__)
+# E-12b：疊加畫面的不透明度
+OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變半透明（浮水印、子母畫面），預覽與輸出一樣"
+
+
+def _opacity_change(percent):
+    """數字框的百分比 → 素材的 opacity；100% 拿掉這個鍵（跟沒調過的一模一樣，專案也不多記）。"""
+    return {"opacity": round(percent / 100.0, 2)} if percent < 100 else {"opacity": None}
+
 # E-11k2：疊加畫面的位置選單多一項「自訂」（在預覽上拖出來的位置；選它不改）
 CUSTOM_POSITION_LABEL = "自訂位置（預覽上拖）"
 POSITION_TIP = ("疊上去的畫面放在哪裡：蓋滿，或四個角落的小畫面。也可以在預覽上直接拖：按住框裡面搬位置、"
