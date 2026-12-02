@@ -58,6 +58,7 @@ LEFT_WIDTH = 400
 # 左側面板各區想要的寬度：審片助手、健檢原本是整頁寬，切過去時把左側面板拉寬（從預覽借），切回來還原
 SECTION_WIDTH = {"media": 340, "subtitles": 420, "smart": 660, "health": 660}
 INSPECTOR_WIDTH = 300
+INSPECTOR_FIRST_WIDTH = 240  # 剛打開時屬性面板的寬（E-1 起實際一直是這個寬；E-12a 寫明，預覽才夠寬）
 RAIL_WIDTH = 64
 SAVE_SUBS_TIP = ("<p>只存字幕檔（存回載入的 .srt／.vtt，第一次覆蓋前把原檔留一份 .bak；Ctrl+Alt+S）。"
                  "〔存專案〕（Ctrl+S）已經包含字幕內容與剪點，一般存專案就好；要把字幕交給別人或上傳才用這個。</p>")
@@ -1496,6 +1497,30 @@ class EditorWindow(MainWindow):
             if want > 0:
                 self.hsplit.setSizes([want, total - want - sizes[2], sizes[2]])
         return key
+
+    def showEvent(self, event):  # noqa: N802 —— Qt 的命名
+        super().showEvent(event)
+        if not getattr(self, "_widths_fitted", False):
+            self._widths_fitted = True
+            self.fit_panel_widths()
+
+    def fit_panel_widths(self):
+        """
+        E-12a：第一次顯示時左側照目前那一頁的寬度（SECTION_WIDTH，乘字級）擺。建構時 splitter 還沒拿到真實寬度，
+        setSizes 的值會被等比例縮掉（左側只剩 300、媒體頁要 312 → 橫捲軸、按鈕被切）。屬性面板照一直以來的
+        INSPECTOR_FIRST_WIDTH（乘字級）：預覽是主角，不跟它搶。放不下時 QSplitter 自己守住預覽區的最窄寬度
+        （setMinimumWidth，E-9f）；使用者已經拉得更寬的不動。回傳新的三欄寬。
+        """
+        sizes = self.hsplit.sizes()
+        total = sum(sizes)
+        if len(sizes) != 3 or total <= 0:
+            return sizes
+        factor = designtokens.font_scale(self.font_scale)
+        left = max(sizes[0], int(round(SECTION_WIDTH[self.current_section()] * factor)))
+        right = max(sizes[2], int(round(INSPECTOR_FIRST_WIDTH * factor)))
+        if [left, right] != [sizes[0], sizes[2]]:
+            self.hsplit.setSizes([left, total - left - right, right])
+        return self.hsplit.sizes()
 
     def current_section(self):
         page = self.left_stack.currentWidget()
