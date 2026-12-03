@@ -240,6 +240,9 @@ def _palette_colors(view):
         "overlays": t["track.overlay"],
         "music": t["track.audio"],
         "track_text": t["track.text"],
+        # 疊加畫面的淡入淡出（E-12d）：塊的頭尾畫斜角，斜線上面「還透明」的那塊蓋上軌道底色，斜線用塊上的字色
+        "fade": alpha(t["bg.raised"], 170),
+        "fade_edge": t["track.text"],
         "track_sel_pen": t["text.primary"],
         # 入出點（E-10a）：強調色的淡底蓋住整個範圍，入點、出點畫實線
         "in_out": alpha(t["accent"], 46 if dark else 34),
@@ -1625,10 +1628,19 @@ class TimelineView(QGraphicsView):
                              .get(where, "自訂位置"))
             if data.get("audio"):
                 marks.append("帶聲音")
+            opacity = assemble_mod.overlay_opacity(data)
+            if opacity < 1.0:
+                marks.append(f"不透明度 {opacity * 100:.0f}%")
+            fades = assemble_mod.overlay_fades(data, end - start)
+            for key, word in (("fade_in", "淡入"), ("fade_out", "淡出")):
+                if fades.get(key):
+                    marks.append(f"{word} {fades[key]:.1f} 秒")
         tip = (f"{TRACK_NAMES[kind]}：{name}\n{tick_label(start, 0.1)} → {tick_label(end, 0.1)}"
                f"（{end - start:.1f} 秒）" + (f"\n{'、'.join(marks)}" if marks else "")
                + "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除")
         item.setToolTip(tip)
+        if kind == "overlays":
+            self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps)
         if rect.width() > 24:
             font = QFont(self.font())
             font.setPixelSize(11)
@@ -1640,6 +1652,37 @@ class TimelineView(QGraphicsView):
             item.setFlag(QGraphicsItem.ItemClipsChildrenToShape, True)
         self.scene_.addItem(item)
         return item
+
+    def _draw_fades(self, item, rect, fades, pps):
+        """
+        疊加塊的淡入淡出（E-12d，照剪映／Premiere）：頭尾各一個斜角——淡入從塊的左下斜到淡完那一點的上緣，
+        斜線上面（還透明的部分）蓋軌道底色；淡出反過來。回傳畫了幾個（測試用）。
+        """
+        drawn = []
+        for key in ("fade_in", "fade_out"):
+            width = min(fades.get(key, 0.0) * pps, rect.width())
+            if width < 2:
+                continue
+            path = QPainterPath()
+            if key == "fade_in":
+                path.moveTo(rect.left(), rect.bottom())
+                path.lineTo(rect.left() + width, rect.top())
+                path.lineTo(rect.left(), rect.top())
+            else:
+                path.moveTo(rect.right(), rect.bottom())
+                path.lineTo(rect.right() - width, rect.top())
+                path.lineTo(rect.right(), rect.top())
+            path.closeSubpath()
+            shade = QGraphicsPathItem(path, item)
+            shade.setBrush(QBrush(self.colors["fade"]))
+            shade.setPen(QPen(Qt.NoPen))
+            line = QGraphicsLineItem(path.elementAt(0).x, path.elementAt(0).y, path.elementAt(1).x,
+                                     path.elementAt(1).y, item)
+            line.setPen(QPen(self.colors["fade_edge"], 1))
+            shade.setData(0, key)
+            drawn.append(key)
+        item.setData(0, tuple(drawn))
+        return drawn
 
     def _refresh_cue(self, index):
         """只重畫一句（拖曳中每次滑鼠移動都會呼叫；上千句時不能每次全部重建）。"""
