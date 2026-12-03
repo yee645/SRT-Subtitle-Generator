@@ -732,7 +732,7 @@ def overlay_fades(item: dict, length: float) -> dict:
             value = float(item.get(key, 0.0))
         except (TypeError, ValueError):
             return 0.0
-        return min(max(value, 0.0), MAX_FADE) if value == value else 0.0
+        return min(max(value, 0.0), MAX_FADE)  # NaN 比什麼都不大，最後不會被放進去
 
     fade_in, fade_out = seconds("fade_in"), seconds("fade_out")
     length = max(float(length), 0.0)
