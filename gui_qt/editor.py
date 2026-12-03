@@ -945,6 +945,21 @@ class EditorWindow(MainWindow):
         col.addWidget(self.overlay_picture)
         p._prop_widgets["overlays"] = tuple(w for w in p._prop_widgets["overlays"]
                                            if w is not p.overlay_picture_btn) + (self.overlay_picture,)
+        # E-12d：淡入、淡出放同一列（各佔一半；兩個一起顯示、一起藏）
+        self.fade_row = QWidget()
+        self.fade_row.setObjectName("fadeRow")
+        fade_layout = QHBoxLayout(self.fade_row)
+        fade_layout.setContentsMargins(0, 0, 0, 0)
+        fade_layout.setSpacing(8)
+        for spin in (p.fade_in_spin, p.fade_out_spin):
+            col.removeWidget(spin)
+            spin.setParent(self.fade_row)
+            fade_layout.addWidget(spin, 1)
+        col.insertWidget(col.indexOf(p.overlay_audio_box), self.fade_row)
+        p._prop_widgets["overlays"] = tuple(self.fade_row if w is p.fade_in_spin else w
+                                           for w in p._prop_widgets["overlays"] if w is not p.fade_out_spin)
+        p.fade_in_spin.show()
+        p.fade_out_spin.show()
         p.overlay_picture_btn.setVisible(False)
         col.addStretch(1)
         # 一串連續調整只記一筆復原（E-8b 的做法）：放開滑桿、裁切數字框按 Enter 或離開才算一筆；
