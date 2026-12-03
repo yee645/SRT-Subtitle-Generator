@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
 """
-剪輯器 E-12d：時間軸上的疊加塊看得到淡入淡出與不透明度；屬性面板的淡入、淡出放同一列。
+剪輯器 E-12d：時間軸上的疊加塊看得到淡入淡出與不透明度。
 
 1. 沒有淡入淡出：塊上沒有斜角；標籤只有檔名。
 2. 淡入 1 秒、淡出 2 秒：塊的頭尾各一個斜角，寬度照秒數（px_per_sec）；斜角那一角真的蓋了軌道底色（畫出來看像素）、
    中間還是素材的顏色；提示與標籤寫「淡入 1.0 秒、淡出 2.0 秒」。
 3. 不透明度 50%：標籤寫「不透明度 50%」。
 4. 換主題：斜角跟著換色票。
-5. 屬性面板：淡入、淡出在同一列、一樣寬；選音樂時整列藏起來；在兩段疊加之間換選取不會多記復原。
-剪輯器 E-12d：時間軸上的疊加塊看得到淡入淡出與不透明度；屬性面板的淡入、淡出放同一列。
+5. 屬性面板：淡入、淡出整顆看得到（沒有被擠出面板）；選音樂時藏起來；在兩段疊加之間換選取不會多記復原。
+剪輯器 E-12d：時間軸上的疊加塊看得到淡入淡出與不透明度。
 
 1. 沒有淡入淡出：塊上沒有斜角；標籤只有檔名。
 2. 淡入 1 秒、淡出 2 秒：塊的頭尾各一個斜角，寬度照秒數（px_per_sec）；斜角那一角真的蓋了軌道底色（畫出來看像素）、
    中間還是素材的顏色；提示與標籤寫「淡入 1.0 秒、淡出 2.0 秒」。
 3. 不透明度 50%：標籤寫「不透明度 50%」。
 4. 換主題：斜角跟著換色票。
-5. 屬性面板：淡入、淡出在同一列、一樣寬；選音樂時整列藏起來；在兩段疊加之間換選取不會多記復原。
+5. 屬性面板：淡入、淡出整顆看得到（沒有被擠出面板）；選音樂時藏起來；在兩段疊加之間換選取不會多記復原。
 """
 import copy
 import os
@@ -45,10 +45,10 @@ if PySide6 is None or not shutil.which("ffmpeg"):
     print("SKIP 這個環境沒有 PySide6 或 ffmpeg")
 else:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QEventLoop, QRectF, Qt, QTimer  # noqa: E402
+    from PySide6.QtCore import QEventLoop, QPoint, QRectF, Qt, QTimer  # noqa: E402
     from PySide6.QtGui import QImage, QPainter  # noqa: E402
     from PySide6.QtTest import QTest  # noqa: E402
-    from PySide6.QtWidgets import QApplication  # noqa: E402
+    from PySide6.QtWidgets import QApplication, QScrollArea  # noqa: E402
 
     import config  # noqa: E402
     from gui_qt import editor as ed  # noqa: E402
@@ -174,13 +174,15 @@ else:
     wait(30)
 
     # ----- 5 -----
-    row = win.fade_row
-    check("淡入、淡出在同一列", fin.parent() is row and fout.parent() is row and row.isVisible())
-    check("一樣寬、同一高度", abs(fin.width() - fout.width()) <= 1 and fin.y() == fout.y(), (fin.geometry(), fout.geometry()))
-    check("在屬性面板裡", win.inspector_panel.isAncestorOf(row))
+    tv.select_track_item("overlays", 0, seek=False)
+    wait(30)
+    view = next(a for a in win.inspector_panel.findChildren(QScrollArea) if a.isAncestorOf(fin))
+    edges = [w.mapTo(view.viewport(), QPoint(w.width(), 0)).x() for w in (fin, fout, p.opacity_spin)]
+    check("淡入、淡出、不透明度整顆在屬性面板裡（沒有被擠出去）", max(edges) <= view.viewport().width()
+          and not view.horizontalScrollBar().isVisible(), (edges, view.viewport().width()))
     tv.select_track_item("music", 0, seek=False)
     wait(20)
-    check("選音樂：整列藏起來", not row.isVisible())
+    check("選音樂：淡入淡出藏起來", not fin.isVisible() and not fout.isVisible())
     depth = len(p.history._done)
     tv.select_track_item("overlays", 1, seek=False)
     wait(20)
