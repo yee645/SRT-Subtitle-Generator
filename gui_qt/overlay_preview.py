@@ -122,7 +122,7 @@ class OverlayPreview(QObject):
             # 拿來當記住調好的圖的鍵：裁切是 list，換成 tuple 才能當鍵
             adjust = tuple(sorted((k, tuple(v) if isinstance(v, list) else v)
                                   for k, v in picture_mod.changes(item.get("adjust")).items()))
-            plan.append((index, path, rect, art, adjust, assemble_mod.overlay_opacity(item)))
+            plan.append((index, path, rect, art, adjust, assemble_mod.overlay_alpha(item, seconds, total)))
         native = tuple(native_size) if native_size else None
         signature = (tuple(plan), (video_rect.x(), video_rect.y(), video_rect.width(), video_rect.height()),
                      native)
@@ -142,7 +142,7 @@ class OverlayPreview(QObject):
             frame.setBrush(QBrush(QColor(0, 0, 0)))
             frame.setPen(QPen(Qt.NoPen))
             frame.setZValue(Z_VALUE + index * 0.001)  # 後加的疊在上面（跟輸出一樣）
-            frame.setOpacity(opacity)  # E-12b：整個框（含補的黑邊）一起變淡，同輸出
+            frame.setOpacity(opacity)  # E-12b／E-12c：不透明度 × 淡入淡出，整個框（含補的黑邊）一起變淡，同輸出
             image = self._image(art) if isinstance(art, str) else self._posters.get(art) if art else None
             if image is not None and not image.isNull() and adjust:
                 image = self._adjust(art, image, adjust)
