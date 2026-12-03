@@ -12,6 +12,8 @@
   （0～1 的比例：`[x, y, w, h]`，省略＝整張蓋滿）。圖片沒有 in/out，用 `duration`。
   `audio` 預設 False：B-roll 通常只要畫面，聲音要的話再打開。`opacity` 不透明度（0.1～1，
   省略＝1 完全不透明；浮水印、半透明子母畫面用），整個框一起變淡（框裡補的黑邊也是，跟預覽一樣）。
+  `fade_in`／`fade_out`（秒，0～MAX_FADE，省略＝0）：這段自己的淡入淡出（從透明淡進來、淡到透明）；
+  加起來比這段長時照比例縮到剛好（修短、分割之後不會變成輸出不了）。
 * **音樂軌 `music`**：`{"path", "at", "in", "out", "volume", "loop", "duck"}`，從輸出
   時間 `at` 開始放；`loop` 會重複到片尾；`duck` 講話時自動把音樂壓低（沿用
   `audio.py` 背景音樂閃避：config 的 `ducking` 參數，「自動適應人聲音量」打開時先量
@@ -49,6 +51,7 @@ MIN_CLIP = 0.05          # 片段最短幾秒（太短的 trim 會讓 concat 出
 MAX_MAIN_CLIPS = 200     # filter_complex 太長會很慢；跟 jumpcut.MAX_SEGMENTS 同一個量級
 DEFAULT_IMAGE_SECONDS = 3.0
 OPACITY_MIN = 0.1  # 疊加畫面最淡 10%（再淡就看不到了，不如刪掉）
+MAX_FADE = 10.0    # 疊加畫面的淡入、淡出最長幾秒
 DEFAULT_MUSIC_VOLUME = 0.35   # 與 audio.DEFAULT_DUCKING["music_volume"] 一致
 DEFAULT_DUCK = {"threshold": 0.06, "ratio": 8.0}  # 與 audio.DEFAULT_DUCKING 的手動預設值一致
 # 轉場：名稱 → (說明, ffmpeg xfade 的 transition)
@@ -173,6 +176,13 @@ def normalize(timeline: dict) -> dict:
             raise AssembleError(f"{where}的不透明度要在 {OPACITY_MIN:.0%}～100% 之間")
         if opacity < 1.0:
             entry["opacity"] = round(opacity, 2)  # 完全不透明不記（跟以前的專案一模一樣）
+        for key, label in (("fade_in", "淡入"), ("fade_out", "淡出")):
+            seconds = _num(item.get(key, 0.0), key, where)
+            if not 0.0 <= seconds <= MAX_FADE:
+                raise AssembleError(f"{where}的{label}要在 0～{MAX_FADE:g} 秒之間")
+            if seconds > 0:
+                entry[key] = round(seconds, 3)
+        entry.update(overlay_fades(entry, end - start))
         _put_adjust(entry, item, where)
         out["overlays"].append(entry)
 
@@ -359,8 +369,17 @@ def build_command(timeline: dict, output_path: str, media: dict,
             fit(f"{idx}:v", f"ov{n}", ow, oh, pts_offset=item["at"], adjust=item.get("adjust"))
         end = round(item["at"] + length, 3)
         layer = f"ov{n}"
+        alpha = []
         if item.get("opacity", 1.0) < 1.0:  # 不透明度：整個框（含補的黑邊）一起變淡，同預覽
-            filters.append(f"[ov{n}]format=yuva420p,colorchannelmixer=aa={_fmt(item['opacity'])}[ovo{n}]")
+            alpha.append(f"colorchannelmixer=aa={_fmt(item['opacity'])}")
+        fades = overlay_fades(item, length)  # 片尾剪掉的那段：淡出照剪完的長度算
+        if fades.get("fade_in"):  # E-12c：這段自己的淡入淡出（時間是輸出的時間，素材已經挪到 at）
+            alpha.append(f"fade=t=in:st={_fmt(item['at'])}:d={_fmt(fades['fade_in'])}:alpha=1")
+        if fades.get("fade_out"):
+            alpha.append(f"fade=t=out:st={_fmt(round(item['at'] + length - fades['fade_out'], 3))}:"
+                         f"d={_fmt(fades['fade_out'])}:alpha=1")
+        if alpha:
+            filters.append(f"[ov{n}]format=yuva420p,{','.join(alpha)}[ovo{n}]")
             layer = f"ovo{n}"
         filters.append(f"[{video}][{layer}]overlay={ox}:{oy}:eof_action=pass:"
                        f"enable='between(t,{_fmt(item['at'])},{_fmt(end)})'[base{n + 1}]")
@@ -630,6 +649,8 @@ def split_item(kind: str, item: dict, t: float, total: float) -> tuple:
         cut = round(float(item.get("in", 0.0)) + offset, 3)
         head["out"] = cut
         tail["in"] = cut
+    head.pop("fade_out", None)  # 淡出留在後段的尾巴、淡入留在前段的開頭（切開的地方不淡）
+    tail.pop("fade_in", None)
     return head, tail
 
 
@@ -699,6 +720,49 @@ def overlay_opacity(item: dict) -> float:
     if value != value:  # NaN
         return 1.0
     return min(max(value, OPACITY_MIN), 1.0)
+
+
+def overlay_fades(item: dict, length: float) -> dict:
+    """
+    這段疊加實際的 {"fade_in", "fade_out"}（秒；0 的不放）。兩個加起來比 length 長時照比例縮到剛好
+    （修短、分割、片尾剪掉之後還是輸出得了）。壞掉的值當 0。
+    """
+    def seconds(key):
+        try:
+            value = float(item.get(key, 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+        return min(max(value, 0.0), MAX_FADE)  # NaN 比什麼都不大，最後不會被放進去
+
+    fade_in, fade_out = seconds("fade_in"), seconds("fade_out")
+    length = max(float(length), 0.0)
+    if fade_in + fade_out > length > 0:
+        scale = length / (fade_in + fade_out)
+        fade_in, fade_out = fade_in * scale, fade_out * scale
+    out = {}
+    if fade_in > 0:
+        out["fade_in"] = round(fade_in, 3)
+    if fade_out > 0:
+        out["fade_out"] = round(fade_out, 3)
+    return out
+
+
+def overlay_alpha(item: dict, seconds: float, total: float) -> float:
+    """
+    輸出的第 seconds 秒這段疊加的不透明度（不透明度 × 淡入淡出，0～1；不在這段裡回傳 0）。
+    預覽用；跟輸出一樣是直線淡。
+    """
+    start, end = item_span("overlays", item, total)
+    t = float(seconds)
+    if not start <= t < end:
+        return 0.0
+    fades = overlay_fades(item, end - start)
+    factor = 1.0
+    if fades.get("fade_in"):
+        factor = min(factor, (t - start) / fades["fade_in"])
+    if fades.get("fade_out"):
+        factor = min(factor, (end - t) / fades["fade_out"])
+    return round(overlay_opacity(item) * min(max(factor, 0.0), 1.0), 4)
 
 
 def position_rect(key: str) -> list:

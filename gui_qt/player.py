@@ -524,11 +524,24 @@ class PlayerPanel(QWidget):
         self.opacity_spin.setSuffix("%")
         self.opacity_spin.setPrefix("不透明度 ")
         self.opacity_spin.setToolTip(OPACITY_TIP)
+        # E-12c：這段自己的淡入淡出（秒）
+        self.fade_spins = {}
+        for key, label in (("fade_in", "淡入 "), ("fade_out", "淡出 ")):
+            spin = QDoubleSpinBox()
+            spin.setRange(0.0, assemble_mod.MAX_FADE)
+            spin.setDecimals(1)
+            spin.setSingleStep(0.1)
+            spin.setPrefix(label)
+            spin.setSuffix(" 秒")
+            spin.setToolTip(FADE_TIPS[key])
+            self.fade_spins[key] = spin
+        self.fade_in_spin, self.fade_out_spin = self.fade_spins["fade_in"], self.fade_spins["fade_out"]
         self.overlay_picture_btn = QPushButton("調畫面…")
         self.overlay_picture_btn.setToolTip("調這段素材的亮度、對比、飽和度，或轉正、翻轉（跟主片的「畫面調整…」"
                                             "同一個小視窗）")
         self._prop_widgets = {"music": (self.volume_spin, self.loop_box, self.duck_box, self.music_settings_btn),
-                              "overlays": (self.position_combo, self.opacity_spin, self.overlay_audio_box,
+                              "overlays": (self.position_combo, self.opacity_spin, self.fade_spins["fade_in"],
+                                           self.fade_spins["fade_out"], self.overlay_audio_box,
                                            self.overlay_picture_btn)}
         self.last_assemble = None  # 上一次多軌輸出成功的結果
 
@@ -651,6 +664,9 @@ class PlayerPanel(QWidget):
         # 不透明度同音量：按住上下鍵、滾輪的一連串只記一筆復原；100% 不記（跟沒調過的一樣）
         self.opacity_spin.valueChanged.connect(lambda v: self._set_track_props_merged("opacity", **_opacity_change(v)))
         self.opacity_spin.editingFinished.connect(self.history.end_merge)
+        for key, spin in self.fade_spins.items():  # 淡入淡出同上：一連串一筆復原；0 秒拿掉這個鍵
+            spin.valueChanged.connect(lambda v, k=key: self._set_track_props_merged(k, **_fade_change(k, v)))
+            spin.editingFinished.connect(self.history.end_merge)
         self.timeline.trackItemMoved.connect(self._on_track_moved)
         self.timeline.trackItemDeleteRequested.connect(self.remove_track)
         self.timeline.filesDropped.connect(self.drop_files)
@@ -1052,6 +1068,9 @@ class PlayerPanel(QWidget):
                 self.position_combo.setToolTip(overlaydrag.describe(item.get("rect")) if where == "custom"
                                                else POSITION_TIP)
                 self.opacity_spin.setValue(int(round(assemble_mod.overlay_opacity(item) * 100)))
+                fades = assemble_mod.overlay_fades(item, float("inf"))  # 顯示存的值（不照長度縮）
+                for key, spin in self.fade_spins.items():
+                    spin.setValue(fades.get(key, 0.0))
                 image = assemble_mod.is_image(item["path"])
                 self.overlay_audio_box.setChecked(bool(item.get("audio")) and not image)
                 # 圖片沒有聲音可帶
@@ -1102,7 +1121,7 @@ class PlayerPanel(QWidget):
 
     def set_track_props(self, **changes):
         """
-        改選取的那段素材的屬性（volume／loop／duck／rect／audio／opacity；給 None＝拿掉）。回傳是否改了；沒選取、
+        改選取的那段素材的屬性（volume／loop／duck／rect／audio／opacity／fade_in／fade_out；給 None＝拿掉）。回傳是否改了；沒選取、
         輸出中、或改了會不合理（normalize 不收）就不改。
         """
         selected = self.timeline.track_selected
@@ -3113,6 +3132,15 @@ class CutExporter(QObject):
 logger = logging.getLogger(__name__)
 # E-12b：疊加畫面的不透明度
 OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變半透明（浮水印、子母畫面），預覽與輸出一樣"
+
+
+FADE_TIPS = {"fade_in": "這段疊加畫面從透明慢慢淡進來要幾秒（0＝直接出現）；預覽與輸出一樣",
+             "fade_out": "這段疊加畫面結束前慢慢淡到透明要幾秒（0＝直接消失）；兩個加起來比這段長時照比例縮短"}
+
+
+def _fade_change(key, seconds):
+    """數字框的秒數 → 素材的 fade_in／fade_out；0 拿掉這個鍵（跟沒調過的一模一樣）。"""
+    return {key: round(float(seconds), 3) if seconds > 0 else None}
 
 
 def _opacity_change(percent):
