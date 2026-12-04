@@ -15,7 +15,8 @@
   `fade_in`／`fade_out`（秒，0～MAX_FADE，省略＝0）：這段自己的淡入淡出（從透明淡進來、淡到透明）；
   加起來比這段長時照比例縮到剛好（修短、分割之後不會變成輸出不了）。
 * **音樂軌 `music`**：`{"path", "at", "in", "out", "volume", "loop", "duck"}`，從輸出
-  時間 `at` 開始放；`loop` 會重複到片尾；`duck` 講話時自動把音樂壓低（沿用
+  時間 `at` 開始放；`loop` 會重複到片尾；`fade_in`／`fade_out` 跟疊加一樣（E-12f，音量淡入淡出，
+  長度照時間軸上這段的長度）；`duck` 講話時自動把音樂壓低（沿用
   `audio.py` 背景音樂閃避：config 的 `ducking` 參數，「自動適應人聲音量」打開時先量
   主軌人聲的響度再算門檻——手動的 0.06 對一般音量的人聲只壓得下 3dB 左右，實測）。
 
@@ -176,13 +177,7 @@ def normalize(timeline: dict) -> dict:
             raise AssembleError(f"{where}的不透明度要在 {OPACITY_MIN:.0%}～100% 之間")
         if opacity < 1.0:
             entry["opacity"] = round(opacity, 2)  # 完全不透明不記（跟以前的專案一模一樣）
-        for key, label in (("fade_in", "淡入"), ("fade_out", "淡出")):
-            seconds = _num(item.get(key, 0.0), key, where)
-            if not 0.0 <= seconds <= MAX_FADE:
-                raise AssembleError(f"{where}的{label}要在 0～{MAX_FADE:g} 秒之間")
-            if seconds > 0:
-                entry[key] = round(seconds, 3)
-        entry.update(overlay_fades(entry, end - start))
+        _put_fades(entry, item, where, end - start)
         _put_adjust(entry, item, where)
         out["overlays"].append(entry)
 
@@ -202,10 +197,39 @@ def normalize(timeline: dict) -> dict:
         volume = _num(item.get("volume", DEFAULT_MUSIC_VOLUME), "volume", where)
         if not 0 <= volume <= 2:
             raise AssembleError(f"{where}的 volume 要在 0～2 之間")
-        out["music"].append({"path": str(item["path"]), "at": at, "in": start, "out": end,
-                             "volume": volume, "loop": bool(item.get("loop", False)),
-                             "duck": bool(item.get("duck", False))})
+        entry = {"path": str(item["path"]), "at": at, "in": start, "out": end,
+                 "volume": volume, "loop": bool(item.get("loop", False)),
+                 "duck": bool(item.get("duck", False))}
+        span = item_span("music", entry, total)
+        _put_fades(entry, item, where, span[1] - span[0])  # E-12f：照時間軸上聽得到的長度
+        out["music"].append(entry)
     return out
+
+
+def _put_fades(entry: dict, item: dict, where: str, length: float) -> None:
+    """檢查並記上這段的淡入淡出（E-12c 疊加、E-12f 音樂）：0 或省略不記；加起來比 length 長照比例縮。"""
+    for key, label in (("fade_in", "淡入"), ("fade_out", "淡出")):
+        seconds = _num(item.get(key, 0.0), key, where)
+        if not 0.0 <= seconds <= MAX_FADE:
+            raise AssembleError(f"{where}的{label}要在 0～{MAX_FADE:g} 秒之間")
+        if seconds > 0:
+            entry[key] = round(seconds, 3)
+    entry.update(overlay_fades(entry, length))
+
+
+def _music_fades(item: dict, total: float) -> str:
+    """
+    音樂段自己的淡入淡出（E-12f）：`afade=…,` 接在音量後面、adelay 前面（時間從這段的開頭算）。
+    長度照時間軸上這段的長度（`item_span`，片尾剪掉的照剪完的算）；沒有淡就是空字串。
+    """
+    start, end = item_span("music", item, total)
+    fades = overlay_fades(item, end - start)
+    text = ""
+    if fades.get("fade_in"):
+        text += f"afade=t=in:st=0:d={_fmt(fades['fade_in'])},"
+    if fades.get("fade_out"):
+        text += f"afade=t=out:st={_fmt(round(end - start - fades['fade_out'], 3))}:d={_fmt(fades['fade_out'])},"
+    return text
 
 
 def _put_adjust(entry: dict, item: dict, where: str) -> None:
@@ -419,7 +443,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
         filters.append(f"[{idx}:a]{trim},asetpts=PTS-STARTPTS,"
                        f"aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
                        f"atrim=duration={_fmt(length_cap)},volume={_fmt(item['volume'])},"
-                       f"adelay={delay}|{delay}[mu{n}]")
+                       + _music_fades(item, total) + f"adelay={delay}|{delay}[mu{n}]")
         label = f"mu{n}"
         if item["duck"]:
             side = side_labels.pop(0)
@@ -724,7 +748,7 @@ def overlay_opacity(item: dict) -> float:
 
 def overlay_fades(item: dict, length: float) -> dict:
     """
-    這段疊加實際的 {"fade_in", "fade_out"}（秒；0 的不放）。兩個加起來比 length 長時照比例縮到剛好
+    這段疊加（或音樂，E-12f）實際的 {"fade_in", "fade_out"}（秒；0 的不放）。兩個加起來比 length 長時照比例縮到剛好
     （修短、分割、片尾剪掉之後還是輸出得了）。壞掉的值當 0。
     """
     def seconds(key):
@@ -747,14 +771,15 @@ def overlay_fades(item: dict, length: float) -> dict:
     return out
 
 
-def drag_fade(item: dict, key: str, seconds: float, total: float) -> dict:
+def drag_fade(item: dict, key: str, seconds: float, total: float, kind: str = "overlays") -> dict:
     """
-    在時間軸上拖淡入（或淡出）的把手到 seconds 秒長（E-12e）：回傳新的 dict（不改原本的）。
+    在時間軸上拖淡入（或淡出）的把手到 seconds 秒長（E-12e；kind="music" 是音樂段，E-12f）：
+    回傳新的 dict（不改原本的）。
     夾在 0～MAX_FADE、不超過這段的長度減掉另一邊；四捨五入到 0.1 秒；0 拿掉這個鍵。
     """
     if key not in ("fade_in", "fade_out"):
         raise ValueError(f"不認得的淡入淡出：{key!r}")
-    start, end = item_span("overlays", item, total)
+    start, end = item_span(kind, item, total)
     other = overlay_fades(item, end - start).get("fade_out" if key == "fade_in" else "fade_in", 0.0)
     value = min(max(float(seconds), 0.0), MAX_FADE, max(end - start - other, 0.0))
     value = round(round(value * 10) / 10.0, 3)
