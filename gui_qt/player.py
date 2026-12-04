@@ -536,10 +536,24 @@ class PlayerPanel(QWidget):
             spin.setToolTip(FADE_TIPS[key])
             self.fade_spins[key] = spin
         self.fade_in_spin, self.fade_out_spin = self.fade_spins["fade_in"], self.fade_spins["fade_out"]
+        # E-12f：音樂段的淡入淡出（音量從無聲變大、變小到無聲），選音樂時才顯示
+        self.music_fade_spins = {}
+        for key, label in (("fade_in", "淡入 "), ("fade_out", "淡出 ")):
+            spin = QDoubleSpinBox()
+            spin.setRange(0.0, assemble_mod.MAX_FADE)
+            spin.setDecimals(1)
+            spin.setSingleStep(0.1)
+            spin.setPrefix(label)
+            spin.setSuffix(" 秒")
+            spin.setToolTip(MUSIC_FADE_TIPS[key])
+            self.music_fade_spins[key] = spin
+        self.music_fade_in_spin = self.music_fade_spins["fade_in"]
+        self.music_fade_out_spin = self.music_fade_spins["fade_out"]
         self.overlay_picture_btn = QPushButton("調畫面…")
         self.overlay_picture_btn.setToolTip("調這段素材的亮度、對比、飽和度，或轉正、翻轉（跟主片的「畫面調整…」"
                                             "同一個小視窗）")
-        self._prop_widgets = {"music": (self.volume_spin, self.loop_box, self.duck_box, self.music_settings_btn),
+        self._prop_widgets = {"music": (self.volume_spin, self.music_fade_spins["fade_in"],
+                                        self.music_fade_spins["fade_out"], self.loop_box, self.duck_box, self.music_settings_btn),
                               "overlays": (self.position_combo, self.opacity_spin, self.fade_spins["fade_in"],
                                            self.fade_spins["fade_out"], self.overlay_audio_box,
                                            self.overlay_picture_btn)}
@@ -664,7 +678,8 @@ class PlayerPanel(QWidget):
         # 不透明度同音量：按住上下鍵、滾輪的一連串只記一筆復原；100% 不記（跟沒調過的一樣）
         self.opacity_spin.valueChanged.connect(lambda v: self._set_track_props_merged("opacity", **_opacity_change(v)))
         self.opacity_spin.editingFinished.connect(self.history.end_merge)
-        for key, spin in self.fade_spins.items():  # 淡入淡出同上：一連串一筆復原；0 秒拿掉這個鍵
+        for key, spin in list(self.fade_spins.items()) + list(self.music_fade_spins.items()):
+            # 淡入淡出同上：一連串一筆復原；0 秒拿掉這個鍵（疊加、音樂各一組框，E-12f）
             spin.valueChanged.connect(lambda v, k=key: self._set_track_props_merged(k, **_fade_change(k, v)))
             spin.editingFinished.connect(self.history.end_merge)
         self.timeline.trackItemMoved.connect(self._on_track_moved)
@@ -1062,6 +1077,9 @@ class PlayerPanel(QWidget):
                 self.volume_spin.setValue(int(round(float(item.get("volume", 1.0)) * 100)))
                 self.loop_box.setChecked(bool(item.get("loop")))
                 self.duck_box.setChecked(bool(item.get("duck")))
+                fades = assemble_mod.overlay_fades(item, float("inf"))  # 顯示存的值（不照長度縮）
+                for key, spin in self.music_fade_spins.items():
+                    spin.setValue(fades.get(key, 0.0))
             else:
                 where = assemble_mod.overlay_position(item)
                 self.position_combo.setCurrentIndex(max(self.position_combo.findData(where), 0))
@@ -3134,6 +3152,8 @@ logger = logging.getLogger(__name__)
 OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變半透明（浮水印、子母畫面），預覽與輸出一樣"
 
 
+MUSIC_FADE_TIPS = {"fade_in": "這段音樂從無聲慢慢變大聲要幾秒（0＝直接出聲）；預覽不放音樂，輸出才聽得到",
+                   "fade_out": "這段音樂結束前慢慢變小聲到無聲要幾秒（0＝直接停）；兩個加起來比這段長時照比例縮短"}
 FADE_TIPS = {"fade_in": "這段疊加畫面從透明慢慢淡進來要幾秒（0＝直接出現）；預覽與輸出一樣",
              "fade_out": "這段疊加畫面結束前慢慢淡到透明要幾秒（0＝直接消失）；兩個加起來比這段長時照比例縮短"}
 

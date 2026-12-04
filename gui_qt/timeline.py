@@ -751,28 +751,30 @@ class TimelineView(QGraphicsView):
 
     def fade_handle_at(self, view_pos):
         """
-        視窗座標有沒有抓到選取中那段疊加的淡入淡出把手（E-12e）：回傳 (第幾段, "fade_in"/"fade_out") 或 None。
+        視窗座標有沒有抓到選取中那段素材的淡入淡出把手（E-12e 疊加、E-12f 音樂）：
+        回傳 (第幾段, "fade_in"/"fade_out") 或 None（哪一軌就是 track_selected 那一軌）。
         把手在斜角的頂點（沒淡的時候就在塊的左上、右上角）；只算塊的上緣 FADE_HANDLE_PX 高（下面照舊是修頭尾的邊）。
         """
         sel = self.track_selected
-        if not sel or sel[0] != "overlays" or not 0 <= sel[1] < len(self.tracks["overlays"]):
+        if not sel or sel[0] not in assemble_mod.TRACK_KINDS or not 0 <= sel[1] < len(self.tracks[sel[0]]):
             return None
+        kind = sel[0]
         scene = self.mapToScene(int(view_pos.x()), int(view_pos.y()))
-        top = self.row_y["overlays"] + 2
+        top = self.row_y[kind] + 2
         if not top - 1 <= scene.y() <= top + FADE_HANDLE_PX:
             return None
         best = None
-        for key, x in self.fade_handle_x(sel[1]).items():
+        for key, x in self.fade_handle_x(sel[1], kind).items():
             gap = abs(scene.x() - x)
             if gap <= FADE_HANDLE_PX and (best is None or gap < best[0]):
                 best = (gap, key)
         return (sel[1], best[1]) if best else None
 
-    def fade_handle_x(self, index):
-        """第幾段疊加的兩個把手在場景上的 x：{"fade_in": 淡完那一點, "fade_out": 開始淡出那一點}。"""
+    def fade_handle_x(self, index, kind="overlays"):
+        """第幾段素材的兩個把手在場景上的 x：{"fade_in": 淡完那一點, "fade_out": 開始淡出那一點}。"""
         pps = self.px_per_sec
-        start, end = self.track_span("overlays", index)
-        fades = assemble_mod.overlay_fades(self.tracks["overlays"][index], end - start)
+        start, end = self.track_span(kind, index)
+        fades = assemble_mod.overlay_fades(self.tracks[kind][index], end - start)
         return {"fade_in": (start + fades.get("fade_in", 0.0)) * pps,
                 "fade_out": (end - fades.get("fade_out", 0.0)) * pps}
 
@@ -1175,13 +1177,14 @@ class TimelineView(QGraphicsView):
             pos = event.position()
             fade = self.fade_handle_at(pos)
             if fade is not None:
-                # 淡入淡出把手（E-12e）：照移動量改秒數，放開才送出
+                # 淡入淡出把手（E-12e；音樂 E-12f）：照移動量改秒數，放開才送出
                 index, key = fade
-                item = dict(self.tracks["overlays"][index])
-                start, end = self.track_span("overlays", index)
+                kind = self.track_selected[0]
+                item = dict(self.tracks[kind][index])
+                start, end = self.track_span(kind, index)
                 value = assemble_mod.overlay_fades(item, end - start).get(key, 0.0)
                 pressed = self.mapToScene(int(pos.x()), 0).x() / self.px_per_sec
-                self._fade_drag = (index, key, item, pressed, value)
+                self._fade_drag = (kind, index, key, item, pressed, value)
                 self.setFocus(Qt.MouseFocusReason)  # 讓 Esc 收得到
                 event.accept()
                 return
@@ -1275,12 +1278,12 @@ class TimelineView(QGraphicsView):
             event.accept()
             return
         if self._fade_drag:
-            index, key, item0, pressed, value0 = self._fade_drag
+            kind, index, key, item0, pressed, value0 = self._fade_drag
             delta = self.mapToScene(int(pos.x()), 0).x() / self.px_per_sec - pressed
             seconds = value0 + delta if key == "fade_in" else value0 - delta  # 淡出的把手往左拖＝變長
-            self.tracks["overlays"][index] = assemble_mod.drag_fade(item0, key, seconds, self.duration)
-            self._refresh_track("overlays", index)
-            value = self.tracks["overlays"][index].get(key, 0.0)
+            self.tracks[kind][index] = assemble_mod.drag_fade(item0, key, seconds, self.duration, kind=kind)
+            self._refresh_track(kind, index)
+            value = self.tracks[kind][index].get(key, 0.0)
             self.fadeDragHint.emit(f"{'淡入' if key == 'fade_in' else '淡出'} {value:.1f} 秒（放開套用、Esc 放棄）")
             event.accept()
             return
@@ -1394,12 +1397,12 @@ class TimelineView(QGraphicsView):
             event.accept()
             return
         if self._fade_drag:
-            index, _key, item0, _pressed, _value0 = self._fade_drag
+            kind, index, _key, item0, _pressed, _value0 = self._fade_drag
             self._fade_drag = None
             self.fadeDragHint.emit("")
-            item = dict(self.tracks["overlays"][index])
+            item = dict(self.tracks[kind][index])
             if item != item0:
-                self.trackItemChanged.emit("overlays", index, item)  # 跟修頭尾同一條路：寫回、記一筆復原
+                self.trackItemChanged.emit(kind, index, item)  # 跟修頭尾同一條路：寫回、記一筆復原
             event.accept()
             return
         if self._track_trim:
@@ -1473,10 +1476,10 @@ class TimelineView(QGraphicsView):
             return
         if event.key() == Qt.Key_Escape and self._fade_drag:
             # 拖淡入淡出拖到一半反悔：放回原本的，什麼都不送出
-            index, _key, item0, _p, _v = self._fade_drag
+            kind, index, _key, item0, _p, _v = self._fade_drag
             self._fade_drag = None
-            self.tracks["overlays"][index] = dict(item0)
-            self._refresh_track("overlays", index)
+            self.tracks[kind][index] = dict(item0)
+            self._refresh_track(kind, index)
             self.fadeDragHint.emit("")
             event.accept()
             return
@@ -1694,6 +1697,10 @@ class TimelineView(QGraphicsView):
                 marks.append("循環")
             if data.get("duck"):
                 marks.append("講話時壓低")
+            fades = assemble_mod.overlay_fades(data, end - start)
+            for key, word in (("fade_in", "淡入"), ("fade_out", "淡出")):  # E-12f
+                if fades.get(key):
+                    marks.append(f"{word} {fades[key]:.1f} 秒")
         else:
             where = assemble_mod.overlay_position(data)
             if where != "full":
@@ -1711,11 +1718,11 @@ class TimelineView(QGraphicsView):
         tip = (f"{TRACK_NAMES[kind]}：{name}\n{tick_label(start, 0.1)} → {tick_label(end, 0.1)}"
                f"（{end - start:.1f} 秒）" + (f"\n{'、'.join(marks)}" if marks else "")
                + "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除"
-               + ("\n選取後拖上緣的小圓點改頭尾的淡化秒數" if kind == "overlays" else ""))
+               + "\n選取後拖上緣的小圓點改頭尾的淡化秒數")
         item.setToolTip(tip)
-        if kind == "overlays":
-            self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
-                             handles=self.track_selected == (kind, index))
+        # 頭尾的斜角：疊加（E-12d）、音樂（E-12f）都畫
+        self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
+                         handles=self.track_selected == (kind, index))
         if rect.width() > 24:
             font = QFont(self.font())
             font.setPixelSize(11)
@@ -1730,7 +1737,7 @@ class TimelineView(QGraphicsView):
 
     def _draw_fades(self, item, rect, fades, pps, handles=False):
         """
-        疊加塊的淡入淡出（E-12d，照剪映／Premiere）：頭尾各一個斜角——淡入從塊的左下斜到淡完那一點的上緣，
+        疊加塊、音樂塊（E-12f）的淡入淡出（E-12d，照剪映／Premiere）：頭尾各一個斜角——淡入從塊的左下斜到淡完那一點的上緣，
         斜線上面（還透明的部分）蓋軌道底色；淡出反過來。回傳畫了幾個（測試用）。
         """
         drawn = []
