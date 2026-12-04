@@ -747,6 +747,27 @@ def overlay_fades(item: dict, length: float) -> dict:
     return out
 
 
+def drag_fade(item: dict, key: str, seconds: float, total: float) -> dict:
+    """
+    在時間軸上拖淡入（或淡出）的把手到 seconds 秒長（E-12e）：回傳新的 dict（不改原本的）。
+    夾在 0～MAX_FADE、不超過這段的長度減掉另一邊；四捨五入到 0.1 秒；0 拿掉這個鍵。
+    """
+    if key not in ("fade_in", "fade_out"):
+        raise ValueError(f"不認得的淡入淡出：{key!r}")
+    start, end = item_span("overlays", item, total)
+    other = overlay_fades(item, end - start).get("fade_out" if key == "fade_in" else "fade_in", 0.0)
+    value = min(max(float(seconds), 0.0), MAX_FADE, max(end - start - other, 0.0))
+    value = round(round(value * 10) / 10.0, 3)
+    if value > end - start - other:  # 四捨五入進位超過了：往下取
+        value = round(int((end - start - other) * 10) / 10.0, 3)
+    out = dict(item)
+    if value > 0:
+        out[key] = value
+    else:
+        out.pop(key, None)
+    return out
+
+
 def overlay_alpha(item: dict, seconds: float, total: float) -> float:
     """
     輸出的第 seconds 秒這段疊加的不透明度（不透明度 × 淡入淡出，0～1；不在這段裡回傳 0）。

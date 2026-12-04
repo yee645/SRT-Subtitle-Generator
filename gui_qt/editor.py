@@ -964,6 +964,9 @@ class EditorWindow(MainWindow):
         # 拖檔案到時間軸：狀態列講會怎麼放（E-8c；時間軸上同時畫落點與標籤）
         p.timeline.dropPreviewChanged.connect(
             lambda text: self.statusBar().showMessage(text) if text else self.statusBar().clearMessage())
+        # 拖淡入淡出把手：狀態列寫現在幾秒（E-12e）
+        p.timeline.fadeDragHint.connect(
+            lambda text: self.statusBar().showMessage(text) if text else self.statusBar().clearMessage())
         # 字幕改了（拖邊、復原、分割…）逐句校對會重載編輯框，editorChanged 就涵蓋了
         self.cue_panel.editorChanged.connect(self.sync_inspector)
         self.sync_inspector()
