@@ -141,7 +141,7 @@ else:
     QTest.mouseMove(tv.viewport(), view_point(x0 + 1))
     wait(20)
     check("滑過去：左右箭頭", tv.viewport().cursor().shape() == Qt.SizeHorCursor)
-    check("提示講怎麼拖", "小圓點改淡入淡出" in block().toolTip(), block().toolTip())
+    check("提示講怎麼拖", "小圓點改頭尾的淡化秒數" in block().toolTip(), block().toolTip())
 
     # ----- 3 -----
     hints = []

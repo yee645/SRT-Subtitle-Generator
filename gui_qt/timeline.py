@@ -1711,7 +1711,7 @@ class TimelineView(QGraphicsView):
         tip = (f"{TRACK_NAMES[kind]}：{name}\n{tick_label(start, 0.1)} → {tick_label(end, 0.1)}"
                f"（{end - start:.1f} 秒）" + (f"\n{'、'.join(marks)}" if marks else "")
                + "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除"
-               + ("\n選取後拖上緣的小圓點改淡入淡出" if kind == "overlays" else ""))
+               + ("\n選取後拖上緣的小圓點改頭尾的淡化秒數" if kind == "overlays" else ""))
         item.setToolTip(tip)
         if kind == "overlays":
             self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
