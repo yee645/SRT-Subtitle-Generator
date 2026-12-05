@@ -192,6 +192,7 @@ FEATURE_MAP = (
     ("下一格（E-6a）", "next_frame_tool", "preview"),
     ("影片與字幕狀態（改過幾處沒存）", "player_panel.info_label", "inspector"),
     ("畫面調整（E-8d 攤在屬性面板，不另開小視窗）", "main_picture", "inspector"),
+    ("主片音量（E-12g 新增，四頁籤也有）", "player_panel.main_volume_spin", "inspector"),
     ("編輯用代理檔", "player_panel.proxy_box", "inspector"),
     ("一鍵剪口播（E-11c：停頓＋重講＋口頭禪一次標好、勾預覽剪後）", "player_panel.talk_btn", "inspector"),
     ("停頓門檻（E-11c：原本只在一般版設定「最短停頓秒數」）", "player_panel.gap_spin", "inspector"),
@@ -858,6 +859,7 @@ class EditorWindow(MainWindow):
         p._refresh_info()
         col.addWidget(_secondary(p.info_label))
         col.addWidget(_title("主片段", "sectionTitle"))
+        col.addWidget(p.main_volume_spin)  # E-12g：主片音量（四頁籤在底下那一列）
         # E-8d：畫面調整直接攤在這裡（四頁籤照舊開小視窗）。原本那顆按鈕留在這一頁、藏起來（能不能調照它）
         col.addWidget(self._iconify(p.picture_btn, "picture", role="list"))
         p.picture_btn.setVisible(False)
