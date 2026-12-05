@@ -575,13 +575,13 @@ class PlayerPanel(QWidget):
             controls.addWidget(w)
         controls.addWidget(self.slider, 1)
         controls.addWidget(self.time_label)
+        controls.addWidget(self.main_volume_spin)  # E-12g：四頁籤放播放控制這一列（進度條讓得出位置，底下那列滿了）
 
         footer = QHBoxLayout()
         self._footer = footer
         footer.addWidget(self.info_label, 1)
         footer.addWidget(self.proxy_box)
         footer.addWidget(self.picture_btn)
-        footer.addWidget(self.main_volume_spin)
         footer.addSpacing(12)
         for w in (self.undo_btn, self.redo_btn, self.save_btn):
             footer.addWidget(w)
