@@ -5,6 +5,7 @@
 到第 6 項為止，所有流程都假設「一支輸入影片」。這裡把一條時間軸描述成三種軌：
 
 * **主軌 `main`**：一段接一段播的片段 `{"path", "in", "out"}`（取來源的 in～out 秒）。
+  `volume`（0～MAX_MAIN_VOLUME，省略＝1 原本的大小；E-12g）：這段自己的聲音大小。
   不同尺寸、不同影格率的素材都縮放置中補黑邊到同一張畫布、轉成同一個影格率；
   沒有聲音的片段補靜音，接起來才不會錯位。
 * **疊加軌 `overlays`**：B-roll／圖片 `{"path", "at", "in", "out", "rect", "audio"}`，
@@ -54,6 +55,7 @@ DEFAULT_IMAGE_SECONDS = 3.0
 OPACITY_MIN = 0.1  # 疊加畫面最淡 10%（再淡就看不到了，不如刪掉）
 MAX_FADE = 10.0    # 疊加畫面的淡入、淡出最長幾秒
 DEFAULT_MUSIC_VOLUME = 0.35   # 與 audio.DEFAULT_DUCKING["music_volume"] 一致
+MAX_MAIN_VOLUME = 2.0         # 主軌一段的聲音最大放大到 200%（E-12g；跟音樂軌的 volume 同一個上限）
 DEFAULT_DUCK = {"threshold": 0.06, "ratio": 8.0}  # 與 audio.DEFAULT_DUCKING 的手動預設值一致
 # 轉場：名稱 → (說明, ffmpeg xfade 的 transition)
 TRANSITIONS = {"dissolve": ("溶接", "fade"), "fadeblack": ("黑場", "fadeblack")}
@@ -133,6 +135,11 @@ def normalize(timeline: dict) -> dict:
         entry = {"path": str(clip["path"]), "in": start, "out": end}
         if clip.get("transition"):
             entry["transition"] = _transition(clip["transition"], where, i)
+        volume = _num(clip.get("volume", 1.0), "volume", where)  # E-12g：這段自己的聲音大小
+        if not 0.0 <= volume <= MAX_MAIN_VOLUME:
+            raise AssembleError(f"{where}的音量要在 0～{MAX_MAIN_VOLUME:.0%} 之間")
+        if volume != 1.0:
+            entry["volume"] = round(volume, 2)  # 原本的大小不記（跟以前的時間軸一模一樣）
         _put_adjust(entry, clip, where)
         out["main"].append(entry)
     for i, clip in enumerate(out["main"], 1):
@@ -367,7 +374,9 @@ def build_command(timeline: dict, output_path: str, media: dict,
             fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"))
         if meta["audio"]:
             filters.append(f"[{idx}:a]asetpts=PTS-STARTPTS,aformat=sample_rates={SAMPLE_RATE}:"
-                           f"channel_layouts=stereo,apad,atrim=duration={_fmt(length)}[ma{n}]")
+                           f"channel_layouts=stereo,apad,atrim=duration={_fmt(length)}"
+                           + (f",volume={_fmt(clip['volume'])}" if clip.get("volume", 1.0) != 1.0 else "")
+                           + f"[ma{n}]")
         else:
             filters.append(f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=duration={_fmt(length)}[ma{n}]")
     if not any(transition_seconds(c) for c in timeline["main"]):
