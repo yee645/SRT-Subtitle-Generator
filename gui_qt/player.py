@@ -488,6 +488,7 @@ class PlayerPanel(QWidget):
 
         # 素材軌（3.0 第 7 項第二階段）：疊加的畫面與背景音樂，照 assemble 的時間軸格式
         self.tracks = {"overlays": [], "music": []}
+        self.tracks_off = set()  # E-12h：軌道標頭關掉的軌（預覽與輸出都不算）
         # 上一次畫到時間軸上的素材軌：refresh_tracks 拿它比，有變就記一筆復原（每個改素材的地方都會呼叫 refresh_tracks）
         self._tracks_shadow = copy.deepcopy(self.tracks)
         self.add_overlay_btn = QPushButton("加入畫面…")
@@ -695,6 +696,7 @@ class PlayerPanel(QWidget):
             spin.valueChanged.connect(lambda v, k=key: self._set_track_props_merged(k, **_fade_change(k, v)))
             spin.editingFinished.connect(self.history.end_merge)
         self.timeline.trackItemMoved.connect(self._on_track_moved)
+        self.timeline.trackToggleRequested.connect(self.toggle_track)
         self.timeline.trackItemDeleteRequested.connect(self.remove_track)
         self.timeline.filesDropped.connect(self.drop_files)
         self.timeline.cutMarkToggled.connect(self._on_cut_toggled)
@@ -731,6 +733,8 @@ class PlayerPanel(QWidget):
         self.loader.load(os.path.abspath(path))
         # 素材軌的位置是照上一支的片長放的，換片子就清掉
         self.tracks = {"overlays": [], "music": []}
+        self.tracks_off = set()
+        self.timeline.set_tracks_off(self.tracks_off)
         # 畫面調整是這一支的，換片子就還原
         self.main_adjust = {}
         self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
@@ -1011,9 +1015,9 @@ class PlayerPanel(QWidget):
         # 前面只寫「主片調過畫面」：這一行太長時尾巴會被截掉，要剪的事要排在前面；細節放最後
         parts = ["主片調過畫面"] if adjusted else []
         if overlays:
-            parts.append(f"畫面 {overlays} 段")
+            parts.append(f"畫面 {overlays} 段" + ("（隱藏中，不輸出）" if "overlays" in self.tracks_off else ""))
         if music:
-            parts.append(f"音樂 {music} 段")
+            parts.append(f"音樂 {music} 段" + ("（靜音中，不輸出）" if "music" in self.tracks_off else ""))
         note = "　畫面在播放器上預覽（影片每秒換一格）" if overlays and self.preview_box.isChecked() else ""
         if music:
             note += "　音樂還不會跟著播"
@@ -1042,7 +1046,7 @@ class PlayerPanel(QWidget):
         # 輸出的畫布是主片調整完的大小（裁過、轉過）：疊加素材的框照它算
         canvas = None if native.isEmpty() else picture.output_size(
             self.main_adjust, int(round(native.width())), int(round(native.height())))
-        overlays = self.tracks["overlays"]
+        overlays = [] if "overlays" in self.tracks_off else self.tracks["overlays"]  # E-12h：隱藏中不疊
         drag = getattr(self, "_overlay_drag", None)
         if drag is not None and 0 <= drag[0] < len(overlays):  # 拖到一半（E-11k2）：先照拖到的位置畫
             overlays = [dict(o, rect=drag[1]) if i == drag[0] else o for i, o in enumerate(overlays)]
@@ -1131,6 +1135,7 @@ class PlayerPanel(QWidget):
         if seconds is None:
             seconds = self.player.position() / 1000.0
         show = (index >= 0 and self.preview_box.isChecked() and not self.track_exporter.busy
+                and "overlays" not in self.tracks_off
                 and any(i == index for i, _src in assemble_mod.overlays_at(self.tracks["overlays"], seconds,
                                                                              self.media_duration())))
         self.overlay_handles.set_geometry(self._video_rect())
@@ -1428,9 +1433,27 @@ class PlayerPanel(QWidget):
 
     def timeline_for_export(self):
         """目前的多軌時間軸（assemble 的格式）：主軌是整支原檔（播的可能是代理檔）。"""
-        return {"main": [self._main_clip()],
-                "overlays": [dict(x) for x in self.tracks["overlays"]],
-                "music": [dict(x) for x in self.tracks["music"]]}
+        return assemble_mod.without_tracks({"main": [self._main_clip()],
+                                            "overlays": [dict(x) for x in self.tracks["overlays"]],
+                                            "music": [dict(x) for x in self.tracks["music"]]},
+                                           self.tracks_off)  # E-12h：關掉的軌不輸出
+
+    def toggle_track(self, kind):
+        """軌道標頭按了眼睛／喇叭（E-12h）：那一軌關掉或打開。"""
+        self.set_tracks_off(self.tracks_off ^ {kind})
+
+    def set_tracks_off(self, off):
+        """哪幾軌關掉（E-12h）：預覽不疊、輸出不算，素材留著。輸出中不改。"""
+        off = set(off or ()) & set(assemble_mod.TRACK_KINDS)
+        if off == self.tracks_off or self.track_exporter.busy:
+            return
+        self.tracks_off = off
+        self.timeline.set_tracks_off(off)
+        # 不走 refresh_tracks：素材本身沒變，不記復原（開專案時也會走這裡）
+        self.refresh_overlays()
+        self.track_label.setText(self._track_summary())
+        self.track_label.setToolTip(self.track_label.text())
+        self._refresh_info()  # 專案有沒有變更
 
     def export_tracks(self, output_path=None):
         """照素材軌合成輸出。output_path 省略時先問要存到哪。回傳是否開始輸出。"""
@@ -2022,6 +2045,7 @@ class PlayerPanel(QWidget):
             "subtitles": self._subtitle_path,
             "cues": [dict(c) for c in self.cues],
             "tracks": copy.deepcopy(self.tracks),
+            **({"tracks_off": sorted(self.tracks_off)} if self.tracks_off else {}),
             "cuts": dict({"source": self.cut_combo.currentData() or "",
                           "overrides": copy.deepcopy(self.cut_overrides)},
                          **({"manual": [list(c) for c in self.manual_cuts]} if self.manual_cuts else {}),
@@ -2138,6 +2162,7 @@ class PlayerPanel(QWidget):
         self.tracks = copy.deepcopy(state["tracks"])
         self.set_main_adjust(state["adjust"])
         self.set_main_volume(state.get("volume", 1.0), force=True)
+        self.set_tracks_off(state.get("tracks_off") or [])
         self.cut_overrides = copy.deepcopy(state["cuts"]["overrides"])
         self.manual_cuts = cutmarks.normalize_manual(state["cuts"].get("manual") or [])
         self.main_splits = cutmarks.normalize_splits(state["cuts"].get("splits") or [])

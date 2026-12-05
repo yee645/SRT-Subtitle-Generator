@@ -63,6 +63,12 @@ PATHS = {
     "chevron_down": '<path d="m6 9 6 6 6-6" stroke-width="2.2"/>',
     "chevron_up": '<path d="m6 15 6-6 6 6" stroke-width="2.2"/>',
     "check": '<path d="m5 12.5 4.5 4.5L19 7.5" stroke-width="2.8"/>',
+    # E-12h：軌道標頭的隱藏／靜音開關
+    "eye": '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    "eye_off": '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/>'
+               '<circle cx="12" cy="12" r="3"/><path d="M4 4l16 16" stroke-width="2"/>',
+    "speaker": '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+    "speaker_off": '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="m15.5 9.5 5 5M20.5 9.5l-5 5" stroke-width="2"/>',
 }
 
 
