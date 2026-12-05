@@ -591,6 +591,21 @@ def new_music(path: str, at: float, total: float, seconds: Optional[float] = Non
             "volume": DEFAULT_MUSIC_VOLUME, "loop": False, "duck": True}
 
 
+def without_tracks(timeline: dict, off) -> dict:
+    """
+    關掉的軌不算（E-12h，軌道標頭的隱藏／靜音）：回傳新的時間軸，off 裡的軌（"overlays"／"music"）換成空的。
+    其他照舊（不改原本的）。不認得的軌拋 ValueError。
+    """
+    off = set(off or ())
+    unknown = off - set(TRACK_KINDS)
+    if unknown:
+        raise ValueError(f"不認得的軌：{sorted(unknown)}")
+    out = dict(timeline)
+    for kind in off:
+        out[kind] = []
+    return out
+
+
 def item_span(kind: str, item: dict, total: float) -> tuple:
     """
     這段素材佔輸出時間軸的 (開始, 結束)，超出片尾的剪掉（跟輸出時一樣）。

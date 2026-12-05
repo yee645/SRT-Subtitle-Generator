@@ -72,6 +72,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainte
 from PySide6.QtWidgets import (QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsPathItem, QGraphicsRectItem,
                                QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QToolTip, QWidget)
 
+from gui_qt import icons
 from subtitle import assemble as assemble_mod
 from subtitle import cueedit
 from subtitle import cutmarks as cutmarks_mod
@@ -135,6 +136,14 @@ TRACK_NOTES = {
 }
 TRACK_NAMES = {"overlays": "疊加", "music": "音樂"}
 HEADER_TIPS.update(TRACK_NOTES, cuts=CUT_LANE_NOTE)
+# E-12h：軌道標頭的開關（疊加＝眼睛隱藏、音樂＝喇叭靜音）：(開著的圖示, 關掉的圖示, 開著時的提示, 關掉時的提示)
+TRACK_TOGGLES = {
+    "overlays": ("eye", "eye_off", "隱藏疊加軌：預覽與輸出都不算這一軌（素材留著，再按一下顯示）",
+                 "疊加軌隱藏中：預覽與輸出都不算。按一下顯示"),
+    "music": ("speaker", "speaker_off", "音樂軌靜音：輸出不放配樂（素材留著，再按一下打開）",
+              "音樂軌靜音中：輸出不放配樂。按一下打開"),
+}
+TRACK_OFF_OPACITY = 0.35  # 關掉的軌上的方塊淡成這樣（還看得到、點得到，一眼看出不算）
 
 CACHE_ROOT = ""  # 空字串＝程式工作目錄
 
@@ -393,6 +402,7 @@ class TimelineView(QGraphicsView):
     zoomChanged = Signal(float)                   # 換了縮放（每秒幾像素）
     filesDropped = Signal(object, str, float)     # 拖進來的檔案路徑、落在哪一列（列名；列外是 ""）、第幾秒
     dropPreviewChanged = Signal(str)              # 拖曳中的落點預覽換了：一句話說會怎麼放（拖走或放下是 ""）
+    trackToggleRequested = Signal(str)            # 軌道標頭按了眼睛／喇叭（E-12h）：哪一軌
     fadeDragHint = Signal(str)                    # 拖淡入淡出把手（E-12e）：一句話寫現在幾秒（放開或放棄是 ""）
 
     def __init__(self, parent=None, heights=None, inline_notes=True):
@@ -465,6 +475,7 @@ class TimelineView(QGraphicsView):
         self._track_drag = None
         # 拖淡入淡出把手（E-12e）：(第幾段, "fade_in"/"fade_out", 按下時的 dict, 按下的秒, 原本幾秒)
         self._fade_drag = None
+        self.tracks_off = set()  # 關掉的軌（E-12h；播放器那邊決定，這裡只照著畫）
         # 修頭尾：(哪一軌, 第幾段, "start"/"end", 原本的 dict, 原本那個邊的秒數, 按下的秒數)
         self._track_trim = None
         self.in_out = (None, None)  # 入點、出點（秒；None＝沒標），E-10a
@@ -705,6 +716,14 @@ class TimelineView(QGraphicsView):
         self._build_tracks()
         for row in self.track_rows.values():
             row.update()
+
+    def set_tracks_off(self, off):
+        """哪幾軌關掉了（E-12h）：上面的方塊淡掉，標頭的圖示跟著換。"""
+        off = set(off or ())
+        if off != self.tracks_off:
+            self.tracks_off = off
+            self._build_tracks()
+            self.rowsChanged.emit()  # 標頭重畫
 
     def track_rects(self, kind):
         """某一軌每段素材的方塊（給測試用；順序同 set_tracks 傳進來的）。"""
@@ -1678,6 +1697,8 @@ class TimelineView(QGraphicsView):
         start, end = self.track_span(kind, index)
         rect = QRectF(start * pps, self.row_y[kind] + 2, max((end - start) * pps, 2.0), self.row_h[kind] - 4)
         item = QGraphicsRectItem(rect)
+        if kind in self.tracks_off:
+            item.setOpacity(TRACK_OFF_OPACITY)  # E-12h：關掉的軌
         color = self.colors[kind]
         item.setBrush(QBrush(color))
         if self.track_selected == (kind, index) and self.selection_active("track"):
@@ -1841,6 +1862,34 @@ class TrackHeader(QWidget):
         """某一列在標頭裡的範圍（跟時間軸同高同位置）。"""
         return QRectF(0, self.timeline.row_y[name], self.width() - 6, self.timeline.row_h[name])
 
+    def toggle_rect(self, name):
+        """這一列的開關（E-12h；只有疊加、音樂有）在標頭裡的範圍，沒有回傳 None。"""
+        if name not in TRACK_TOGGLES:
+            return None
+        r = self.row_rect(name)
+        size = min(16.0, r.height() - 4)
+        return QRectF(r.right() - size - 4, r.center().y() - size / 2, size, size)
+
+    def toggle_at(self, pos):
+        """滑鼠在哪一列的開關上（E-12h）：回傳軌名或 None。"""
+        for name in TRACK_TOGGLES:
+            rect = self.toggle_rect(name)
+            if rect.adjusted(-3, -3, 3, 3).contains(QPointF(pos)):
+                return name
+        return None
+
+    def mousePressEvent(self, event):  # noqa: N802
+        name = self.toggle_at(event.position()) if event.button() == Qt.LeftButton else None
+        if name:
+            self.timeline.trackToggleRequested.emit(name)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        self.setCursor(Qt.PointingHandCursor if self.toggle_at(event.position()) else Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
     def row_at(self, y):
         for name, _label, _color in TRACK_HEADERS:
             r = self.row_rect(name)
@@ -1851,13 +1900,20 @@ class TrackHeader(QWidget):
     def event(self, event):  # noqa: D401 —— 每一列各自的提示
         if event.type() == QEvent.Type.ToolTip:
             name = self.row_at(event.pos().y())
-            if name:
+            toggle = self.toggle_at(event.pos())
+            if toggle:
+                QToolTip.showText(event.globalPos(), self.toggle_tip(toggle), self)
+            elif name:
                 QToolTip.showText(event.globalPos(), HEADER_TIPS[name], self)
             else:
                 QToolTip.hideText()
                 event.ignore()
             return True
         return super().event(event)
+
+    def toggle_tip(self, name):
+        _on, _off, tip_on, tip_off = TRACK_TOGGLES[name]
+        return tip_off if name in self.timeline.tracks_off else tip_on
 
     def paintEvent(self, _event):  # noqa: N802
         t = designtokens.TOKENS[palette_theme(self.timeline)]
@@ -1875,6 +1931,13 @@ class TrackHeader(QWidget):
             painter.drawRoundedRect(QRectF(r.left() + 4, r.top() + 4, 3, max(r.height() - 8, 2)), 1.5, 1.5)
             painter.setPen(QColor(t["text.secondary"]))
             painter.drawText(r.adjusted(14, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, label)
+            toggle = self.toggle_rect(name)
+            if toggle is not None:  # E-12h：開著用次要字色，關掉用強調色（一眼看出這一軌不算）
+                on_icon, off_icon, _a, _b = TRACK_TOGGLES[name]
+                off = name in self.timeline.tracks_off
+                pm = icons.pixmap(off_icon if off else on_icon, t["accent"] if off else t["text.secondary"],
+                                  int(toggle.width()), self.devicePixelRatioF())
+                painter.drawPixmap(toggle.topLeft(), pm)
         painter.end()
 
 

@@ -279,8 +279,19 @@ def _bin(paths):
     return out
 
 
-# 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記、E-11e1 切片籃、E-12g 主片音量（原本的大小不寫）
-OPTIONAL_KEYS = {"markers", "basket", "volume"}
+# 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記、E-11e1 切片籃、E-12g 主片音量（原本的大小不寫）、
+# E-12h 關掉的軌（都開著不寫）
+OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off"}
+
+
+def _tracks_off(value) -> list:
+    """關掉的軌（E-12h）：assemble.TRACK_KINDS 裡的名字，不重複、照固定順序。"""
+    if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
+        raise ProjectError("關掉的軌要是軌名的清單")
+    unknown = sorted(set(value) - set(assemble.TRACK_KINDS))
+    if unknown:
+        raise ProjectError(f"關掉的軌有不認得的：{'、'.join(unknown)}")
+    return [kind for kind in assemble.TRACK_KINDS if kind in value]
 
 
 def _main_volume(value) -> float:
@@ -309,6 +320,9 @@ def normalize_state(state) -> dict:
         out["adjust"] = picture.changes(picture.normalize(state.get("adjust") or {}, "主片的畫面調整"))
     except picture.PictureError as exc:
         raise ProjectError(str(exc)) from None
+    off = _tracks_off(state.get("tracks_off") or [])
+    if off:
+        out["tracks_off"] = off
     volume = _main_volume(state.get("volume", 1.0))
     if volume != 1.0:
         out["volume"] = volume
@@ -379,6 +393,7 @@ def to_document(state, project_path) -> dict:
         "subtitles": {"file": _portable(state["subtitles"], base) if state["subtitles"] else None,
                       "cues": state["cues"]},
         "tracks": tracks,
+        **({"tracks_off": state["tracks_off"]} if state.get("tracks_off") else {}),
         "cuts": state["cuts"],
         "seam": state["seam"],
         "style": state["style"],
@@ -440,6 +455,7 @@ def from_document(doc, project_path):
         "subtitles": _resolve(subtitles["file"], base, "字幕檔", missing) if subtitles.get("file") else "",
         "cues": subtitles.get("cues") or [],
         "tracks": resolved,
+        "tracks_off": doc.get("tracks_off") or [],
         "cuts": doc.get("cuts") or {},
         "seam": doc.get("seam") or DEFAULT_SEAM,
         "style": doc.get("style") if doc.get("style") is not None else {},
