@@ -391,6 +391,16 @@ class PlayerPanel(QWidget):
         self.picture_btn.setToolTip("調主片的亮度、對比、飽和度，或把直拍的影片轉正；播放器上即時預覽，"
                                     "「照剪點輸出…」「輸出多軌…」都照這個調整輸出")
         self.picture_btn.setEnabled(False)
+        # E-12g：主片音量（0～200%；跟畫面調整一樣是這一支的，輸出都照它）
+        self.main_volume = 1.0
+        self.main_volume_spin = QSpinBox()
+        self.main_volume_spin.setRange(0, int(round(assemble_mod.MAX_MAIN_VOLUME * 100)))
+        self.main_volume_spin.setSingleStep(5)
+        self.main_volume_spin.setValue(100)
+        self.main_volume_spin.setPrefix("主片音量 ")
+        self.main_volume_spin.setSuffix("%")
+        self.main_volume_spin.setToolTip(MAIN_VOLUME_TIP)
+        self.main_volume_spin.setEnabled(False)
         for w in (self.zoom_out_btn, self.zoom_in_btn, self.fit_btn):
             w.setToolTip("時間軸縮放（也可以按住 Ctrl 轉滾輪）")
 
@@ -565,6 +575,7 @@ class PlayerPanel(QWidget):
             controls.addWidget(w)
         controls.addWidget(self.slider, 1)
         controls.addWidget(self.time_label)
+        controls.addWidget(self.main_volume_spin)  # E-12g：四頁籤放播放控制這一列（進度條讓得出位置，底下那列滿了）
 
         footer = QHBoxLayout()
         self._footer = footer
@@ -658,6 +669,7 @@ class PlayerPanel(QWidget):
         self.remove_track_btn.clicked.connect(self.remove_selected_track)
         self.assemble_btn.clicked.connect(lambda: self.export_tracks())
         self.picture_btn.clicked.connect(lambda: self.show_picture_dialog())
+        self.main_volume_spin.valueChanged.connect(lambda v: self.set_main_volume(v / 100.0))
         self.overlay_picture_btn.clicked.connect(lambda: self.show_picture_dialog("overlay"))
         self.music_settings_btn.clicked.connect(lambda: self.show_music_dialog())
         self.track_exporter.progress.connect(self._on_assemble_progress)
@@ -721,6 +733,7 @@ class PlayerPanel(QWidget):
         self.tracks = {"overlays": [], "music": []}
         # 畫面調整是這一支的，換片子就還原
         self.main_adjust = {}
+        self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
         if self.picture_dialog is not None:  # 疊加素材都清掉了：小視窗回到調主片
             self._set_picture_target("main")
         self._apply_picture_preview()
@@ -917,7 +930,7 @@ class PlayerPanel(QWidget):
             plan = cutmarks.export_plan(self.cut_plan["marks"] if self.cut_plan else [], self.media_duration(), self.cues,
                                         self.segment_order, self.main_splits)
             transition = self.seam_transition()
-            if transition or self.main_adjust or not outputspec.is_default(self.output_spec()):
+            if transition or self.main_changed() or not outputspec.is_default(self.output_spec()):
                 # 接縫有轉場、調過畫面、或輸出規格不是照原片（E-11f）：改用多軌的輸出（xfade、畫面濾鏡、縮放），
                 # 字幕照同一套時間對齊
                 keep = assemble_mod.usable_keep(plan["keep"])
@@ -1045,8 +1058,9 @@ class PlayerPanel(QWidget):
         self.add_overlay_btn.setEnabled(ready and idle)
         self.add_music_btn.setEnabled(ready and idle)
         self.remove_track_btn.setEnabled(idle and self.timeline.track_selected is not None)
-        self.assemble_btn.setEnabled(ready and idle and (any(self.tracks.values()) or bool(self.main_adjust)))
+        self.assemble_btn.setEnabled(ready and idle and (any(self.tracks.values()) or self.main_changed()))
         self.picture_btn.setEnabled(ready and idle and not self.exporter.busy)
+        self.main_volume_spin.setEnabled(ready and idle and not self.exporter.busy)
         self._show_track_props()
 
     def _show_track_props(self):
@@ -1371,7 +1385,46 @@ class PlayerPanel(QWidget):
         clip = {"path": self.media_path, "in": 0.0, "out": self.media_duration()}
         if self.main_adjust:
             clip["adjust"] = dict(self.main_adjust)
+        if self.main_volume != 1.0:
+            clip["volume"] = self.main_volume  # E-12g
         return clip
+
+    def _with_main_volume(self, timeline):
+        """切片籃一段的時間軸帶上主片音量（E-12g；跟畫面調整一樣套）。"""
+        if self.main_volume != 1.0:
+            for clip in timeline["main"]:
+                clip["volume"] = self.main_volume
+        return timeline
+
+    def main_changed(self):
+        """主片調過畫面或音量（E-12g）：這樣輸出要走多軌（濾鏡、volume），不能直接複製。"""
+        return bool(self.main_adjust) or self.main_volume != 1.0
+
+    def set_main_volume(self, volume, force=False):
+        """
+        改主片音量（0～MAX_MAIN_VOLUME；E-12g）：預覽立刻照著放（播放器最大 100%，放大只在輸出），框跟著變。
+        沒開影片、輸出中就不改（force：換片子、開專案時重設）。回傳之後的音量。
+        """
+        if not force and (not self.media_path or self.exporter.busy or self.track_exporter.busy):
+            self._sync_main_volume()
+            return self.main_volume
+        volume = round(min(max(float(volume), 0.0), assemble_mod.MAX_MAIN_VOLUME), 2)
+        changed = volume != self.main_volume
+        self.main_volume = volume
+        self.audio.setVolume(min(volume, 1.0))
+        self._sync_main_volume()
+        if changed:
+            self._update_track_buttons()
+            self._update_export_button()
+            self._refresh_info()
+        return self.main_volume
+
+    def _sync_main_volume(self):
+        spin = self.main_volume_spin
+        if spin.value() != int(round(self.main_volume * 100)):
+            spin.blockSignals(True)
+            spin.setValue(int(round(self.main_volume * 100)))
+            spin.blockSignals(False)
 
     def timeline_for_export(self):
         """目前的多軌時間軸（assemble 的格式）：主軌是整支原檔（播的可能是代理檔）。"""
@@ -1381,7 +1434,7 @@ class PlayerPanel(QWidget):
 
     def export_tracks(self, output_path=None):
         """照素材軌合成輸出。output_path 省略時先問要存到哪。回傳是否開始輸出。"""
-        if self.track_exporter.busy or not self.media_path or not (any(self.tracks.values()) or self.main_adjust):
+        if self.track_exporter.busy or not self.media_path or not (any(self.tracks.values()) or self.main_changed()):
             return False
         timeline, cues, info = self.timeline_for_export(), self.cues, {"cut_count": 0, "dropped": 0}
         try:
@@ -1755,7 +1808,7 @@ class PlayerPanel(QWidget):
         paths = clipbasket.output_paths(self.basket, folder, base)
         cues = [dict(c) for c in self.cues if str(c.get("text", "")).strip()]
         vertical = shorts.resolve_shorts_settings(self._config)  # 直式照智慧剪輯「直式短片」的設定（E-11e2）
-        jobs = [{"timeline": clipbasket.clip_timeline(self.media_path, item, self.main_adjust),
+        jobs = [{"timeline": self._with_main_volume(clipbasket.clip_timeline(self.media_path, item, self.main_adjust)),
                  "output": path, "cues": clipbasket.clip_cues(cues, item),
                  **({"vertical": dict(vertical, media=self.media_path, start=item["start"], end=item["end"],
                                       focus_x=clipbasket.focus_of(item, vertical["focus_x"]),  # E-11j2：這段自己的
@@ -1965,6 +2018,7 @@ class PlayerPanel(QWidget):
         return {
             "media": self.media_path,
             "adjust": dict(self.main_adjust),
+            **({"volume": self.main_volume} if self.main_volume != 1.0 else {}),
             "subtitles": self._subtitle_path,
             "cues": [dict(c) for c in self.cues],
             "tracks": copy.deepcopy(self.tracks),
@@ -1996,7 +2050,7 @@ class PlayerPanel(QWidget):
             return self._normalized_project() != self._saved_project
         if not self.media_path:
             return False
-        return bool(self.tracks["overlays"] or self.tracks["music"] or self.main_adjust
+        return bool(self.tracks["overlays"] or self.tracks["music"] or self.main_changed()
                     or any(self.cut_overrides.values()) or self.manual_cuts
                     or self.main_splits or self.segment_order or self.markers or self.basket)
 
@@ -2083,6 +2137,7 @@ class PlayerPanel(QWidget):
                 pass
         self.tracks = copy.deepcopy(state["tracks"])
         self.set_main_adjust(state["adjust"])
+        self.set_main_volume(state.get("volume", 1.0), force=True)
         self.cut_overrides = copy.deepcopy(state["cuts"]["overrides"])
         self.manual_cuts = cutmarks.normalize_manual(state["cuts"].get("manual") or [])
         self.main_splits = cutmarks.normalize_splits(state["cuts"].get("splits") or [])
@@ -3152,6 +3207,8 @@ logger = logging.getLogger(__name__)
 OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變半透明（浮水印、子母畫面），預覽與輸出一樣"
 
 
+MAIN_VOLUME_TIP = ("主片聲音的大小（100%＝原本的大小，0%＝靜音，最大 200%）；照剪點輸出、輸出多軌、切片籃都照這個輸出。"
+                   "預覽最大放到 100%，放大的部分輸出才聽得到")
 MUSIC_FADE_TIPS = {"fade_in": "這段音樂從無聲慢慢變大聲要幾秒（0＝直接出聲）；預覽不放音樂，輸出才聽得到",
                    "fade_out": "這段音樂結束前慢慢變小聲到無聲要幾秒（0＝直接停）；兩個加起來比這段長時照比例縮短"}
 FADE_TIPS = {"fade_in": "這段疊加畫面從透明慢慢淡進來要幾秒（0＝直接出現）；預覽與輸出一樣",

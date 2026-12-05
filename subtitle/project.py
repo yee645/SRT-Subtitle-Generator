@@ -279,7 +279,17 @@ def _bin(paths):
     return out
 
 
-OPTIONAL_KEYS = {"markers", "basket"}  # 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記、E-11e1 切片籃
+# 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記、E-11e1 切片籃、E-12g 主片音量（原本的大小不寫）
+OPTIONAL_KEYS = {"markers", "basket", "volume"}
+
+
+def _main_volume(value) -> float:
+    """主片音量（E-12g）：0～assemble.MAX_MAIN_VOLUME 的數字，取到小數兩位。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        raise ProjectError("主片音量要是數字")
+    if not 0.0 <= value <= assemble.MAX_MAIN_VOLUME:
+        raise ProjectError(f"主片音量要在 0～{assemble.MAX_MAIN_VOLUME:.0%} 之間")
+    return round(float(value), 2)
 
 
 def normalize_state(state) -> dict:
@@ -299,6 +309,9 @@ def normalize_state(state) -> dict:
         out["adjust"] = picture.changes(picture.normalize(state.get("adjust") or {}, "主片的畫面調整"))
     except picture.PictureError as exc:
         raise ProjectError(str(exc)) from None
+    volume = _main_volume(state.get("volume", 1.0))
+    if volume != 1.0:
+        out["volume"] = volume
     out["cues"] = _cues(state.get("cues") or [])
     out["tracks"] = _tracks(state.get("tracks") or {}, out["media"])
     out["cuts"] = _cuts(state.get("cuts") or {})
@@ -314,7 +327,7 @@ def normalize_state(state) -> dict:
         raise ProjectError(str(exc)) from None
     if basket:  # 選填（E-11e1）：切片籃空的就不寫，舊專案與舊程式都照舊
         out["basket"] = basket
-    if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"]) and not out["media"]:
+    if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"] or "volume" in out) and not out["media"]:
         raise ProjectError("有素材軌或畫面調整，卻沒有主片")
     return out
 
@@ -362,7 +375,7 @@ def to_document(state, project_path) -> dict:
         "format": FORMAT,
         "version": VERSION,
         "media": {"file": _portable(state["media"], base) if state["media"] else None,
-                  "adjust": state["adjust"]},
+                  "adjust": state["adjust"], **({"volume": state["volume"]} if "volume" in state else {})},
         "subtitles": {"file": _portable(state["subtitles"], base) if state["subtitles"] else None,
                       "cues": state["cues"]},
         "tracks": tracks,
@@ -423,6 +436,7 @@ def from_document(doc, project_path):
     state = {
         "media": _resolve(media["file"], base, "主片", missing) if media.get("file") else "",
         "adjust": media.get("adjust") or {},
+        "volume": media.get("volume", 1.0),
         "subtitles": _resolve(subtitles["file"], base, "字幕檔", missing) if subtitles.get("file") else "",
         "cues": subtitles.get("cues") or [],
         "tracks": resolved,
