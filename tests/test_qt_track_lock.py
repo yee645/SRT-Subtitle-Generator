@@ -159,6 +159,8 @@ else:
         pt = tv.mapFromScene(QPointF(seconds * pps, y))
         return QPoint(pt.x(), pt.y())
 
+    mid_drag = []  # 拖到一半（還沒放開）時，時間軸上那一軌的樣子
+
     def drag(kind, from_s, to_s, dy=None):
         vp = tv.viewport()
         start, end = view_point(kind, from_s, dy), view_point(kind, to_s, dy)
@@ -166,6 +168,7 @@ else:
         for k in range(1, 7):
             QTest.mouseMove(vp, QPoint(start.x() + (end.x() - start.x()) * k // 6, end.y()))
             wait(10)
+        mid_drag.append(copy.deepcopy(tv.tracks[kind]))
         QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, end)
         wait(40)
 
@@ -213,9 +216,11 @@ else:
     drag("overlays", 2.5, 3.5)
     check("鎖住：拖不動（還是 0 秒開始）", p.tracks == before and tv.tracks["overlays"][0]["at"] == 0.0,
           (p.tracks["overlays"][0], tv.tracks["overlays"][0]))
+    check("鎖住：拖到一半時間軸上也沒動（不是放開後才放回去）", mid_drag[-1] == before["overlays"], mid_drag[-1])
     check("鎖住：還是點得到（選取了那一段）", tv.track_selected == ("overlays", 0), tv.track_selected)
     drag("overlays", 5.0 - 2 / pps, 4.0)
     check("鎖住：拖右邊修不了尾", p.tracks == before, p.tracks["overlays"][0])
+    check("鎖住：修尾拖到一半時間軸上也沒動", mid_drag[-1] == before["overlays"], mid_drag[-1])
     tv.select_track_item("overlays", 0, seek=False)
     wait(20)
     check("鎖住：沒有淡入淡出把手", tv.fade_handle_at(view_point("overlays", 0.05, dy=4)) is None
@@ -260,6 +265,15 @@ else:
                                                 if w is not p.overlay_audio_box) and not p.overlay_audio_box.isEnabled())
     drag("overlays", 2.5, 3.5)
     check("打開：拖得動", abs(p.tracks["overlays"][0]["at"] - 1.0) < 0.15, p.tracks["overlays"][0])
+    tv.select_track_item("overlays", 0, seek=False)
+    wait(20)
+    knob_x = tv.fade_handle_x(0, "overlays")["fade_in"] / pps
+    check("打開：同一個位置抓得到淡入把手（上面「沒有把手」量的是對的地方）",
+          tv.fade_handle_at(view_point("overlays", knob_x, dy=4)) == (0, "fade_in"),
+          tv.fade_handle_at(view_point("overlays", knob_x, dy=4)))
+    click("overlays")
+    check("再鎖一次：同一個位置抓不到把手", tv.fade_handle_at(view_point("overlays", knob_x, dy=4)) is None)
+    click("overlays")
 
     # ----- 4 -----
     click("music")
