@@ -1135,15 +1135,16 @@ def audio_channels(media_path: str):
     第一條聲音有幾個聲道（E-12i：單聲道補成立體聲時兩邊要放原本的大小）。量不到（沒有 ffprobe、沒有聲音、
     讀不出來）回傳 None。
     """
+    import subprocess as probe_subprocess  # 量素材跟輸出的 ffmpeg 分開（測試只換輸出那一個，同 media.py 的量法）
     if not shutil.which("ffprobe"):
         return None
     try:
-        completed = subprocess.run(
+        completed = probe_subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
              "-of", "csv=p=0", media_path],
             capture_output=True, timeout=30,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, probe_subprocess.SubprocessError):
         return None
     text = (completed.stdout or b"").decode("utf-8", errors="ignore").strip().split("\n")[0].strip(" ,")
     return int(text) if text.isdigit() and int(text) > 0 else None
