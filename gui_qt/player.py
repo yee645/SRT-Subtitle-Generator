@@ -489,6 +489,7 @@ class PlayerPanel(QWidget):
         # 素材軌（3.0 第 7 項第二階段）：疊加的畫面與背景音樂，照 assemble 的時間軸格式
         self.tracks = {"overlays": [], "music": []}
         self.tracks_off = set()  # E-12h：軌道標頭關掉的軌（預覽與輸出都不算）
+        self.tracks_locked = set()  # E-12j：軌道標頭鎖住的軌（不能改）
         # 上一次畫到時間軸上的素材軌：refresh_tracks 拿它比，有變就記一筆復原（每個改素材的地方都會呼叫 refresh_tracks）
         self._tracks_shadow = copy.deepcopy(self.tracks)
         self.add_overlay_btn = QPushButton("加入畫面…")
@@ -697,6 +698,7 @@ class PlayerPanel(QWidget):
             spin.editingFinished.connect(self.history.end_merge)
         self.timeline.trackItemMoved.connect(self._on_track_moved)
         self.timeline.trackToggleRequested.connect(self.toggle_track)
+        self.timeline.trackLockRequested.connect(self.toggle_lock)
         self.timeline.trackItemDeleteRequested.connect(self.remove_track)
         self.timeline.filesDropped.connect(self.drop_files)
         self.timeline.cutMarkToggled.connect(self._on_cut_toggled)
@@ -735,6 +737,8 @@ class PlayerPanel(QWidget):
         self.tracks = {"overlays": [], "music": []}
         self.tracks_off = set()
         self.timeline.set_tracks_off(self.tracks_off)
+        self.tracks_locked = set()
+        self.timeline.set_tracks_locked(self.tracks_locked)
         # 畫面調整是這一支的，換片子就還原
         self.main_adjust = {}
         self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
@@ -1015,9 +1019,11 @@ class PlayerPanel(QWidget):
         # 前面只寫「主片調過畫面」：這一行太長時尾巴會被截掉，要剪的事要排在前面；細節放最後
         parts = ["主片調過畫面"] if adjusted else []
         if overlays:
-            parts.append(f"畫面 {overlays} 段" + ("（隱藏中，不輸出）" if "overlays" in self.tracks_off else ""))
+            parts.append(f"畫面 {overlays} 段" + ("（隱藏中，不輸出）" if "overlays" in self.tracks_off else "")
+                         + ("（鎖住）" if "overlays" in self.tracks_locked else ""))
         if music:
-            parts.append(f"音樂 {music} 段" + ("（靜音中，不輸出）" if "music" in self.tracks_off else ""))
+            parts.append(f"音樂 {music} 段" + ("（靜音中，不輸出）" if "music" in self.tracks_off else "")
+                         + ("（鎖住）" if "music" in self.tracks_locked else ""))
         note = "　畫面在播放器上預覽（影片每秒換一格）" if overlays and self.preview_box.isChecked() else ""
         if music:
             note += "　音樂還不會跟著播"
@@ -1072,7 +1078,7 @@ class PlayerPanel(QWidget):
         selected = self.timeline.track_selected
         kind = selected[0] if selected and selected[1] < len(self.tracks.get(selected[0], ())) else None
         item = self.tracks[kind][selected[1]] if kind else None
-        idle = not self.track_exporter.busy
+        idle = not self.track_exporter.busy and kind not in self.tracks_locked  # E-12j：鎖住的軌只看不改
         for name, widgets in self._prop_widgets.items():
             for w in widgets:
                 w.setVisible(name == kind)
@@ -1135,7 +1141,7 @@ class PlayerPanel(QWidget):
         if seconds is None:
             seconds = self.player.position() / 1000.0
         show = (index >= 0 and self.preview_box.isChecked() and not self.track_exporter.busy
-                and "overlays" not in self.tracks_off
+                and "overlays" not in self.tracks_off and "overlays" not in self.tracks_locked
                 and any(i == index for i, _src in assemble_mod.overlays_at(self.tracks["overlays"], seconds,
                                                                              self.media_duration())))
         self.overlay_handles.set_geometry(self._video_rect())
@@ -1162,7 +1168,7 @@ class PlayerPanel(QWidget):
         輸出中、或改了會不合理（normalize 不收）就不改。
         """
         selected = self.timeline.track_selected
-        if not selected or self.track_exporter.busy:
+        if not selected or self.track_exporter.busy or self._locked(selected[0]):
             return False
         kind, index = selected
         if not 0 <= index < len(self.tracks.get(kind, ())):
@@ -1193,8 +1199,8 @@ class PlayerPanel(QWidget):
             self._merge_key = None
 
     def _on_track_changed(self, kind, index, item):
-        """時間軸上修了頭尾：照新的 dict 改（輸出中不改，放回原樣）。"""
-        if 0 <= index < len(self.tracks.get(kind, ())) and not self.track_exporter.busy:
+        """時間軸上修了頭尾：照新的 dict 改（輸出中、鎖住的軌不改，放回原樣）。"""
+        if 0 <= index < len(self.tracks.get(kind, ())) and not self.track_exporter.busy and not self._locked(kind):
             self.tracks[kind][index] = dict(item)
         self.refresh_tracks()
 
@@ -1207,6 +1213,10 @@ class PlayerPanel(QWidget):
         """
         if kind not in assemble_mod.TRACK_KINDS:
             raise ValueError(f"不認得的軌：{kind!r}")
+        if kind in self.tracks_locked:  # E-12j：鎖住的軌不加新的
+            name = timeline_mod.TRACK_NAMES[kind]
+            self._show_track_error(f"{name}軌鎖住了，沒有加進去。先在時間軸左邊按{name}那一列的鎖頭打開。")
+            return False
         total = self.media_duration()
         if not self.media_path or total <= 0 or self.track_exporter.busy:
             return False
@@ -1360,7 +1370,7 @@ class PlayerPanel(QWidget):
         return placed
 
     def remove_track(self, kind, index):
-        if self.track_exporter.busy or not 0 <= index < len(self.tracks.get(kind, ())):
+        if self.track_exporter.busy or not 0 <= index < len(self.tracks.get(kind, ())) or self._locked(kind):
             return False
         del self.tracks[kind][index]
         target = self.picture_dialog.target if self.picture_dialog is not None else "main"
@@ -1379,7 +1389,7 @@ class PlayerPanel(QWidget):
         return self.remove_track(*selected) if selected else False
 
     def _on_track_moved(self, kind, index, at):
-        if 0 <= index < len(self.tracks.get(kind, ())) and not self.track_exporter.busy:
+        if 0 <= index < len(self.tracks.get(kind, ())) and not self.track_exporter.busy and not self._locked(kind):
             self.tracks[kind][index]["at"] = assemble_mod.clamp_at(at, self.media_duration())
             self.refresh_tracks()
         else:
@@ -1441,6 +1451,31 @@ class PlayerPanel(QWidget):
     def toggle_track(self, kind):
         """軌道標頭按了眼睛／喇叭（E-12h）：那一軌關掉或打開。"""
         self.set_tracks_off(self.tracks_off ^ {kind})
+
+    def toggle_lock(self, kind):
+        """軌道標頭按了鎖頭（E-12j）：那一軌鎖住或打開。"""
+        self.set_tracks_locked(self.tracks_locked ^ {kind})
+
+    def set_tracks_locked(self, locked):
+        """哪幾軌鎖住（E-12j）：不能拖、修、刪、分割、改屬性、加新的；還是點得到、看得到屬性。"""
+        locked = set(locked or ()) & set(assemble_mod.TRACK_KINDS)
+        if locked == self.tracks_locked:
+            return
+        self.tracks_locked = locked
+        self.timeline.set_tracks_locked(locked)
+        self._show_track_props()  # 屬性面板的框跟著停用／啟用
+        self.refresh_overlays()   # 預覽上的拖曳框
+        self.track_label.setText(self._track_summary())
+        self.track_label.setToolTip(self.track_label.text())
+        self._refresh_info()  # 專案有沒有變更
+
+    def _locked(self, kind):
+        """這一軌鎖住了（E-12j）：狀態列講怎麼打開，回傳 True。"""
+        if kind in self.tracks_locked:
+            name = timeline_mod.TRACK_NAMES.get(kind, kind)
+            self._status(f"{name}軌鎖住了：先在時間軸左邊按{name}那一列的鎖頭打開", 5000)
+            return True
+        return False
 
     def set_tracks_off(self, off):
         """哪幾軌關掉（E-12h）：預覽不疊、輸出不算，素材留著。輸出中不改。"""
@@ -2046,6 +2081,7 @@ class PlayerPanel(QWidget):
             "cues": [dict(c) for c in self.cues],
             "tracks": copy.deepcopy(self.tracks),
             **({"tracks_off": sorted(self.tracks_off)} if self.tracks_off else {}),
+            **({"tracks_locked": sorted(self.tracks_locked)} if self.tracks_locked else {}),
             "cuts": dict({"source": self.cut_combo.currentData() or "",
                           "overrides": copy.deepcopy(self.cut_overrides)},
                          **({"manual": [list(c) for c in self.manual_cuts]} if self.manual_cuts else {}),
@@ -2163,6 +2199,7 @@ class PlayerPanel(QWidget):
         self.set_main_adjust(state["adjust"])
         self.set_main_volume(state.get("volume", 1.0), force=True)
         self.set_tracks_off(state.get("tracks_off") or [])
+        self.set_tracks_locked(state.get("tracks_locked") or [])
         self.cut_overrides = copy.deepcopy(state["cuts"]["overrides"])
         self.manual_cuts = cutmarks.normalize_manual(state["cuts"].get("manual") or [])
         self.main_splits = cutmarks.normalize_splits(state["cuts"].get("splits") or [])
@@ -2490,6 +2527,9 @@ class PlayerPanel(QWidget):
         if self.track_exporter.busy:
             raise ValueError("正在輸出多軌")
         kind, index = selected
+        if kind in self.tracks_locked:  # E-12j
+            name = timeline_mod.TRACK_NAMES[kind]
+            raise ValueError(f"{name}軌鎖住了：先在時間軸左邊按{name}那一列的鎖頭打開")
         try:
             head, tail = assemble_mod.split_item(kind, self.tracks[kind][index], self.player.position() / 1000.0,
                                                  self.media_duration())
@@ -3016,6 +3056,8 @@ class PlayerPanel(QWidget):
             return {}
         item = self.tracks["overlays"][index]
         current = dict(item.get("adjust") or {})
+        if self._locked("overlays"):  # E-12j
+            return current
         if self.track_exporter.busy:
             return current
         try:
