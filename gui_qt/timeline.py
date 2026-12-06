@@ -143,6 +143,11 @@ TRACK_TOGGLES = {
     "music": ("speaker", "speaker_off", "音樂軌靜音：輸出不放配樂（素材留著，再按一下打開）",
               "音樂軌靜音中：輸出不放配樂。按一下打開"),
 }
+TRACK_LOCK_TIPS = {  # E-12j：軌道標頭的鎖頭（開著時的提示, 鎖住時的提示）
+    kind: (f"鎖住{name}軌：不能拖、修頭尾、刪除、分割、改屬性（還是點得到、看得到屬性）",
+           f"{name}軌鎖住中：不能改。按一下解鎖")
+    for kind, name in (("overlays", "疊加"), ("music", "音樂"))
+}
 TRACK_OFF_OPACITY = 0.35  # 關掉的軌上的方塊淡成這樣（還看得到、點得到，一眼看出不算）
 
 CACHE_ROOT = ""  # 空字串＝程式工作目錄
@@ -250,6 +255,7 @@ def _palette_colors(view):
         "overlays": t["track.overlay"],
         "music": t["track.audio"],
         "track_text": t["track.text"],
+        "lock_hatch": alpha(t["track.text"], 110),  # E-12j：鎖住的軌上的斜線
         # 疊加畫面的淡入淡出（E-12d）：塊的頭尾畫斜角，斜線上面「還透明」的那塊蓋上軌道底色，斜線用塊上的字色
         "fade": alpha(t["bg.raised"], 170),
         "fade_edge": t["track.text"],
@@ -402,6 +408,7 @@ class TimelineView(QGraphicsView):
     zoomChanged = Signal(float)                   # 換了縮放（每秒幾像素）
     filesDropped = Signal(object, str, float)     # 拖進來的檔案路徑、落在哪一列（列名；列外是 ""）、第幾秒
     dropPreviewChanged = Signal(str)              # 拖曳中的落點預覽換了：一句話說會怎麼放（拖走或放下是 ""）
+    trackLockRequested = Signal(str)              # 軌道標頭按了鎖頭（E-12j）：哪一軌
     trackToggleRequested = Signal(str)            # 軌道標頭按了眼睛／喇叭（E-12h）：哪一軌
     fadeDragHint = Signal(str)                    # 拖淡入淡出把手（E-12e）：一句話寫現在幾秒（放開或放棄是 ""）
 
@@ -476,6 +483,7 @@ class TimelineView(QGraphicsView):
         # 拖淡入淡出把手（E-12e）：(第幾段, "fade_in"/"fade_out", 按下時的 dict, 按下的秒, 原本幾秒)
         self._fade_drag = None
         self.tracks_off = set()  # 關掉的軌（E-12h；播放器那邊決定，這裡只照著畫）
+        self.tracks_locked = set()  # 鎖住的軌（E-12j）：不能拖、修、拖淡入淡出把手
         # 修頭尾：(哪一軌, 第幾段, "start"/"end", 原本的 dict, 原本那個邊的秒數, 按下的秒數)
         self._track_trim = None
         self.in_out = (None, None)  # 入點、出點（秒；None＝沒標），E-10a
@@ -725,6 +733,15 @@ class TimelineView(QGraphicsView):
             self._build_tracks()
             self.rowsChanged.emit()  # 標頭重畫
 
+    def set_tracks_locked(self, locked):
+        """哪幾軌鎖住了（E-12j）：上面的方塊畫斜線、不能拖，標頭的鎖頭跟著換。"""
+        locked = set(locked or ())
+        if locked != self.tracks_locked:
+            self.tracks_locked = locked
+            self._track_drag = self._track_trim = self._fade_drag = None
+            self._build_tracks()
+            self.rowsChanged.emit()  # 標頭重畫
+
     def track_rects(self, kind):
         """某一軌每段素材的方塊（給測試用；順序同 set_tracks 傳進來的）。"""
         return [item.rect() for item in self.track_items[kind]]
@@ -778,6 +795,8 @@ class TimelineView(QGraphicsView):
         if not sel or sel[0] not in assemble_mod.TRACK_KINDS or not 0 <= sel[1] < len(self.tracks[sel[0]]):
             return None
         kind = sel[0]
+        if kind in self.tracks_locked:  # E-12j：鎖住的軌沒有把手
+            return None
         scene = self.mapToScene(int(view_pos.x()), int(view_pos.y()))
         top = self.row_y[kind] + 2
         if not top - 1 <= scene.y() <= top + FADE_HANDLE_PX:
@@ -1208,8 +1227,8 @@ class TimelineView(QGraphicsView):
                 event.accept()
                 return
             track = self.track_part(pos)
-            if track is not None and track[2] != cueedit.BODY:
-                # 素材的邊：修頭／修尾，馬上開始拖
+            if track is not None and track[2] != cueedit.BODY and track[0] not in self.tracks_locked:
+                # 素材的邊：修頭／修尾，馬上開始拖（鎖住的軌不修，當成點選，E-12j）
                 kind, index, part = track
                 if (kind, index) != self.track_selected:
                     self.select_track_item(kind, index, seek=False)
@@ -1317,6 +1336,9 @@ class TimelineView(QGraphicsView):
             return
         if self._track_drag:
             kind, index, at0, pressed, press_x, active = self._track_drag
+            if kind in self.tracks_locked:  # E-12j：鎖住的軌只能點選，拖不動
+                event.accept()
+                return
             if not active:
                 if abs(pos.x() - press_x) < MOVE_START_PX:
                     event.accept()
@@ -1391,6 +1413,8 @@ class TimelineView(QGraphicsView):
             self.viewport().setCursor(Qt.SizeHorCursor)  # 淡入淡出把手（E-12e）
         elif main is not None and main[1] != cueedit.BODY:
             self.viewport().setCursor(Qt.SizeHorCursor)  # 主片片段的邊：拖曳修頭尾（E-10b）
+        elif track is not None and track[0] in self.tracks_locked:
+            self.viewport().unsetCursor()  # 鎖住的軌（E-12j）：不給拖的游標
         elif track is not None:
             self.viewport().setCursor(Qt.OpenHandCursor if track[2] == cueedit.BODY
                                       else Qt.SizeHorCursor)
@@ -1741,9 +1765,14 @@ class TimelineView(QGraphicsView):
                + "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除"
                + "\n選取後拖上緣的小圓點改頭尾的淡化秒數")
         item.setToolTip(tip)
-        # 頭尾的斜角：疊加（E-12d）、音樂（E-12f）都畫
+        # 頭尾的斜角：疊加（E-12d）、音樂（E-12f）都畫；鎖住的軌不畫把手（E-12j）
         self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
-                         handles=self.track_selected == (kind, index))
+                         handles=self.track_selected == (kind, index) and kind not in self.tracks_locked)
+        if kind in self.tracks_locked:  # E-12j：鎖住的軌畫斜線（照 Premiere）
+            hatch = QGraphicsRectItem(rect, item)
+            hatch.setBrush(QBrush(self.colors["lock_hatch"], Qt.BDiagPattern))
+            hatch.setPen(QPen(Qt.NoPen))
+            hatch.setData(0, "locked")
         if rect.width() > 24:
             font = QFont(self.font())
             font.setPixelSize(11)
@@ -1844,7 +1873,7 @@ class TrackHeader(QWidget):
     （原本寫在空的列上）。列的位置跟著 TimelineView 的 row_y／row_h，換列高時重排。
     """
 
-    WIDTH = 72
+    WIDTH = 92  # E-12j：疊加、音樂兩列各放鎖頭與眼睛／喇叭兩個開關，名稱不能被壓到
 
     def __init__(self, timeline, parent=None):
         super().__init__(parent)
@@ -1870,24 +1899,46 @@ class TrackHeader(QWidget):
         size = min(16.0, r.height() - 4)
         return QRectF(r.right() - size - 4, r.center().y() - size / 2, size, size)
 
+    def lock_rect(self, name):
+        """這一列的鎖頭（E-12j）在標頭裡的範圍：眼睛／喇叭的左邊；沒有回傳 None。"""
+        toggle = self.toggle_rect(name)
+        if toggle is None:
+            return None
+        return QRectF(toggle.left() - toggle.width() - 4, toggle.top(), toggle.width(), toggle.height())
+
     def toggle_at(self, pos):
         """滑鼠在哪一列的開關上（E-12h）：回傳軌名或 None。"""
         for name in TRACK_TOGGLES:
             rect = self.toggle_rect(name)
-            if rect.adjusted(-3, -3, 3, 3).contains(QPointF(pos)):
+            if rect.adjusted(-2, -3, 2, 3).contains(QPointF(pos)):
+                return name
+        return None
+
+    def lock_at(self, pos):
+        """滑鼠在哪一列的鎖頭上（E-12j）：回傳軌名或 None。"""
+        for name in TRACK_TOGGLES:
+            rect = self.lock_rect(name)
+            if rect.adjusted(-2, -3, 2, 3).contains(QPointF(pos)):
                 return name
         return None
 
     def mousePressEvent(self, event):  # noqa: N802
-        name = self.toggle_at(event.position()) if event.button() == Qt.LeftButton else None
-        if name:
-            self.timeline.trackToggleRequested.emit(name)
-            event.accept()
-            return
+        if event.button() == Qt.LeftButton:
+            name = self.toggle_at(event.position())
+            if name:
+                self.timeline.trackToggleRequested.emit(name)
+                event.accept()
+                return
+            name = self.lock_at(event.position())
+            if name:
+                self.timeline.trackLockRequested.emit(name)
+                event.accept()
+                return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        self.setCursor(Qt.PointingHandCursor if self.toggle_at(event.position()) else Qt.ArrowCursor)
+        hit = self.toggle_at(event.position()) or self.lock_at(event.position())
+        self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
         super().mouseMoveEvent(event)
 
     def row_at(self, y):
@@ -1901,8 +1952,11 @@ class TrackHeader(QWidget):
         if event.type() == QEvent.Type.ToolTip:
             name = self.row_at(event.pos().y())
             toggle = self.toggle_at(event.pos())
+            lock = self.lock_at(event.pos())
             if toggle:
                 QToolTip.showText(event.globalPos(), self.toggle_tip(toggle), self)
+            elif lock:
+                QToolTip.showText(event.globalPos(), self.lock_tip(lock), self)
             elif name:
                 QToolTip.showText(event.globalPos(), HEADER_TIPS[name], self)
             else:
@@ -1910,6 +1964,10 @@ class TrackHeader(QWidget):
                 event.ignore()
             return True
         return super().event(event)
+
+    def lock_tip(self, name):
+        tip_on, tip_locked = TRACK_LOCK_TIPS[name]
+        return tip_locked if name in self.timeline.tracks_locked else tip_on
 
     def toggle_tip(self, name):
         _on, _off, tip_on, tip_off = TRACK_TOGGLES[name]
@@ -1938,6 +1996,11 @@ class TrackHeader(QWidget):
                 pm = icons.pixmap(off_icon if off else on_icon, t["accent"] if off else t["text.secondary"],
                                   int(toggle.width()), self.devicePixelRatioF())
                 painter.drawPixmap(toggle.topLeft(), pm)
+                lock = self.lock_rect(name)  # E-12j：鎖頭，鎖住用強調色
+                locked = name in self.timeline.tracks_locked
+                pm = icons.pixmap("lock" if locked else "unlock", t["accent"] if locked else t["text.secondary"],
+                                  int(lock.width()), self.devicePixelRatioF())
+                painter.drawPixmap(lock.topLeft(), pm)
         painter.end()
 
 

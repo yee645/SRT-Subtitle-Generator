@@ -281,7 +281,7 @@ def _bin(paths):
 
 # 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記、E-11e1 切片籃、E-12g 主片音量（原本的大小不寫）、
 # E-12h 關掉的軌（都開著不寫）
-OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off"}
+OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off", "tracks_locked"}  # E-12j 鎖住的軌（都沒鎖不寫）
 
 
 def _tracks_off(value) -> list:
@@ -291,6 +291,16 @@ def _tracks_off(value) -> list:
     unknown = sorted(set(value) - set(assemble.TRACK_KINDS))
     if unknown:
         raise ProjectError(f"關掉的軌有不認得的：{'、'.join(unknown)}")
+    return [kind for kind in assemble.TRACK_KINDS if kind in value]
+
+
+def _track_names(value, label) -> list:
+    """一串軌名（E-12j 鎖住的軌；同 _tracks_off）：assemble.TRACK_KINDS 裡的名字，不重複、照固定順序。"""
+    if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
+        raise ProjectError(f"{label}要是軌名的清單")
+    unknown = sorted(set(value) - set(assemble.TRACK_KINDS))
+    if unknown:
+        raise ProjectError(f"{label}有不認得的：{'、'.join(unknown)}")
     return [kind for kind in assemble.TRACK_KINDS if kind in value]
 
 
@@ -323,6 +333,9 @@ def normalize_state(state) -> dict:
     off = _tracks_off(state.get("tracks_off") or [])
     if off:
         out["tracks_off"] = off
+    locked = _track_names(state.get("tracks_locked") or [], "鎖住的軌")
+    if locked:
+        out["tracks_locked"] = locked
     volume = _main_volume(state.get("volume", 1.0))
     if volume != 1.0:
         out["volume"] = volume
@@ -394,6 +407,7 @@ def to_document(state, project_path) -> dict:
                       "cues": state["cues"]},
         "tracks": tracks,
         **({"tracks_off": state["tracks_off"]} if state.get("tracks_off") else {}),
+        **({"tracks_locked": state["tracks_locked"]} if state.get("tracks_locked") else {}),
         "cuts": state["cuts"],
         "seam": state["seam"],
         "style": state["style"],
@@ -456,6 +470,7 @@ def from_document(doc, project_path):
         "cues": subtitles.get("cues") or [],
         "tracks": resolved,
         "tracks_off": doc.get("tracks_off") or [],
+        "tracks_locked": doc.get("tracks_locked") or [],
         "cuts": doc.get("cuts") or {},
         "seam": doc.get("seam") or DEFAULT_SEAM,
         "style": doc.get("style") if doc.get("style") is not None else {},
