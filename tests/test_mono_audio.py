@@ -2,7 +2,7 @@
 """
 剪輯器 E-12i：單聲道的片走多軌輸出不再小聲 3dB。
 
-1. media.audio_channels：單聲道 1、立體聲 2；沒有聲音、讀不到回傳 None。probe_media 帶上 channels。
+1. assemble.audio_channels：單聲道 1、立體聲 2；沒有聲音、讀不到回傳 None。probe_media 帶上 channels。
 2. 指令：單聲道的素材（主軌、疊加帶的聲音、音樂）在轉立體聲之前先 pan 成兩邊一樣大；立體聲、量不到的照舊。
 3. 真的輸出：單聲道的主片、單聲道的配樂，輸出的左右聲道都跟原本一樣大（以前每邊 0.707）；立體聲的照舊。
 """
@@ -17,7 +17,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from subtitle import assemble, media as media_mod  # noqa: E402
+from subtitle import assemble  # noqa: E402
 
 failures = []
 
@@ -72,17 +72,17 @@ else:
         "ultrafast", "-pix_fmt", "yuv420p", p("silent.mp4"))
     run("-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000", "-t", "3", "-ac", "1", p("mono.wav"))
 
-    check("audio_channels：單聲道 1", media_mod.audio_channels(p("mono.mp4")) == 1)
-    check("audio_channels：立體聲 2", media_mod.audio_channels(p("stereo.mp4")) == 2)
-    check("audio_channels：沒有聲音 None", media_mod.audio_channels(p("silent.mp4")) is None)
-    check("audio_channels：檔案不在 None", media_mod.audio_channels(p("沒有這個.mp4")) is None)
+    check("audio_channels：單聲道 1", assemble.audio_channels(p("mono.mp4")) == 1)
+    check("audio_channels：立體聲 2", assemble.audio_channels(p("stereo.mp4")) == 2)
+    check("audio_channels：沒有聲音 None", assemble.audio_channels(p("silent.mp4")) is None)
+    check("audio_channels：檔案不在 None", assemble.audio_channels(p("沒有這個.mp4")) is None)
     check("probe_media 帶上 channels", assemble.probe_media(p("mono.mp4")).get("channels") == 1
           and assemble.probe_media(p("stereo.mp4")).get("channels") == 2
           and "channels" not in assemble.probe_media(p("silent.mp4")))
 
     def channel_rms(path, start=0.5, end=2.5):
         """每個聲道的 RMS（原本是幾聲道就讀幾聲道，不讓 ffmpeg 再混一次）。"""
-        n = media_mod.audio_channels(path)
+        n = assemble.audio_channels(path)
         raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ar", "8000", "-f", "s16le", "pipe:1"],
                              capture_output=True, check=True).stdout
         pcm = array.array("h", raw)

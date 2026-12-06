@@ -42,6 +42,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from typing import Callable, Optional
 
@@ -1129,9 +1130,28 @@ def cut_preview(timeline: dict, keep, transition=None, cues=()) -> dict:
 
 # ===== 真的輸出 ===========================================================
 
+def audio_channels(media_path: str):
+    """
+    第一條聲音有幾個聲道（E-12i：單聲道補成立體聲時兩邊要放原本的大小）。量不到（沒有 ffprobe、沒有聲音、
+    讀不出來）回傳 None。
+    """
+    if not shutil.which("ffprobe"):
+        return None
+    try:
+        completed = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
+             "-of", "csv=p=0", media_path],
+            capture_output=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = (completed.stdout or b"").decode("utf-8", errors="ignore").strip().split("\n")[0].strip(" ,")
+    return int(text) if text.isdigit() and int(text) > 0 else None
+
+
 def probe_media(path: str) -> dict:
     """有沒有畫面、有沒有聲音、畫面尺寸與影格率（給 build_command 與畫布預設值用）。"""
-    from .media import audio_channels, has_audio_stream, has_video_stream, probe_dimensions, probe_fps
+    from .media import has_audio_stream, has_video_stream, probe_dimensions, probe_fps
     if is_image(path):
         width, height = probe_dimensions(path)
         return {"video": True, "audio": False, "width": width, "height": height, "fps": None}

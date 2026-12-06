@@ -88,25 +88,6 @@ def has_audio_stream(media_path: str) -> bool:
         "utf-8", errors="ignore").strip())
 
 
-def audio_channels(media_path: str):
-    """
-    第一條聲音有幾個聲道（E-12i：單聲道補成立體聲時兩邊要放原本的大小）。量不到（沒有 ffprobe、沒有聲音、
-    讀不出來）回傳 None。
-    """
-    if not ffprobe_available():
-        return None
-    try:
-        completed = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
-             "-of", "csv=p=0", media_path],
-            capture_output=True, timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    text = (completed.stdout or b"").decode("utf-8", errors="ignore").strip().split("\n")[0].strip(" ,")
-    return int(text) if text.isdigit() and int(text) > 0 else None
-
-
 def has_video_stream(media_path: str) -> bool:
     """檢查媒體檔是否含影像串流（純音訊檔輸出改走 .m4a／音訊限定濾鏡）。"""
     if not ffprobe_available():
