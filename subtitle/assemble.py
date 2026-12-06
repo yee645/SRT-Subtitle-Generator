@@ -346,7 +346,16 @@ def build_command(timeline: dict, output_path: str, media: dict,
         found = media.get(path) or media.get(os.path.abspath(path)) or {}
         if is_image(path):
             return {"video": True, "audio": False}
-        return {"video": bool(found.get("video", True)), "audio": bool(found.get("audio", False))}
+        return {"video": bool(found.get("video", True)), "audio": bool(found.get("audio", False)),
+                "mono": found.get("channels") == 1}
+
+    def stereo(meta):
+        """
+        轉成立體聲（E-12i）：單聲道兩邊都放原本的大小（ffmpeg 自己補的話每邊只有 0.707，小聲 3dB）；
+        其他的照 aformat 轉。
+        """
+        mono = "pan=stereo|c0=c0|c1=c0," if meta.get("mono") else ""
+        return f"{mono}aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo"
 
     def fit(label_in, label_out, w, h, pts_offset=0.0, adjust=None):
         chain = [f"[{label_in}]"]
@@ -373,8 +382,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
                                     "（只有聲音的請放音樂軌）")
             fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"))
         if meta["audio"]:
-            filters.append(f"[{idx}:a]asetpts=PTS-STARTPTS,aformat=sample_rates={SAMPLE_RATE}:"
-                           f"channel_layouts=stereo,apad,atrim=duration={_fmt(length)}"
+            filters.append(f"[{idx}:a]asetpts=PTS-STARTPTS,{stereo(meta)},apad,atrim=duration={_fmt(length)}"
                            + (f",volume={_fmt(clip['volume'])}" if clip.get("volume", 1.0) != 1.0 else "")
                            + f"[ma{n}]")
         else:
@@ -419,8 +427,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
         video = f"base{n + 1}"
         if item["audio"] and meta["audio"] and not is_image(item["path"]):
             delay = int(round(item["at"] * 1000))
-            filters.append(f"[{idx}:a]asetpts=PTS-STARTPTS,aformat=sample_rates={SAMPLE_RATE}:"
-                           f"channel_layouts=stereo,adelay={delay}|{delay}[oa{n}]")
+            filters.append(f"[{idx}:a]asetpts=PTS-STARTPTS,{stereo(meta)},adelay={delay}|{delay}[oa{n}]")
             extra_audio.append(f"oa{n}")
 
     # ---- 音樂軌 ----
@@ -449,8 +456,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
             # 循環一段（in～out）：先取那一段再重複
             trim = f"atrim=start={_fmt(item['in'])}:end={_fmt(item['out'])},aloop=loop=-1:size=2e9"
         delay = int(round(item["at"] * 1000))
-        filters.append(f"[{idx}:a]{trim},asetpts=PTS-STARTPTS,"
-                       f"aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+        filters.append(f"[{idx}:a]{trim},asetpts=PTS-STARTPTS,{stereo(meta)},"
                        f"atrim=duration={_fmt(length_cap)},volume={_fmt(item['volume'])},"
                        + _music_fades(item, total) + f"adelay={delay}|{delay}[mu{n}]")
         label = f"mu{n}"
@@ -1125,12 +1131,14 @@ def cut_preview(timeline: dict, keep, transition=None, cues=()) -> dict:
 
 def probe_media(path: str) -> dict:
     """有沒有畫面、有沒有聲音、畫面尺寸與影格率（給 build_command 與畫布預設值用）。"""
-    from .media import has_audio_stream, has_video_stream, probe_dimensions, probe_fps
+    from .media import audio_channels, has_audio_stream, has_video_stream, probe_dimensions, probe_fps
     if is_image(path):
         width, height = probe_dimensions(path)
         return {"video": True, "audio": False, "width": width, "height": height, "fps": None}
     video = has_video_stream(path)
     info = {"video": video, "audio": has_audio_stream(path), "width": None, "height": None, "fps": None}
+    if info["audio"]:
+        info["channels"] = audio_channels(path)  # E-12i：單聲道要另外補成立體聲
     if video:
         info["width"], info["height"] = probe_dimensions(path)
         info["fps"] = probe_fps(path)
