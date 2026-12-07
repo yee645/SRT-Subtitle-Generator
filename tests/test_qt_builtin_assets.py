@@ -103,6 +103,15 @@ else:
     check("倒數片：3 秒、1920×1080", ba.build_countdown(specs["countdown-321"], out)
           and abs(assemble.probe_seconds(out) - 3.0) < 0.15
           and (assemble.probe_media(out)["width"], assemble.probe_media(out)["height"]) == (1920, 1080))
+    keep_root = os.path.join(tmp, "keep")
+    one = [specs["countdown-321"]]
+    kept = os.path.join(keep_root, *one[0]["file"].split("/"))
+    os.makedirs(os.path.dirname(kept))
+    with open(kept, "wb") as fh:
+        fh.write(b"already-here")
+    done, failed = ba.build(keep_root, one)
+    with open(kept, "rb") as fh:
+        check("已經有的檔不重畫（算做好了）", fh.read() == b"already-here" and done == one and failed == [])
 
     # ----- 2 -----
     cfg = copy.deepcopy(config.DEFAULT_CONFIG)
