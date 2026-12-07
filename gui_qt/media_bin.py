@@ -121,7 +121,10 @@ class _Probe(QObject):
                     thumb = self._frame(path, seconds)
         except Exception:  # noqa: BLE001 — 抽不到就用圖示，不影響素材本身
             pass
-        self.done.emit(path, thumb, seconds)
+        try:
+            self.done.emit(path, thumb, seconds)
+        except RuntimeError:  # 量好之前視窗已經關了（素材庫跟著刪掉）：結果不用了
+            pass
 
     def _frame(self, path, seconds):
         out = os.path.join(self.folder, f"{abs(hash(path))}.png")

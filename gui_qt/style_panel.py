@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.preset_box import PresetBox, SegmentationBox
-from subtitle import exporter
+from gui_qt.style_templates import TemplateStrip, frame_background
+from subtitle import exporter, styletemplates
 
 FONT_CHOICES = (
     "Microsoft JhengHei", "Microsoft JhengHei UI", "微軟正黑體", "Microsoft YaHei", "PMingLiU", "新細明體",
@@ -141,6 +142,8 @@ class StyleDialog(QDialog):
         self.look_box.setLayout(grid)
         self.segmentation_box = SegmentationBox(player._config)
         self.preset_box = PresetBox(player._config, self.profile, self.apply_profile)
+        self.template_strip = TemplateStrip()  # E-13b1：樣式模板（一鍵套用，套完照樣能微調）
+        self.template_strip.picked.connect(self.apply_template)
         columns = QHBoxLayout()
         columns.addWidget(self.look_box, 3)
         side = QVBoxLayout()
@@ -148,6 +151,7 @@ class StyleDialog(QDialog):
         side.addStretch(1)
         columns.addLayout(side, 2)
         layout = QVBoxLayout(self)
+        layout.addWidget(self.template_strip)
         layout.addWidget(self.preset_box)
         layout.addLayout(columns)
         layout.addWidget(self.note)
@@ -171,6 +175,7 @@ class StyleDialog(QDialog):
         self.reset_btn.clicked.connect(self.reset)
         self.close_btn.clicked.connect(self.close)
         player.styleApplied.connect(self._on_project_style)
+        self.template_strip.set_thumbnails(None, self.current())  # 灰底；reload 時換成影片畫面
         self.fill(self.current())
         self.preset_box.refresh_state()
 
@@ -213,7 +218,8 @@ class StyleDialog(QDialog):
         return exporter.clean_style(out)
 
     def reload(self):
-        """重新打開時：三塊都照這次開啟的設定擺好（不送出）。"""
+        """重新打開時：三塊都照這次開啟的設定擺好（不送出）；模板縮圖換成現在的影片畫面。"""
+        self.refresh_thumbnails()
         self.fill(self.current())
         self.segmentation_box.fill()
         self.preset_box.reload()
@@ -230,6 +236,20 @@ class StyleDialog(QDialog):
         seg.update(profile["segmentation"])
         self.player._config["segmentation"] = seg
         self.segmentation_box.fill(seg)
+
+    def apply_template(self, code):
+        """套用樣式模板（E-13b1）：外觀換成模板的，字型與重點字詞照留；播放器上立刻看得到。回傳新樣式。"""
+        style = styletemplates.apply(self.style(), code)
+        self.fill(style)
+        self._send()
+        return style
+
+    def refresh_thumbnails(self):
+        """模板縮圖用播放頭那一格當底（還沒開影片用灰底）。"""
+        player = self.player
+        seconds = player.player.position() / 1000.0 if getattr(player, "player", None) is not None else 0.0
+        background = frame_background(getattr(player, "media_path", ""), seconds)
+        self.template_strip.set_thumbnails(background, self.current())
 
     def choose_color(self, key):
         """選色（文字／邊框／重點字）；取消就不變。回傳選到的顏色或 None。"""
@@ -283,3 +303,4 @@ class StyleDialog(QDialog):
             self.font_note.setText(f"這台電腦沒有「{family}」：畫面先用替代字型畫，燒錄時也會是替代字型。")
         self.emphasis_edit.setEnabled(style["emphasis_enabled"])
         self.color_buttons["emphasis_color"].setEnabled(style["emphasis_enabled"])
+        self.template_strip.set_current(style)

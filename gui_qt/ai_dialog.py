@@ -21,7 +21,7 @@ INTRO = ("AI 助手幫你找素材、建議標籤（之後還有字幕與剪輯�
 LOCAL_HINT = "建議的模型：" + "、".join(aiassist.LOCAL_SUGGESTIONS) + "（用 Ollama 的話：ollama pull qwen2.5）"
 
 
-class _Job(QObject):
+class AIJob(QObject):
     """背景跑一件事（列模型、測試連線），結果用訊號送回主執行緒。"""
 
     done = Signal(str, object, str)  # 哪一件、結果、錯誤（""＝成功）
@@ -31,11 +31,15 @@ class _Job(QObject):
 
     def _run(self, name, func):
         try:
-            self.done.emit(name, func(), "")
+            result, error = func(), ""
         except aiassist.AIError as exc:
-            self.done.emit(name, None, str(exc))
+            result, error = None, str(exc)
         except Exception as exc:  # noqa: BLE001 — 背景執行緒的錯不能丟著
-            self.done.emit(name, None, aiassist.explain(exc))
+            result, error = None, aiassist.explain(exc)
+        try:
+            self.done.emit(name, result, error)
+        except RuntimeError:  # 等回覆的時候視窗已經關了：結果不用了
+            pass
 
 
 class AIDialog(QDialog):
@@ -51,7 +55,7 @@ class AIDialog(QDialog):
         self.section = aiassist.settings_of(config)
         self.keys = dict(self.section["api_keys"])  # 每家各自的金鑰（換服務商時不會帶過去）
         self.busy = ""
-        self.job = _Job(self)
+        self.job = AIJob(self)
         self.job.done.connect(self._on_done)
 
         intro = QLabel(INTRO)
