@@ -916,9 +916,10 @@ class EditorWindow(MainWindow):
         col.addWidget(p.preview_cut_box)
         seam = QHBoxLayout()
         seam.addWidget(p.seam_combo, 1)
-        seam.addWidget(p.seam_more_btn)
         seam.addWidget(p.seam_spin)
         col.addLayout(seam)
+        p.seam_more_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # 自己一列：面板窄，跟下拉擠會截字
+        col.addWidget(p.seam_more_btn)
         col.addWidget(p.cut_reset_btn)
         # E-10c：審片標記（M 加、Shift+M／Ctrl+Shift+M 跳下一個／上一個、寫備註）
         col.addWidget(_title("審片標記", "sectionTitle"))
