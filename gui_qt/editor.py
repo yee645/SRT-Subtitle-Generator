@@ -253,6 +253,8 @@ FEATURE_MAP = (
      "player_panel.timeline", "timeline"),
     ("時間軸右鍵選單（E-12o 新增：分割、刪除、這一列的鎖定與隱藏／靜音，接工具列與軌道標頭現有的動作）",
      "player_panel.timeline", "timeline"),
+    ("AI 找素材（E-14b1 新增：素材庫搜尋框旁〔AI 找〕；開了 AI 助手才出現，只送那句話，在本機照標籤與名稱排序）",
+     "media_bin.ai_btn", "left:media"),
     ("AI 助手設定（E-14a 新增：檔案選單；不使用／本機開源模型／雲端 Claude、Gemini、OpenAI、自訂，各家金鑰分開記，可測試連線）",
      "player_panel.save_project_btn", "top"),
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
@@ -1422,6 +1424,7 @@ class EditorWindow(MainWindow):
 
     def _save_ai_settings(self, section):
         self.config_data[aiassist.CONFIG_KEY] = section
+        self.media_bin.refresh_ai()  # E-14b1：〔AI 找〕跟著設定出現或藏起來
         self.statusBar().showMessage(aiassist.status_text(section), 8000)
 
     # ---- 把素材收進專案資料夾（E-13a1c）----
@@ -2219,6 +2222,7 @@ class EditorWindow(MainWindow):
         data[key] = bool(on)
         self.config_data[netpolicy.CONFIG_KEY] = data
         self._sync_privacy_actions()
+        self.media_bin.refresh_ai()  # 只限本機開著時雲端 AI 不能用
         self.statusBar().showMessage(netpolicy.status_text(self.config_data))
         return data
 

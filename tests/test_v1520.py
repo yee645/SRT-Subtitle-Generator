@@ -470,6 +470,10 @@ if old_app_src is not None:
         # 水平位置照使用者的）、認得現在正好是哪一個模板；零 GUI 依賴、不 import config（全新檔案，
         # 套完照 exporter.clean_style 整理）。縮圖在 gui_qt/style_templates.py，test_styletemplates.py 驗規則。
         "subtitle/styletemplates.py",
+        # 剪輯器 E-14b1：AI 找素材——一句話送給 AI（只送那句話，標籤也不送：自動標籤是從檔名與資料夾名稱拆的）、
+        # 讀回搜尋詞、在本機照標籤與名稱打分數排序；零 GUI 依賴、不 import config（全新檔案，連線在 aiassist）。
+        # 介面在 gui_qt/media_bin.py 的〔AI 找〕，test_aifind.py 驗規則。
+        "subtitle/aifind.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
