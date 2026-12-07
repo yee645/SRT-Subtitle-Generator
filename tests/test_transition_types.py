@@ -67,6 +67,9 @@ else:
 
     # ----- 1 -----
     check("八種", len(assemble.TRANSITIONS) == 8 and set(assemble.TRANSITION_TIPS) == set(assemble.TRANSITIONS))
+    check("每一種的說明都有寫（不是空的、也不只是名稱）",
+          all(len(assemble.TRANSITION_TIPS[k]) >= 6 and assemble.TRANSITION_TIPS[k] != v[0]
+              for k, v in assemble.TRANSITIONS.items()))
     mids = {}
     for kind in assemble.TRANSITIONS:
         try:

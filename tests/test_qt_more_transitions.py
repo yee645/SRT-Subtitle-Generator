@@ -35,7 +35,7 @@ if PySide6 is None:
 else:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
-    from PySide6.QtWidgets import QApplication  # noqa: E402
+    from PySide6.QtWidgets import QApplication, QToolButton  # noqa: E402
 
     import config  # noqa: E402
     from gui_qt import editor as ed  # noqa: E402
@@ -71,6 +71,8 @@ else:
     check("〔更多轉場〕在屬性面板、緊鄰接縫下拉", ed.region(win, "inspector").isAncestorOf(p.seam_more_btn)
           and p.seam_more_btn.parentWidget() is p.seam_combo.parentWidget())
     names = [a.text() for a in p.seam_menu.actions()]
+    check("按〔更多轉場…〕就跳出這份選單", p.seam_more_btn.menu() is p.seam_menu
+          and p.seam_more_btn.popupMode() == QToolButton.InstantPopup)
     check("列出全部八種", names == [label for label, _f in assemble.TRANSITIONS.values()], str(names))
     check("每一種有說明", all(a.toolTip() and a.toolTip() != a.text() for a in p.seam_menu.actions()))
 
