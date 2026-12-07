@@ -210,7 +210,7 @@ else:
     check("點第二個：兩個都要有", bin_.search_box.text() == "guitar 放鬆" and names() == ["guitar calm"])
     bin_.search_box.setText("")
     check("標籤裡的特殊字元不會壞掉", bin_.apply_tags([bin_.library[0]["id"]], add=["<b>&"]) == 1
-          and "&lt;b&gt;&amp;" in links(), links())
+          and "#&lt;b&gt;&amp;</a>" in links(), links())
 
     # ----- 5 -----
     bin_.set_scope("project")
@@ -228,6 +228,12 @@ else:
     check("已經有：講略過", not added and len(skipped) == 1 and "已經有" in bin_.empty_label.text())
     bin_.set_scope("global")
     check("全域裡看得到", "logo" in names(), str(names()))
+    copy_path = [assetlib.path_of(lib, i) for i in bin_.library if i["name"] == "guitar calm"][0]
+    bin_.set_scope("project")
+    bin_.note_used([copy_path])
+    check("專案裡有全域的複本（有標籤）也不列常用標籤", copy_path in [e["path"] for e in bin_.entries]
+          and bin_.list.count() == 2 and not bin_.tags_label.isVisible())
+    bin_.set_scope("global")
 
     win.toggle_theme()
     wait(30)
