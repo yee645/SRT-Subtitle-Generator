@@ -29,14 +29,14 @@ import threading
 from PySide6.QtCore import QMimeData, QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from subtitle import assemble as assemble_mod
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
-from subtitle import aiassist, aifind, assetlib
+from subtitle import aiassist, aifind, aitags, assetlib
 from subtitle import builtinassets
 from subtitle import mediabin
 
@@ -222,6 +222,60 @@ AI_CONFIRM = ("要用 AI 找素材嗎？\n\n會送出：{what}\n送到：{where}
               "素材的標籤、檔名、路徑與影音檔本身都不送，比對在這台電腦上做。這次開程式只問一次。")
 
 
+AI_TAGS_CONFIRM = ("要請 AI 建議標籤嗎？\n\n會送出：{what}\n送到：{where}\n\n"
+                   "路徑、資料夾、作者、現有標籤與影音檔本身都不送。建議會先列出來，你勾了才加。這次開程式只問一次。")
+
+
+class TagPickDialog(QDialog):
+    """AI 建議的標籤（E-14b2）：每個素材一列，建議的標籤各一個勾選框（預設勾著）；按〔加上勾選的標籤〕才加。"""
+
+    def __init__(self, rows, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("AI 建議的標籤")
+        self.setMinimumWidth(420)
+        self.boxes = {}  # 素材 id → [(標籤, 勾選框)]
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+        intro = QLabel("勾著的會加上去，不要的取消勾選。現有的標籤不會被拿掉。")
+        intro.setWordWrap(True)
+        intro.setProperty("secondary", True)
+        layout.addWidget(intro)
+        for item_id, name, tags in rows:
+            label = QLabel(name)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+            line = QHBoxLayout()
+            line.setSpacing(8)
+            self.boxes[item_id] = []
+            for tag in tags:
+                box = QCheckBox(tag)
+                box.setChecked(True)
+                line.addWidget(box)
+                self.boxes[item_id].append((tag, box))
+            if not tags:
+                none = QLabel("（沒有新的建議）")
+                none.setProperty("secondary", True)
+                line.addWidget(none)
+            line.addStretch(1)
+            layout.addLayout(line)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.cancel_btn = QPushButton("取消")
+        self.ok_btn = QPushButton("加上勾選的標籤")
+        self.ok_btn.setProperty("role", "primary")
+        self.ok_btn.setDefault(True)
+        buttons.addWidget(self.cancel_btn)
+        buttons.addWidget(self.ok_btn)
+        layout.addLayout(buttons)
+        self.cancel_btn.clicked.connect(self.reject)
+        self.ok_btn.clicked.connect(self.accept)
+
+    def picked(self):
+        """{素材 id: [勾著的標籤]}。"""
+        return {item_id: [tag for tag, box in pairs if box.isChecked()] for item_id, pairs in self.boxes.items()}
+
+
 class MediaBin(QWidget):
     """素材庫：〔專案〕〔全域〕切換＋搜尋與分類＋〔匯入素材…〕＋縮圖格＋〔加到播放頭〕〔開成主片〕〔移除〕。"""
 
@@ -247,6 +301,8 @@ class MediaBin(QWidget):
         self.ai_note = ""       # AI 找的結果那一行（或沒成功的原因）
         self.ai_busy = False
         self._ai_agreed = False  # 這次開程式已經答應過送出
+        self._ai_tags_agreed = False  # E-14b2：建議標籤另外問一次（送的東西不一樣）
+        self._ai_tag_items = []
         self.project_btn = QPushButton("專案")
         self.project_btn.setToolTip("只在這個專案用的素材（跟著專案存）")
         self.global_btn = QPushButton("全域")
@@ -767,6 +823,12 @@ class MediaBin(QWidget):
             starred = all(item["star"] for item in self.library if item["id"] in ids)
             menu.addAction("拿掉星號" if starred else "加星號", lambda: self.set_selected_star(not starred))
             menu.addAction("標籤與分類…", self.edit_selected_tags)
+            if aiassist.settings_of(self._config())["mode"] != "off":  # E-14b2：開了 AI 助手才有
+                why = aiassist.blocked_reason(aitags.FEATURE, self._config())
+                action = menu.addAction("AI 建議標籤…", self.ai_suggest_tags)
+                action.setEnabled(not why and not self.ai_busy)
+                action.setToolTip(why or f"把{aitags.what_is_sent(min(len(ids), aitags.MAX_BATCH))}送給 AI，建議列出來勾選才加")
+                menu.setToolTipsVisible(True)
             menu.addSeparator()
             menu.addAction("從全域素材庫刪掉…", self.remove_selected)
         else:
@@ -944,7 +1006,73 @@ class MediaBin(QWidget):
                                                                           client_factory=factory)))
         return True
 
-    def _on_ai_done(self, _name, plan, error):
+    # ----- AI 建議標籤（E-14b2）-----
+    def ai_suggest_tags(self):
+        """
+        全域素材右鍵〔AI 建議標籤…〕：選的素材（最多 MAX_BATCH 個）只送名稱、種類、長度給 AI，
+        建議列出來勾了才加。回傳有沒有送出。
+        """
+        config = self._config()
+        why = aiassist.blocked_reason(aitags.FEATURE, config)
+        ids = set(self.selected_ids())
+        if why or not ids or self.ai_busy:
+            if why:
+                self.note = f"AI 建議標籤不能用：{why}"
+                self._refresh()
+            return False
+        chosen = [item for item in self.library if item["id"] in ids][:aitags.MAX_BATCH]
+        section = aiassist.settings_of(config)
+        if not self._ai_tags_agreed:
+            message = AI_TAGS_CONFIRM.format(what=aitags.what_is_sent(len(chosen)), where=aiassist.destination(section))
+            if not self._confirm_ai(message):
+                return False
+            self._ai_tags_agreed = True
+        conn = aiassist.connection(section)
+        system, user = aitags.build_prompt([aitags.entry_of(item) for item in chosen])
+        factory = ai_dialog.CLIENT_FACTORY
+        self.ai_busy = True
+        self._ai_tag_items = chosen
+        self.note = f"AI 正在想 {len(chosen)} 個素材的標籤…"
+        self._refresh()
+        self.ai_job.start("tags", lambda: aitags.parse_reply(
+            aiassist.ask(conn, system, user, max_tokens=1500, client_factory=factory), len(chosen)))
+        return True
+
+    def _exec_tag_picks(self, dialog):
+        """開勾選視窗（測試換掉）。回傳按了〔加上〕沒有。"""
+        return dialog.exec() == QDialog.Accepted
+
+    def _on_tags_done(self, replies, error):
+        self.ai_busy = False
+        if error or replies is None:
+            self.note = f"AI 建議標籤沒成功：{error or '讀不懂回覆'}"
+            self._refresh()
+            return 0
+        suggested = aitags.suggestions(self._ai_tag_items, replies)
+        if not any(tags for _id, tags in suggested):
+            self.note = "AI 沒有新的標籤可以建議（建議的都已經有了）。"
+            self._refresh()
+            return 0
+        names = {item["id"]: item["name"] for item in self._ai_tag_items}
+        dialog = TagPickDialog([(item_id, names[item_id], tags) for item_id, tags in suggested], self)
+        if not self._exec_tag_picks(dialog):
+            self.note = ""
+            self._refresh()
+            return 0
+        picked = dialog.picked()
+        items, changed = aitags.apply(self.library, picked)
+        count = sum(len(tags) for tags in picked.values())
+        if changed:
+            self._change_library(items, f"加了 {count} 個 AI 建議的標籤。")
+        else:
+            self.note = ""
+            self._refresh()
+        return count if changed else 0
+
+    def _on_ai_done(self, name, plan, error):
+        if name == "tags":
+            self._on_tags_done(plan, error)
+            return
         self.ai_busy = False
         if self.search_box.text() != self.ai_query:  # 等的時候改了字：結果不用了
             self.ai_plan, self.ai_note = None, ""
