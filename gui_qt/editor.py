@@ -211,6 +211,8 @@ FEATURE_MAP = (
     ("剪點種類", "player_panel.cut_combo", "inspector"),
     ("預覽剪後", "player_panel.preview_cut_box", "inspector"),
     ("接縫轉場", "player_panel.seam_combo", "inspector"),
+    ("更多轉場（E-13c1 新增：白場、擦除、左推、右推、圓形展開、柔和擦除，選了加在接縫下拉最後一項）",
+     "player_panel.seam_more_btn", "inspector"),
     ("轉場長度", "player_panel.seam_spin", "inspector"),
     ("還原剪點", "player_panel.cut_reset_btn", "inspector"),
     ("素材屬性：音量、循環、講話時壓低、配樂設定", "player_panel.volume_spin", "inspector"),
@@ -914,6 +916,7 @@ class EditorWindow(MainWindow):
         col.addWidget(p.preview_cut_box)
         seam = QHBoxLayout()
         seam.addWidget(p.seam_combo, 1)
+        seam.addWidget(p.seam_more_btn)
         seam.addWidget(p.seam_spin)
         col.addLayout(seam)
         col.addWidget(p.cut_reset_btn)

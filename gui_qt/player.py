@@ -86,7 +86,7 @@ from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGraphicsItem, QGraphicsRectItem, QGraphicsScene,
     QGraphicsView,
-    QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
+    QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
     QWidget,
 )
 
@@ -429,11 +429,26 @@ class PlayerPanel(QWidget):
         # 接縫轉場（第 8 項第二階段）：剪點剪掉之後，前後兩段怎麼接
         self.seam_combo = QComboBox()
         self.seam_combo.addItem("接縫硬切", "")
-        for key, (label, _ffmpeg) in assemble_mod.TRANSITIONS.items():
-            self.seam_combo.addItem(f"接縫{label}", key)
+        for key in SEAM_QUICK:  # 常用的放下拉；其他的在〔更多轉場〕（選了就加在下拉最後一項）
+            self.seam_combo.addItem(f"接縫{assemble_mod.TRANSITIONS[key][0]}", key)
         self.seam_combo.setToolTip("剪掉一段之後前後怎麼接：硬切（直接接上）、溶接（兩段畫面交疊淡換）、"
-                                   "黑場（淡到黑再淡出）。照剪點輸出、輸出多軌都照這個；"
-                                   "有轉場時片子會再短一點（兩段重疊那幾秒）")
+                                   "黑場（淡到黑再淡出）；白場、擦除、推入、圓形展開等在旁邊的〔更多轉場〕。"
+                                   "照剪點輸出、輸出多軌都照這個；有轉場時片子會再短一點（兩段重疊那幾秒）")
+        # E-13c1：全部轉場的選單（每一種寫它長什麼樣）
+        self.seam_more_btn = QToolButton()
+        self.seam_more_btn.setText("更多轉場")
+        self.seam_more_btn.setToolTip("全部的轉場：溶接、黑場、白場、擦除、左推、右推、圓形展開、柔和擦除")
+        self.seam_more_btn.setPopupMode(QToolButton.InstantPopup)
+        self.seam_menu = QMenu(self.seam_more_btn)
+        self.seam_menu.setToolTipsVisible(True)
+        self.seam_actions = {}
+        for key, (label, _ffmpeg) in assemble_mod.TRANSITIONS.items():
+            action = self.seam_menu.addAction(label)
+            action.setToolTip(assemble_mod.TRANSITION_TIPS[key])
+            action.setCheckable(True)
+            action.triggered.connect(lambda _c=False, k=key: self.set_seam_type(k))
+            self.seam_actions[key] = action
+        self.seam_more_btn.setMenu(self.seam_menu)
         self.seam_spin = QDoubleSpinBox()
         self.seam_spin.setRange(assemble_mod.MIN_TRANSITION, 2.0)
         self.seam_spin.setSingleStep(0.1)
@@ -612,6 +627,7 @@ class PlayerPanel(QWidget):
         cut_row.addWidget(self.gap_spin)
         cut_row.addWidget(self.preview_cut_box)
         cut_row.addWidget(self.seam_combo)
+        cut_row.addWidget(self.seam_more_btn)
         cut_row.addWidget(self.seam_spin)
         cut_row.addWidget(self.cut_reset_btn)
         cut_row.addWidget(self.export_btn)
@@ -902,6 +918,21 @@ class PlayerPanel(QWidget):
         self.player.setPosition(int(round(seconds * 1000)))
         return True
 
+    def set_seam_type(self, kind):
+        """
+        E-13c1：接縫用哪一種轉場（"" 是硬切）。不在下拉裡的（〔更多轉場〕選的）加在下拉最後一項，
+        換別的進階轉場就換掉那一項。回傳有沒有認得。
+        """
+        kind = kind or ""
+        if kind and kind not in assemble_mod.TRANSITIONS:
+            return False
+        if self.seam_combo.findData(kind) < 0:
+            while self.seam_combo.count() > 1 + len(SEAM_QUICK):
+                self.seam_combo.removeItem(self.seam_combo.count() - 1)
+            self.seam_combo.addItem(f"接縫{assemble_mod.TRANSITIONS[kind][0]}", kind)
+        self.seam_combo.setCurrentIndex(self.seam_combo.findData(kind))
+        return True
+
     def seam_transition(self):
         """剪點接縫的轉場 {"type", "duration"}；硬切回傳 None。"""
         kind = self.seam_combo.currentData()
@@ -909,6 +940,8 @@ class PlayerPanel(QWidget):
 
     def _on_seam_changed(self):
         self.seam_spin.setEnabled(bool(self.seam_combo.currentData()))
+        for key, action in self.seam_actions.items():
+            action.setChecked(key == self.seam_combo.currentData())
         self._update_export_button()
         self._refresh_info()
 
@@ -2301,7 +2334,7 @@ class PlayerPanel(QWidget):
         # 專案的轉場可以比選單給的長（最多 assemble.MAX_TRANSITION）：放得下才不會悄悄被改短
         self.seam_spin.setMaximum(max(self.seam_spin.maximum(), seam["duration"]))
         self.seam_spin.setValue(seam["duration"])
-        self.seam_combo.setCurrentIndex(self.seam_combo.findData(seam["type"]))
+        self.set_seam_type(seam["type"])
         self.show_cut_marks(state["cuts"]["source"])
         if state["style"]:
             self._config["subtitle_style"] = dict(state["style"])
@@ -3406,6 +3439,7 @@ SPEC_TIPS = {  # E-11f：輸出規格四個選單的提示
     "audio": "聲音的位元率（AAC）：192k 照以前；256k 音樂多的片子比較好，128k 檔案小",
 }
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
+SEAM_QUICK = ("dissolve", "fadeblack")  # 接縫下拉裡固定的幾種（E-13c1：其他的在〔更多轉場〕）
 
 
 class BasketExporter(QObject):
