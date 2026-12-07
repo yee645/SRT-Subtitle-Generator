@@ -418,6 +418,7 @@ class TimelineView(QGraphicsView):
     dropPreviewChanged = Signal(str)              # 拖曳中的落點預覽換了：一句話說會怎麼放（拖走或放下是 ""）
     trackLockRequested = Signal(str)              # 軌道標頭按了鎖頭（E-12j）：哪一軌
     trackToggleRequested = Signal(str)            # 軌道標頭按了眼睛／喇叭（E-12h）：哪一軌
+    contextMenuRequested = Signal(object, str, str)  # 右鍵（E-12o）：螢幕座標、按在哪一列、選到什麼（"cue"／"track"／"main"／""）
     fadeDragHint = Signal(str)                    # 拖淡入淡出把手（E-12e）：一句話寫現在幾秒（放開或放棄是 ""）
 
     def __init__(self, parent=None, heights=None, inline_notes=True):
@@ -1254,6 +1255,54 @@ class TimelineView(QGraphicsView):
         # 一般滾輪：橫向捲動（時間軸只有橫的方向可捲）
         bar = self.horizontalScrollBar()
         bar.setValue(bar.value() - event.angleDelta().y())
+        event.accept()
+
+    def row_at(self, view_pos):
+        """視窗座標落在哪一列（ROW_ORDER 的名稱）；列與列的縫、列外是 ""。"""
+        y = self.mapToScene(int(view_pos.x()), int(view_pos.y())).y()
+        for name in ROW_ORDER:
+            if self.row_y[name] <= y <= self.row_y[name] + self.row_h[name]:
+                return name
+        return ""
+
+    def pick_at(self, view_pos):
+        """
+        右鍵（E-12o）：選取那裡的素材、字幕或主片段（跟左鍵點一下選的一樣，但播放頭不動：〔分割〕切在播放頭）。
+        回傳選到什麼："track"／"cue"／"main"；空白處 ""，原本的選取不動。
+        """
+        track = self.track_hit(view_pos)
+        if track is not None:
+            if tuple(track) != self.track_selected:
+                self.select_track_item(track[0], track[1], seek=False)
+            else:
+                self.last_pick = "track"
+            return "track"
+        hit = self.cue_hit(view_pos)
+        if hit is not None:
+            if hit[0] != self.selected:
+                self.select_cue(hit[0], seek=False)
+            else:
+                self.last_pick = "cue"
+            return "cue"
+        main = self.main_hit(view_pos)
+        if main is not None:
+            self.select_main_segment(main[0])
+            return "main"
+        return ""
+
+    def _busy(self):
+        """正在拖東西（拖到一半按右鍵不跳選單）。"""
+        return bool(self._main_trim or self._fade_drag or self._track_trim or self._track_drag or self._cut_drag
+                    or self._edge_drag or self._dragging)
+
+    def contextMenuEvent(self, event):  # noqa: N802
+        """右鍵（E-12o）：先選那一塊，再請外面（剪輯器）跳選單。沒有片子或拖到一半不跳。"""
+        if self.duration <= 0 or self._busy():
+            event.ignore()
+            return
+        pos = event.pos()
+        picked = self.pick_at(pos)
+        self.contextMenuRequested.emit(event.globalPos(), self.row_at(pos), picked)
         event.accept()
 
     def mousePressEvent(self, event):  # noqa: N802
