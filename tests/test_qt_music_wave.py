@@ -130,7 +130,8 @@ else:
           (block.rect(), wave.path().boundingRect()))
     kids = block.childItems()
     labels = [c for c in kids if hasattr(c, "text") and callable(c.text)]
-    check("波形在檔名底下（先加的在下面）", labels and kids.index(wave) < kids.index(labels[0]))
+    check("波形在檔名底下（先加的在下面、疊放層級不比檔名高）", labels and kids.index(wave) < kids.index(labels[0])
+          and wave.zValue() <= labels[0].zValue())
     cols = columns()
     loud, quiet = height(cols, 1.1, 1.9), height(cols, 2.1, 4.0)
     full = block.rect().height() - 4
