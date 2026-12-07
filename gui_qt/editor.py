@@ -231,6 +231,7 @@ FEATURE_MAP = (
     ("字幕的開始／結束時間（E-3a；原本只能在時間軸上拖）", "cue_start_spin", "inspector"),
     ("字幕的開始／結束時間（結束）", "cue_end_spin", "inspector"),
     ("字幕樣式（屬性面板的捷徑，同逐句校對那顆）", "cue_style_btn", "inspector"),
+    ("字幕樣式模板（E-13b1 新增：字幕樣式視窗最上面一排縮圖，一鍵套用、套完能微調、可存成習慣設定）", "cue_style_btn", "inspector"),
     ("復原", "player_panel.undo_btn", "timeline"),
     ("重做", "player_panel.redo_btn", "timeline"),
     ("存字幕（E-11b2：從時間軸工具列移進匯出「字幕檔」；存專案就含字幕，Ctrl+S 改存專案）", "player_panel.save_btn", "export"),
