@@ -26,7 +26,7 @@ from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QDialog,
     QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QTextEdit,
-    QAbstractButton, QListWidgetItem, QMenu, QPushButton,
+    QAbstractButton, QListWidgetItem, QMenu, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
@@ -43,6 +43,7 @@ from gui_qt.picture_panel import PictureControls
 from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
 from subtitle import assemble as assemble_mod
+from subtitle import collect as collect_mod
 from subtitle import designtokens, editorguide, netpolicy, plainterms
 from subtitle import playhead
 from updater import APP_VERSION
@@ -82,6 +83,7 @@ MENUS = (
     ("檔案", (("開啟影片…", "player_panel.open_btn", ""), ("載入字幕…", "player_panel.subs_btn", ""),
               ("匯入素材…", "media_bin.import_btn", ""), None,
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
+              ("把素材收進專案資料夾…", "@collect_assets", ""),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
               ("匯出…", "export_button", "Ctrl+E"), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
               ("審片標記匯出 EDL…", "marker_list.edl_btn", ""), ("審片標記複製成 YouTube 章節", "marker_list.chapters_btn", ""),
@@ -247,6 +249,8 @@ FEATURE_MAP = (
      "player_panel.timeline", "timeline"),
     ("時間軸右鍵選單（E-12o 新增：分割、刪除、這一列的鎖定與隱藏／靜音，接工具列與軌道標頭現有的動作）",
      "player_panel.timeline", "timeline"),
+    ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
+     "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
@@ -1397,6 +1401,62 @@ class EditorWindow(MainWindow):
 
     def _exec_menu(self, menu, global_pos):
         menu.exec(global_pos)
+
+    # ---- 把素材收進專案資料夾（E-13a1c）----
+    def _confirm_collect(self, text):
+        """問一聲（測試換掉）。"""
+        box = QMessageBox(QMessageBox.Question, "把素材收進專案資料夾", text, parent=self)
+        go = box.addButton("複製並存專案", QMessageBox.AcceptRole)
+        box.addButton("取消", QMessageBox.RejectRole)
+        box.setDefaultButton(go)
+        box.exec()
+        return box.clickedButton() is go
+
+    def collect_assets(self):
+        """
+        檔案 →〔把素材收進專案資料夾…〕：專案用到的檔案複製到專案檔旁邊的「素材」資料夾、專案改指那一份並存檔。
+        先列出要複製幾個、多大。回傳 {"copied", "failed", "missing"}；沒做（沒專案、不要、沒東西要搬）回傳 None。
+        """
+        p = self.player_panel
+        if not p.media_path:
+            self.statusBar().showMessage("先開影片、存成專案，才能把素材收進專案資料夾", 5000)
+            return None
+        if not p.project_path:
+            self.statusBar().showMessage("先存專案（Ctrl+S）：素材會收進專案檔旁邊的「素材」資料夾", 5000)
+            return None
+        if p.exporter.busy or p.track_exporter.busy:
+            self.statusBar().showMessage("正在輸出，先不搬素材", 5000)
+            return None
+        state = p.project_state()
+        planned = collect_mod.plan(state, p.project_path)
+        lost = "".join(f"\n・{where}：{os.path.basename(path)}" for where, path in planned["missing"][:5])
+        lost_note = f"\n\n找不到、不會搬的：{lost}" if lost else ""
+        if not planned["copy"]:
+            self.statusBar().showMessage("素材都已經在專案資料夾裡了" + ("（有幾個找不到）" if lost else ""), 5000)
+            return None
+        folder = os.path.join(os.path.dirname(p.project_path), collect_mod.FOLDER)
+        names = "、".join(os.path.basename(i["src"]) for i in planned["copy"][:4])
+        more = f" 等 {len(planned['copy'])} 個" if len(planned["copy"]) > 4 else ""
+        text = (f"要把 {len(planned['copy'])} 個檔案（共 {collect_mod.size_label(collect_mod.total_size(planned))}）"
+                f"複製到\n{folder}\n\n{names}{more}\n\n原本的檔案不動；專案改用複製過去的那一份並存檔，"
+                f"整個專案資料夾搬到別台電腦也打得開。{lost_note}")
+        if not self._confirm_collect(text):
+            return None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            mapping, failed = collect_mod.copy_files(planned)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if mapping:
+            path = p.project_path
+            p.apply_project(collect_mod.retarget(state, mapping))
+            p.project_path = path
+            p.save_project(path)
+        note = f"收好了：複製 {len(mapping)} 個檔案到「{collect_mod.FOLDER}」資料夾，專案已存"
+        if failed:
+            note += f"；{len(failed)} 個沒複製成功（{os.path.basename(failed[0][0])}：{failed[0][1]}），照舊用原檔"
+        self.statusBar().showMessage(note, 8000)
+        return {"copied": len(mapping), "failed": failed, "missing": planned["missing"]}
 
     def copy_selection(self):
         """Ctrl+C（E-12p）：複製選取的疊加或音樂。回傳哪一軌；不能複製回傳 ""，狀態列講原因。"""

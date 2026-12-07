@@ -353,3 +353,78 @@ def search_paths(paths, text="", kind=""):
         if all(word in name for word in words):
             out.append(path)
     return out
+
+
+# ---- 標籤、分類、星號（E-13a1b）-------------------------------------------------------------------------
+
+def split_tags(text):
+    """使用者打的標籤（逗號、頓號、空白隔開）→ 清單（去重、去空白）。"""
+    return _clean_tags(re.split(r"[\s,，、]+", str(text or "")))
+
+
+def edit_tags(items, ids, add=(), remove=()):
+    """
+    這幾筆加上 add、拿掉 remove 的標籤（拿掉不分大小寫；不改傳進來的清單）。回傳 (新的清單, 改到幾筆)。
+    """
+    ids, add = set(ids), _clean_tags(add)
+    gone = {str(t).strip().lower() for t in remove}
+    out, changed = [], 0
+    for item in items:
+        item = copy.deepcopy(item)
+        if item["id"] in ids:
+            tags = _clean_tags([t for t in item["tags"] if t.lower() not in gone] + add)
+            if tags != item["tags"]:
+                item["tags"] = tags
+                changed += 1
+        out.append(item)
+    return out, changed
+
+
+def category_code(text):
+    """使用者選的或打的分類 → 代號：內建分類的名稱換回代號（「音樂」→ music），其他的就是名稱本身。"""
+    text = str(text or "").strip()
+    names = {name: code for code, name in CATEGORIES}
+    return names.get(text, text)
+
+
+def set_category(items, ids, text):
+    """這幾筆換分類（內建或自己加的；空的不換）。只改索引，檔案不搬。回傳 (新的清單, 改到幾筆)。"""
+    code, ids = category_code(text), set(ids)
+    out, changed = [], 0
+    for item in items:
+        item = copy.deepcopy(item)
+        if code and item["id"] in ids and item["category"] != code:
+            item["category"] = code
+            changed += 1
+        out.append(item)
+    return out, changed
+
+
+def set_star(items, ids, on):
+    """這幾筆加星號（on=True）或拿掉。回傳新的清單。"""
+    ids = set(ids)
+    return [dict(copy.deepcopy(item), star=bool(on)) if item["id"] in ids else copy.deepcopy(item)
+            for item in items]
+
+
+def tag_counts(items):
+    """每個標籤用在幾筆：[(標籤, 筆數)]，多的在前、一樣多照第一次出現的順序。大小寫不同算同一個。"""
+    counts, first = {}, {}
+    for item in items:
+        for tag in item.get("tags", ()):
+            key = tag.lower()
+            first.setdefault(key, (len(first), tag))
+            counts[key] = counts.get(key, 0) + 1
+    order = sorted(counts, key=lambda k: (-counts[k], first[k][0]))
+    return [(first[k][1], counts[k]) for k in order]
+
+
+def shared_tags(items, ids):
+    """選的這幾筆的標籤：(每一筆都有的, 只有部分有的)，照 tag_counts 的順序。"""
+    chosen = [item for item in items if item["id"] in set(ids)]
+    if not chosen:
+        return [], []
+    every, some = [], []
+    for tag, count in tag_counts(chosen):
+        (every if count == len(chosen) else some).append(tag)
+    return every, some

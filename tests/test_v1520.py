@@ -453,6 +453,10 @@ if old_app_src is not None:
         # 自動標籤、搜尋與篩選、排序、刪除複本；資料與純計算＋檔案複製，零 GUI 依賴、不 import config
         # （全新檔案，素材庫資料夾的位置由外面傳進來）。介面在 gui_qt/media_bin.py，test_assetlib.py 驗規則。
         "subtitle/assetlib.py",
+        # 剪輯器 E-13a1c：把素材收進專案資料夾——列出專案用到的檔案、複製計畫（已在專案資料夾裡的不複製、
+        # 同名加編號、不覆蓋）、複製、專案路徑換成新的那一份；零 GUI 依賴、不 import config（全新檔案，
+        # 專案檔的位置由外面傳進來）。介面在 gui_qt/editor.py 的〔檔案〕選單，test_collect.py 驗規則。
+        "subtitle/collect.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
