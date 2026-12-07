@@ -238,6 +238,7 @@ FEATURE_MAP = (
     ("時間軸縮放（拉遠、拉近、整支）", "player_panel.fit_btn", "timeline"),
     ("時間軸（字幕、波形、縮圖、剪點、素材軌）", "player_panel.timeline", "timeline"),
     ("音樂塊上的波形（E-12k 新增：照進點、循環、音量；四頁籤的時間軸也有）", "player_panel.timeline", "timeline"),
+    ("疊加塊上的縮圖（E-12n 新增：圖片每格同一張、影片照進點取畫面；四頁籤的時間軸也有）", "player_panel.timeline", "timeline"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),

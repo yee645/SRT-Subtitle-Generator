@@ -69,11 +69,13 @@ import threading
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import (QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsPathItem, QGraphicsRectItem,
+from PySide6.QtWidgets import (QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsPathItem,
+                               QGraphicsPixmapItem, QGraphicsRectItem,
                                QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QToolTip, QWidget)
 
 from gui_qt import icons
 from subtitle import assemble as assemble_mod
+from subtitle import cliptiles
 from subtitle import clipwave
 from subtitle import cueedit
 from subtitle import cutmarks as cutmarks_mod
@@ -258,6 +260,7 @@ def _palette_colors(view):
         "music": t["track.audio"],
         "track_text": t["track.text"],
         "lock_hatch": alpha(t["track.text"], 110),  # E-12j：鎖住的軌上的斜線
+        "overlay_label_bg": alpha(t["track.overlay"], 215),  # E-12n：疊加塊鋪了縮圖時，檔名底下墊一塊（看得清楚）
         "music_wave": alpha(t["track.text"], 130),  # E-12k：音樂塊上的波形（塊上的字色、半透明，檔名疊在上面看得清楚）
         # 疊加畫面的淡入淡出（E-12d）：塊的頭尾畫斜角，斜線上面「還透明」的那塊蓋上軌道底色，斜線用塊上的字色
         "fade": alpha(t["bg.raised"], 170),
@@ -491,6 +494,10 @@ class TimelineView(QGraphicsView):
         self.tracks_locked = set()  # 鎖住的軌（E-12j）：不能拖、修、拖淡入淡出把手
         # 音樂塊上的波形（E-12k）：音樂檔 → 峰值表（抽不到是 None，不再抽）；背景抽、抽好重畫音樂軌
         self.music_peaks = {}
+        # 疊加塊上的縮圖（E-12n）：影片 → 縮圖條（抽不到是 None，不再抽）；背景抽、抽好重畫疊加軌
+        self.overlay_strips = {}
+        self.overlay_thumb_loader = OverlayThumbLoader(self)
+        self.overlay_thumb_loader.ready.connect(self._on_overlay_strip)
         self.main_muted = False  # E-12l：主片靜音（「聲音」列的波形淡掉；播放器那邊決定）
         self.music_wave_loader = MusicWaveLoader(self)
         self.music_wave_loader.ready.connect(self._on_music_peaks)
@@ -1774,6 +1781,75 @@ class TimelineView(QGraphicsView):
             if str(data.get("path", "")) == path and index < len(self.track_items["music"]):
                 self._refresh_track("music", index)
 
+    def _on_overlay_strip(self, path, strip):
+        """背景抽好一支疊加影片的縮圖條（E-12n）：記下來，用到這支的疊加塊重畫。"""
+        self.overlay_strips[path] = strip
+        if not hasattr(self, "track_items") or self._track_drag or self._track_trim or self._fade_drag:
+            return  # 拖曳中不整條重建（放開時會重畫）
+        for index, data in enumerate(self.tracks["overlays"]):
+            if str(data.get("path", "")) == path and index < len(self.track_items["overlays"]):
+                self._refresh_track("overlays", index)
+
+    def overlay_thumb_items(self, index):
+        """第幾段疊加塊上鋪的縮圖（給測試用）：QGraphicsPixmapItem 的清單，照左到右。"""
+        items = [c for c in self.track_items["overlays"][index].childItems() if c.data(0) == "thumb"]
+        return sorted(items, key=lambda c: c.pos().x())
+
+    def _overlay_pixmap(self, path, height):
+        """疊加用的一張圖縮到 height 高（快取；讀不到是空的 QPixmap）。"""
+        key = ("overlay", path, int(height))
+        pixmap = self._pixmaps.get(key)
+        if pixmap is None:
+            source = self._pixmaps.get(path)
+            if source is None:
+                source = QPixmap(path)
+                if assemble_mod.is_image(path) and not source.isNull() and source.height() > THUMB_H * 2:
+                    source = source.scaledToHeight(THUMB_H * 2, Qt.SmoothTransformation)  # 大圖不整張留在記憶體
+                self._pixmaps[path] = source
+            pixmap = source.scaledToHeight(int(height), Qt.SmoothTransformation) if not source.isNull() else source
+            self._pixmaps[key] = pixmap
+        return pixmap
+
+    def _draw_overlay_thumbs(self, item, rect, data, start, end):
+        """
+        疊加塊上鋪縮圖（E-12n，照剪映的畫中畫塊）：圖片每格同一張；影片照進點取那幾秒的畫面
+        （`subtitle/cliptiles.py`；縮圖條共用 `subtitle/filmstrip.py` 與快取）。還沒抽好先請背景去抽，抽好再重畫。
+        回傳有沒有鋪（有鋪的話檔名要墊底色）。
+        """
+        path = str(data.get("path", ""))
+        height = max(int(rect.height()), 1)
+        if not path or rect.width() < 4:
+            return False
+        if assemble_mod.is_image(path):
+            strip = None
+            first = self._overlay_pixmap(path, height)
+        else:
+            if path not in self.overlay_strips:
+                self.overlay_strips[path] = OVERLAY_STRIP_PENDING
+                self.overlay_thumb_loader.load(path)
+                return False
+            strip = self.overlay_strips[path]
+            if strip is None or strip is OVERLAY_STRIP_PENDING or not strip.frames:
+                return False
+            first = self._overlay_pixmap(strip.frames[0][1], height)
+        if first.isNull() or not first.height():
+            return False
+        pps = self.px_per_sec
+        tile = first.width() / pps
+        drawn = False
+        for left, _right, source in cliptiles.tiles(data, start, end, tile):
+            pixmap = first if strip is None else self._overlay_pixmap(strip.nearest(source)[1], height)
+            if pixmap.isNull():
+                continue
+            thumb = QGraphicsPixmapItem(pixmap, item)
+            thumb.setPos(left * pps, rect.top())
+            thumb.setData(0, "thumb")
+            thumb.setData(1, source)
+            drawn = True
+        if drawn:
+            item.setFlag(QGraphicsItem.ItemClipsChildrenToShape, True)  # 最後一格截在塊尾
+        return drawn
+
     def music_wave_path(self, index):
         """第幾段音樂塊上畫的波形（給測試用）：QGraphicsPathItem；還沒抽好、抽不到是 None。"""
         for child in self.track_items["music"][index].childItems():
@@ -1859,8 +1935,11 @@ class TimelineView(QGraphicsView):
                + "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除"
                + "\n選取後拖上緣的小圓點改頭尾的淡化秒數")
         item.setToolTip(tip)
+        thumbs = False
         if kind == "music":  # E-12k：波形畫在最底下（斜角、斜線、檔名都疊在它上面）
             self._draw_music_wave(item, rect, data, start, end)
+        else:  # E-12n：疊加塊鋪縮圖（也在最底下）
+            thumbs = self._draw_overlay_thumbs(item, rect, data, start, end)
         # 頭尾的斜角：疊加（E-12d）、音樂（E-12f）都畫；鎖住的軌不畫把手（E-12j）
         self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
                          handles=self.track_selected == (kind, index) and kind not in self.tracks_locked)
@@ -1872,8 +1951,14 @@ class TimelineView(QGraphicsView):
         if rect.width() > 24:
             font = QFont(self.font())
             font.setPixelSize(11)
-            label = QGraphicsSimpleTextItem(elide(name + (f"（{'、'.join(marks)}）" if marks else ""), font,
-                                                  rect.width() - 8), item)
+            text = elide(name + (f"（{'、'.join(marks)}）" if marks else ""), font, rect.width() - 8)
+            if thumbs:  # E-12n：鋪了縮圖，檔名底下墊一塊塊的顏色（縮圖上的字看不清楚）
+                plate = QGraphicsRectItem(rect.left() + 2, rect.top() + (rect.height() - 13) / 2 - 1,
+                                          min(QFontMetrics(font).horizontalAdvance(text) + 4, rect.width() - 4), 15, item)
+                plate.setBrush(QBrush(self.colors["overlay_label_bg"]))
+                plate.setPen(QPen(Qt.NoPen))
+                plate.setData(0, "label_bg")
+            label = QGraphicsSimpleTextItem(text, item)
             label.setFont(font)
             label.setBrush(QBrush(self.colors["track_text"]))
             label.setPos(rect.left() + 4, rect.top() + (rect.height() - 13) / 2)
@@ -2098,6 +2183,36 @@ class TrackHeader(QWidget):
                                   int(lock.width()), self.devicePixelRatioF())
                 painter.drawPixmap(lock.topLeft(), pm)
         painter.end()
+
+
+OVERLAY_STRIP_PENDING = object()  # 疊加影片的縮圖條還在背景抽（E-12n）
+
+
+class OverlayThumbLoader(QObject):
+    """
+    背景抽疊加影片的縮圖條（E-12n）：一支一條執行緒，共用 `subtitle/filmstrip.load_filmstrip` 與快取
+    （跟主片的縮圖同一個資料夾）。抽到回傳 Filmstrip，抽不到（沒有 ffmpeg、不是影片）回傳 None。
+    """
+
+    ready = Signal(str, object)  # 影片路徑、Filmstrip 或 None
+
+    def load(self, path):
+        threading.Thread(target=self._run, args=(path,), daemon=True).start()
+
+    def _run(self, path):
+        strip = None
+        if shutil.which("ffmpeg"):
+            try:
+                root = CACHE_ROOT
+                cache = os.path.join(root, filmstrip_mod.CACHE_DIR) if root else filmstrip_mod.CACHE_DIR
+                strip = filmstrip_mod.load_filmstrip(path, height=THUMB_H * 2, cache_dir=cache)
+            except (filmstrip_mod.FilmstripError, OSError):
+                strip = None
+        try:
+            self.ready.emit(path, strip)
+        except RuntimeError as exc:  # 視窗已經關了才抽完
+            if "has been deleted" not in str(exc):
+                raise
 
 
 MUSIC_WAVE_PENDING = object()  # 音樂檔的峰值還在背景抽（E-12k）
