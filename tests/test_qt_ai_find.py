@@ -172,7 +172,8 @@ else:
     check("分類篩選照樣有效", names() == [] or all(n in ("glass break",) for n in names()), str(names()))
     bin_.category_box.setCurrentIndex(0)
     bin_.search_box.setText("玻璃")
-    check("改了字：回到一般搜尋", names() == ["glass break"] and "AI 找" not in bin_.empty_label.text())
+    check("改了字：回到一般搜尋、AI 的結果清掉", names() == ["glass break"] and "AI 找" not in bin_.empty_label.text()
+          and bin_.ai_plan is None and bin_.ai_note == "")
     reply["text"] = '好的 {"words": ["玻璃", "破碎"], "kind": "audio"}'
     QTest.keyClick(bin_.search_box, Qt.Key_Return)
     check("按 Enter 也是 AI 找、不再問", wait_until(lambda: not bin_.ai_busy) and len(sent) == 2 and len(asked) == 2)

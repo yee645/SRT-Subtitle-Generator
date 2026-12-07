@@ -53,6 +53,8 @@ check("送出前寫明送什麼（只有那句話）", "只有" in aifind.what_i
 plan = aifind.parse_plan('好的：\n```json\n{"words": ["鋼琴", "Piano", "鋼琴", "輕快"], "kind": "audio", "length": "zzz"}\n```')
 check("包起來也讀得到、去重、小寫", plan["words"] == ["鋼琴", "piano", "輕快"], str(plan))
 check("種類認得、長度不認得當空的", plan["kind"] == "audio" and plan["length"] == "")
+check("種類不認得當空的", aifind.parse_plan('{"words": ["a"], "kind": "music", "length": "long"}')["kind"] == ""
+      and aifind.parse_plan('{"words": ["a"], "kind": "music", "length": "long"}')["length"] == "long")
 for bad in ("沒有 JSON", '{"words": []}', '{"words": "鋼琴"}', '[1,2]', '{"words": [1, 2]}', "{壞掉"):
     try:
         aifind.parse_plan(bad)
