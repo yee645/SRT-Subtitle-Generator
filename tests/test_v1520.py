@@ -441,6 +441,10 @@ if old_app_src is not None:
         # 純計算、零 GUI 依賴、不 import config（全新檔案，峰值表沿用 subtitle/waveform.py）。
         # 畫在 gui_qt/timeline.py 的音樂塊上，test_clipwave.py 驗規則。
         "subtitle/clipwave.py",
+        # 剪輯器 E-12n：時間軸上疊加塊的縮圖——從塊的開頭一格一格鋪、最後一格截在塊尾、每格對到素材的第幾秒
+        # （影片照 at、in；圖片每格同一張）、格數上限；純計算、零 GUI 依賴、不 import config（全新檔案）。
+        # 畫在 gui_qt/timeline.py 的疊加塊上（縮圖條沿用 subtitle/filmstrip.py），test_cliptiles.py 驗規則。
+        "subtitle/cliptiles.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
