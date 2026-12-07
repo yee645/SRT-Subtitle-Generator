@@ -202,6 +202,9 @@ else:
     check("沒開主片：〔加到播放頭〕不能按", not bin_.add_btn.isEnabled())
     select(lib_path("intro clip"))
     check("全域素材也能看素材、開成主片", bin_.preview_btn.isEnabled() and bin_.main_btn.isEnabled())
+    bin_._on_timeline_drop([lib_path("ding 鈴聲")], "music", 0.0)
+    check("沒開主片：拖到時間軸放不上去，不記", lib_path("ding 鈴聲") not in [e["path"] for e in bin_.entries]
+          and disk_index()["ding 鈴聲"]["used"] == "")
     p._maybe_drop_project = lambda: True
     bin_.set_scope("project")
     select(main)
