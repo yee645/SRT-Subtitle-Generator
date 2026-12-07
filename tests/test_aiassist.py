@@ -61,6 +61,8 @@ check("本機網址不是這台電腦", "這台電腦" in ai.validate(local(loca
 check("網址格式不對", "http" in ai.validate(local(local_url="ftp://localhost/")) and "帳號密碼" in ai.validate(
     local(local_url="http://u:p@localhost:1/v1")))
 check("雲端合格", ai.validate(cloud()) == "")
+check("官方服務的網址固定（設定檔被改過也一樣）", ai.connection(cloud(cloud_url="https://evil.example/v1"))["base_url"]
+      == "https://api.anthropic.com")
 check("狀態列：不使用", ai.status_text(ai.normalize({})) == "AI 助手：不使用")
 check("狀態列：雲端講服務商與模型", "Claude" in ai.status_text(cloud()) and cloud()["cloud_model"] in ai.status_text(cloud()))
 check("狀態列：不合格講原因", "還不能用" in ai.status_text(local(local_model="")) and "偵測本機服務" in ai.status_text(local(local_model="")))

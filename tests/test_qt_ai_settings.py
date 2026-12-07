@@ -198,7 +198,7 @@ else:
     check("再打開：照存的", dlg3.mode_buttons["cloud"].isChecked() and dlg3.api_key.text() == "sk-ant-1"
           and not dlg3.feature_boxes["edit"].isChecked())
     dlg3.mode_buttons["off"].setChecked(True)
-    dlg3.reject()
+    dlg3.cancel_btn.click()
     check("取消：不動", win.config_data[aiassist.CONFIG_KEY]["mode"] == "cloud")
 
     # ----- 6 -----

@@ -93,12 +93,12 @@ def settings_of(config):
 
 
 def base_url(section):
-    """這個設定實際要連的網址：本機用 local_url；雲端照服務商（自訂服務、或使用者改過網址的用 cloud_url）。"""
+    """這個設定實際要連的網址：本機用 local_url；雲端官方服務一律用官方網址（設定檔被改過也一樣），只有自訂服務用 cloud_url。"""
     if section["mode"] == "local":
         return section["local_url"]
     if section["mode"] == "cloud":
         info = PROVIDER[section["provider"]]
-        return section["cloud_url"] or info["url"]
+        return info["url"] or section["cloud_url"]
     return ""
 
 
