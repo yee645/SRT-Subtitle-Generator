@@ -449,6 +449,10 @@ if old_app_src is not None:
         # 純計算、零 GUI 依賴、不 import config（全新檔案，截尾沿用 subtitle/assemble.py 的 trim_item）。
         # 接在 gui_qt/player.py 的 paste_track，test_trackpaste.py 驗規則。
         "subtitle/trackpaste.py",
+        # 剪輯器 E-13a1a：全域素材庫——索引（壞檔改名留著）、匯入時複製進素材庫資料夾、照種類與長度猜分類、
+        # 自動標籤、搜尋與篩選、排序、刪除複本；資料與純計算＋檔案複製，零 GUI 依賴、不 import config
+        # （全新檔案，素材庫資料夾的位置由外面傳進來）。介面在 gui_qt/media_bin.py，test_assetlib.py 驗規則。
+        "subtitle/assetlib.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
