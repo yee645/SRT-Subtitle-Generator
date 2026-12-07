@@ -2,7 +2,7 @@
 """
 剪輯器 E-12n：時間軸上的疊加塊鋪縮圖（照剪映的畫中畫塊）。
 
-1. 圖片：馬上鋪滿整塊、每格同一張、格子跟塊一樣高、從塊的開頭鋪起、最後一格截在塊尾；看得到那張圖的顏色；
+1. 圖片：馬上鋪滿整塊、每格同一張、從塊的開頭鋪起、最後一格截在塊尾、底下留一條塊的顏色；看得到那張圖的顏色；
    檔名底下墊一塊（塊的顏色）、在縮圖上面。
 2. 影片：背景抽好縮圖條後鋪上；照進點取那幾秒的畫面（進點 1 秒：前段綠、後段藍）；改進點跟著換；同一支只抽一次。
 3. 抽不到（不是影片）：不鋪、不墊、不當掉、不再抽。
@@ -112,10 +112,10 @@ else:
     def block(index):
         return tv.track_items["overlays"][index]
 
-    def pixel(index, seconds):
-        """疊加塊上第 seconds 秒、靠塊底下那一點的顏色（避開中間的檔名）。"""
+    def pixel(index, seconds, dy=3):
+        """疊加塊上第 seconds 秒的顏色（dy：離塊上緣幾像素；預設 3＝縮圖上、避開中間的檔名）。"""
         rect = block(index).rect()
-        view_pt = tv.mapFromScene(QPointF(seconds * pps, rect.bottom() - 3))
+        view_pt = tv.mapFromScene(QPointF(seconds * pps, rect.top() + dy))
         image = tv.viewport().grab().toImage()
         ratio = image.devicePixelRatio()
         c = image.pixelColor(int(view_pt.x() * ratio), int(view_pt.y() * ratio))
@@ -135,8 +135,10 @@ else:
     thumbs = tv.overlay_thumb_items(0)
     rect = block(0).rect()
     check("圖片：馬上鋪縮圖", len(thumbs) >= 2, len(thumbs))
-    check("從塊的開頭鋪起、格子跟塊一樣高、一格接一格",
-          abs(thumbs[0].pos().x() - rect.left()) < 0.5 and all(abs(t.pixmap().height() - rect.height()) <= 1 for t in thumbs)
+    band = tl.OVERLAY_BAND_PX
+    check("從塊的開頭鋪起、格子從塊的上緣到底下那一條、一格接一格",
+          abs(thumbs[0].pos().x() - rect.left()) < 0.5 and all(abs(t.pos().y() - rect.top()) < 0.5 for t in thumbs)
+          and all(abs(t.pixmap().height() - (rect.height() - band)) <= 1 for t in thumbs)
           and all(abs(thumbs[i].pos().x() + thumbs[i].pixmap().width() - thumbs[i + 1].pos().x()) < 1.0
                   for i in range(len(thumbs) - 1)), [(t.pos().x(), t.pixmap().width()) for t in thumbs][:4])
     check("最後一格在塊裡開始、蓋到塊尾、超出的截掉", thumbs[-1].pos().x() < rect.right()
@@ -145,6 +147,10 @@ else:
     check("每格同一張（圖片）", all(t.data(1) == 0.0 for t in thumbs))
     px = pixel(0, 1.0)
     check("看得到那張圖的顏色（黃）", px[0] > 200 and px[1] > 200 and px[2] < 80, px)
+    ov = tv.colors["overlays"]
+    bottom = pixel(0, 1.0, dy=rect.height() - 2)
+    check("底下留一條塊的顏色（一眼看得出是疊加）", band >= 3
+          and sum(abs(a - b) for a, b in zip(bottom, (ov.red(), ov.green(), ov.blue()))) < 30, (bottom, ov.name()))
     plates, labels, kids = plate(0)
     check("檔名底下墊一塊、在縮圖上面、檔名在它上面", len(plates) == 1 and labels
           and kids.index(thumbs[-1]) < kids.index(plates[0]) < kids.index(labels[0]))

@@ -1817,7 +1817,8 @@ class TimelineView(QGraphicsView):
         回傳有沒有鋪（有鋪的話檔名要墊底色）。
         """
         path = str(data.get("path", ""))
-        height = max(int(rect.height()), 1)
+        # 底下留一條塊的顏色（OVERLAY_BAND_PX）：鋪了縮圖也一眼看得出是疊加（跟音樂、字幕分得開）
+        height = max(int(rect.height() - OVERLAY_BAND_PX), 1)
         if not path or rect.width() < 4:
             return False
         if assemble_mod.is_image(path):
@@ -2186,6 +2187,7 @@ class TrackHeader(QWidget):
 
 
 OVERLAY_STRIP_PENDING = object()  # 疊加影片的縮圖條還在背景抽（E-12n）
+OVERLAY_BAND_PX = 5  # 疊加塊鋪縮圖時，底下留給塊的顏色的那一條有多高（E-12n）
 
 
 class OverlayThumbLoader(QObject):
