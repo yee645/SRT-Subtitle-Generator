@@ -6,7 +6,13 @@
 晚到的結果照路徑對回去，素材已經拿掉的丟掉）。放上時間軸照舊走 `PlayerPanel.add_track`（讀不出來就講、不放）。
 清單跟著專案存（E-8a）：增減時寫進 `PlayerPanel.bin_paths`，存專案時一起記；開專案時照專案的清單重排
 （`PlayerPanel.binRestored`），找不到的檔案不放進來（開專案的訊息會列出來）。
+
+E-13a1a：上面多〔專案〕〔全域〕切換、搜尋框與分類下拉。〔專案〕是上面說的這份；〔全域〕是每個專案都看得到的
+全域素材庫（`subtitle/assetlib.py`，資料夾在設定檔旁邊的「素材庫」，測試換 `LIBRARY_ROOT`）：〔匯入素材…〕複製
+一份進素材庫、〔移除〕刪掉那份複本（先問）。全域素材一樣能拖到時間軸、加到播放頭、看素材、開成主片；
+放上時間軸或接到主片的，自動記進這個專案的素材庫並更新「最後使用」。
 """
+import datetime
 import os
 import subprocess
 import tempfile
@@ -15,17 +21,59 @@ import threading
 from PySide6.QtCore import QMimeData, QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QButtonGroup, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from subtitle import assemble as assemble_mod
+from subtitle import assetlib
 from subtitle import mediabin
 
 THUMB_SIZE = QSize(112, 63)  # 16:9
 EMPTY_TEXT = "匯入影片、圖片、聲音之後排在這裡：拖到下面的時間軸上，或選好按〔加到播放頭〕。"
 KIND_ICONS = {"video": "film", "image": "image", "audio": "music"}
+GLOBAL_EMPTY_TEXT = ("全域素材庫是空的：按〔匯入素材…〕把常用的音樂、音效、圖片、片頭複製一份進來，"
+                     "之後每個專案都能用。")
+NO_MATCH_TEXT = "沒有符合的素材：換個字或分類試試。"
+ALL_CATEGORIES = "全部分類"
+# 專案素材只有路徑：分類下拉照種類篩（音樂與音效都是聲音、圖片與圖形都是圖片）
+CATEGORY_KINDS = {"music": "audio", "sfx": "audio", "video": "video", "image": "image", "graphic": "image"}
+LIBRARY_ROOT = ""  # 測試換成暫存資料夾；空的＝設定檔旁邊的「素材庫」
+LIBRARY_FOLDER = "素材庫"
+REMOVE_TIP = "從素材庫拿掉（不刪檔案，已經放上時間軸的不受影響）"
+GLOBAL_REMOVE_TIP = "從全域素材庫刪掉複製進來的那一份（會先問；原本的檔案、已經放上時間軸的不受影響）"
+IMPORT_TIP = "一次選多個影片、圖片、聲音放進素材庫（不會改動原始檔案）"
+GLOBAL_IMPORT_TIP = "一次選多個影片、圖片、聲音，複製一份進全域素材庫：每個專案都能用（原始檔案不動）"
 
+
+def library_root():
+    """全域素材庫的資料夾：LIBRARY_ROOT，沒設就是設定檔旁邊的「素材庫」（呼叫當下才算）。"""
+    if LIBRARY_ROOT:
+        return LIBRARY_ROOT
+    import config  # noqa: PLC0415 — 測試會換掉 CONFIG_PATH，呼叫當下才讀
+    return os.path.join(os.path.dirname(os.path.abspath(config.CONFIG_PATH)) or ".", LIBRARY_FOLDER)
+
+
+def probe_info(path):
+    """匯入全域素材庫時量長度、畫面尺寸、有沒有聲音（給 assetlib 猜分類、加標籤）；量不到的欄位不放。"""
+    info = {}
+    try:
+        media = assemble_mod.probe_media(path) or {}
+        for key in ("width", "height"):
+            if media.get(key):
+                info[key] = media[key]
+        if media.get("video"):
+            info["audio"] = bool(media.get("audio"))
+    except Exception:  # noqa: BLE001 — 量不到就少幾個標籤
+        pass
+    if mediabin.kind_of(path) in ("video", "audio"):
+        try:
+            seconds = assemble_mod.probe_seconds(path)
+            if seconds:
+                info["seconds"] = seconds
+        except Exception:  # noqa: BLE001
+            pass
+    return info
 
 
 APPEND_TIP = ("選取的影片照素材庫的順序整支接在主片後面（多支手機片接成一支）：在主片旁邊輸出一支新的主片"
@@ -82,7 +130,7 @@ class _BinList(QListWidget):
 
 
 class MediaBin(QWidget):
-    """素材庫：〔匯入素材…〕＋縮圖格＋〔加到播放頭〕〔開成主片〕〔移除〕。"""
+    """素材庫：〔專案〕〔全域〕切換＋搜尋與分類＋〔匯入素材…〕＋縮圖格＋〔加到播放頭〕〔開成主片〕〔移除〕。"""
 
     changed = Signal()
     previewRequested = Signal(str)  # E-10f：〔看素材〕在來源監看開這個檔
@@ -93,8 +141,29 @@ class MediaBin(QWidget):
         self.entries = []
         self.info = {}  # 路徑 → {"thumb", "seconds"}
         self._icon_for = icon_for or (lambda name: QIcon())
+        self.scope = "project"
+        self.library = []       # 全域素材庫的索引（第一次切到〔全域〕才讀）
+        self.library_root = ""
+        self._library_loaded = False
+        self.note = ""          # 最近一次匯入／讀索引要講的話（下面那一行）
+        self.project_btn = QPushButton("專案")
+        self.project_btn.setToolTip("只在這個專案用的素材（跟著專案存）")
+        self.global_btn = QPushButton("全域")
+        self.global_btn.setToolTip("全域素材庫：每個專案都看得到（複製一份放在設定檔旁邊的「素材庫」資料夾）")
+        self.scope_group = QButtonGroup(self)
+        self.scope_group.setExclusive(True)
+        for btn in (self.project_btn, self.global_btn):
+            btn.setCheckable(True)
+            self.scope_group.addButton(btn)
+        self.project_btn.setChecked(True)
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("搜尋名稱、標籤")
+        self.search_box.setClearButtonEnabled(True)
+        self.search_box.setToolTip("打幾個字找素材：專案找檔名；全域找名稱、標籤、作者（空白隔開＝每個詞都要有）")
+        self.category_box = QComboBox()
+        self.category_box.setToolTip("只看某個分類（專案素材照種類：音樂、音效都是聲音）")
         self.import_btn = QPushButton("匯入素材…")
-        self.import_btn.setToolTip("一次選多個影片、圖片、聲音放進素材庫（不會改動原始檔案）")
+        self.import_btn.setToolTip(IMPORT_TIP)
         self.list = _BinList()
         self.list.setViewMode(QListWidget.IconMode)
         self.list.setIconSize(THUMB_SIZE)
@@ -118,7 +187,7 @@ class MediaBin(QWidget):
         self.preview_btn = QPushButton("看素材")
         self.preview_btn.setToolTip("在來源監看播這個影片或聲音（不動主片）：標入出點，只把那一段放到時間軸的播放頭")
         self.remove_btn = QPushButton("移除")
-        self.remove_btn.setToolTip("從素材庫拿掉（不刪檔案，已經放上時間軸的不受影響）")
+        self.remove_btn.setToolTip(REMOVE_TIP)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
@@ -131,7 +200,18 @@ class MediaBin(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        layout.addWidget(self.import_btn)
+        scope_row = QHBoxLayout()
+        scope_row.setSpacing(4)
+        scope_row.addWidget(self.project_btn)
+        scope_row.addWidget(self.global_btn)
+        scope_row.addStretch(1)
+        scope_row.addWidget(self.import_btn)
+        find_row = QHBoxLayout()
+        find_row.setSpacing(6)
+        find_row.addWidget(self.search_box, 1)
+        find_row.addWidget(self.category_box)
+        layout.addLayout(scope_row)
+        layout.addLayout(find_row)
         layout.addWidget(self.empty_label)
         layout.addWidget(self.list, 1)
         layout.addLayout(buttons)
@@ -147,14 +227,168 @@ class MediaBin(QWidget):
         self.preview_btn.clicked.connect(lambda _c=False: self.preview_selected())
         self.list.itemSelectionChanged.connect(self._update_buttons)
         self.list.itemDoubleClicked.connect(lambda _item: self.add_selected())
+        self.project_btn.clicked.connect(lambda _c=False: self.set_scope("project"))
+        self.global_btn.clicked.connect(lambda _c=False: self.set_scope("global"))
+        self.search_box.textChanged.connect(lambda _t: self._refresh())
+        self.category_box.currentIndexChanged.connect(lambda _i: self._refresh())
         player.binRestored.connect(self.restore)
+        timeline = getattr(player, "timeline", None)
+        if timeline is not None and hasattr(timeline, "filesDropped"):
+            # 放在 PlayerPanel.drop_files 之後收到：拖到時間軸的全域素材記進專案
+            timeline.filesDropped.connect(self._on_timeline_drop)
+        self._fill_categories()
         self._refresh()
+
+    # ----- 專案／全域 -----
+    def set_scope(self, scope):
+        """切換〔專案〕〔全域〕：搜尋字與分類留著（換個地方找同樣的東西）。"""
+        if scope not in ("project", "global"):
+            return False
+        if scope == "global":
+            self._load_library()
+        self.scope = scope
+        (self.global_btn if scope == "global" else self.project_btn).setChecked(True)
+        self.import_btn.setToolTip(GLOBAL_IMPORT_TIP if scope == "global" else IMPORT_TIP)
+        self.remove_btn.setToolTip(GLOBAL_REMOVE_TIP if scope == "global" else REMOVE_TIP)
+        if scope == "project":  # 全域那邊講的話（匯入略過、索引壞掉）不帶過來
+            self.note = ""
+            self.empty_label.setText(EMPTY_TEXT)
+        self.list.clearSelection()
+        self._fill_categories()
+        self._refresh()
+        return True
+
+    def _load_library(self, force=False):
+        """讀全域素材庫的索引（壞掉的照 assetlib 的規則改名留著，下面那一行講）。"""
+        if self._library_loaded and not force:
+            return
+        self.library_root = os.path.abspath(library_root())
+        self.library, note = assetlib.load_index(self.library_root)
+        self._library_loaded = True
+        self.note = note
+        for item in self.library:
+            path = assetlib.path_of(self.library_root, item)
+            if path not in self.info:
+                self.info[path] = {"thumb": "", "seconds": item.get("seconds")}
+                self._probe.start({"path": path, "kind": item["kind"]})
+
+    def _save_library(self):
+        try:
+            assetlib.save_index(self.library_root, self.library)
+        except OSError as exc:
+            self.note = f"全域素材庫的索引寫不進去：{exc}"
+            return False
+        return True
+
+    def library_paths(self):
+        """全域素材的 完整路徑 → id。"""
+        return {assetlib.path_of(self.library_root, item): item["id"] for item in self.library}
+
+    def import_to_library(self, paths):
+        """複製進全域素材庫；回傳 (加了哪些, 略過哪些)。略過的在下面那一行講。"""
+        self._load_library()
+        today = datetime.date.today().isoformat()
+        self.library, added, skipped = assetlib.import_files(self.library_root, self.library, paths, today,
+                                                             info_of=probe_info)
+        if added:
+            self._save_library()
+        for item in added:
+            path = assetlib.path_of(self.library_root, item)
+            self.info[path] = {"thumb": "", "seconds": item.get("seconds")}
+            self._probe.start({"path": path, "kind": item["kind"]})
+        if skipped:
+            names = "、".join(f"{os.path.basename(p)}（{why}）" for p, why in skipped[:3])
+            more = f"等 {len(skipped)} 個" if len(skipped) > 3 else ""
+            self.note = f"加了 {len(added)} 個；略過 {names}{more}。"
+        elif added:
+            self.note = f"複製了 {len(added)} 個到全域素材庫。"
+        self._fill_categories()
+        self._refresh()
+        if added or skipped:
+            self.changed.emit()
+        return added, skipped
+
+    def note_used(self, paths):
+        """
+        全域素材用上了（放上時間軸、接到主片）：記進這個專案的素材庫（存專案時一起記）並更新「最後使用」。
+        回傳記了幾個全域素材；不是全域素材的不管。
+        """
+        if not self.library:
+            return 0
+        by_path = self.library_paths()
+        used = [os.path.normpath(os.path.abspath(p)) for p in paths]
+        used = [p for p in used if p in by_path]
+        if not used:
+            return 0
+        self.entries, added, _skipped = mediabin.add_paths(self.entries, used)
+        for entry in added:
+            self.info.setdefault(entry["path"], {"thumb": "", "seconds": None})
+            if not self.info[entry["path"]].get("thumb"):
+                self._probe.start(entry)
+        if added:
+            self._sync_player()
+        when = datetime.datetime.now().isoformat(timespec="seconds")
+        self.library = assetlib.mark_used(self.library, [by_path[p] for p in used], when)
+        self._save_library()
+        self._refresh()
+        self.changed.emit()
+        return len(used)
+
+    def _on_timeline_drop(self, paths, _row, _seconds):
+        """拖到時間軸（PlayerPanel.drop_files 已經放好）：沒開主片時放不上去，不記。"""
+        if self.player.media_path and not self.player.track_exporter.busy:
+            self.note_used(paths)
+
+    def _fill_categories(self):
+        """分類下拉：全部＋內建分類（全域再加上用到的自訂分類）；原本選的還在就留著。"""
+        keep = self.category_box.currentData()
+        pairs = assetlib.categories_in(self.library) if self.scope == "global" else list(assetlib.CATEGORIES)
+        self.category_box.blockSignals(True)
+        try:
+            self.category_box.clear()
+            self.category_box.addItem(ALL_CATEGORIES, "")
+            for code, name in pairs:
+                self.category_box.addItem(name, code)
+            at = self.category_box.findData(keep) if keep else 0
+            self.category_box.setCurrentIndex(max(at, 0))
+        finally:
+            self.category_box.blockSignals(False)
+
+    def category(self):
+        return self.category_box.currentData() or ""
+
+    def visible(self):
+        """
+        現在格子裡排的素材：[(路徑, 種類, 名稱, 長度, 提示)]。專案照素材庫的順序、搜尋檔名、分類照種類；
+        全域照 assetlib.search（星號、最近用過、新加的在前）。
+        """
+        text, category = self.search_box.text(), self.category()
+        out = []
+        if self.scope == "global":
+            for item in assetlib.search(self.library, text, category=category):
+                path = assetlib.path_of(self.library_root, item)
+                seconds = self.info.get(path, {}).get("seconds") or item.get("seconds")
+                tags = "、".join(item["tags"]) or "（沒有）"
+                tip = (f"{assetlib.category_name(item['category'])}：{item['name']}\n標籤：{tags}"
+                       f"\n加入：{item['added'] or '—'}　最後使用：{item['used'][:10] or '還沒用過'}\n{path}")
+                out.append((path, item["kind"], item["name"], seconds, tip))
+            return out
+        paths = assetlib.search_paths([e["path"] for e in self.entries], text, kind=CATEGORY_KINDS.get(category, ""))
+        kinds = {e["path"]: e["kind"] for e in self.entries}
+        for path in paths:
+            kind = kinds[path]
+            out.append((path, kind, os.path.basename(path), self.info.get(path, {}).get("seconds"),
+                        f"{mediabin.KIND_NAMES[kind]}：{path}"))
+        return out
 
     # ----- 匯入 -----
     def choose_files(self):
         start = os.path.dirname(self.player.media_path or "")
-        paths, _ = QFileDialog.getOpenFileNames(self, "匯入素材", start, mediabin.file_filter())
-        return self.add_files(paths) if paths else ([], [])
+        title = "匯入到全域素材庫" if self.scope == "global" else "匯入素材"
+        paths, _ = QFileDialog.getOpenFileNames(self, title, start, mediabin.file_filter())
+        if not paths:
+            return [], []
+        return self.import_to_library(paths) if self.scope == "global" else self.add_files(paths)
 
     def add_files(self, paths):
         """加一批檔案；回傳 (加了哪些, 略過哪些)。略過的在下面那一行講。"""
@@ -213,7 +447,10 @@ class MediaBin(QWidget):
         paths = self.selected_paths()
         if not paths:
             return 0
-        return self.player.drop_files(paths, "", self.player.player.position() / 1000.0)
+        placed = self.player.drop_files(paths, "", self.player.player.position() / 1000.0)
+        if placed:
+            self.note_used(paths)
+        return placed
 
     def open_selected_as_main(self):
         paths = self.selected_paths()
@@ -229,12 +466,25 @@ class MediaBin(QWidget):
         """〔接到主片後面〕（E-11d1）：選取的影片照素材庫的順序接在主片後面。回傳是否開始。"""
         chosen = set(self.selected_paths())
         paths = [e["path"] for e in self.entries if e["path"] in chosen]  # 照素材庫排的順序，不是點選的順序
+        if self.scope == "global":
+            order = [assetlib.path_of(self.library_root, i) for i in assetlib.search(self.library)]
+            paths = [p for p in order if p in chosen]  # 照格子排的順序
         if not paths or any(mediabin.kind_of(p) != "video" for p in paths):
             return False
-        return self.player.append_clips(paths)
+        started = self.player.append_clips(paths)
+        if started:
+            self.note_used(paths)
+        return started
+
+    def _confirm(self, text):
+        """問一聲（測試換掉）。"""
+        answer = QMessageBox.question(self, "從全域素材庫刪掉", text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        return answer == QMessageBox.Yes
 
     def remove_selected(self):
         paths = self.selected_paths()
+        if self.scope == "global":
+            return self._remove_from_library(paths)
         self.entries = mediabin.remove_paths(self.entries, paths)
         for path in paths:
             self.info.pop(path, None)
@@ -244,20 +494,41 @@ class MediaBin(QWidget):
             self.changed.emit()
         return len(paths)
 
+    def _remove_from_library(self, paths):
+        """〔移除〕在全域分頁：先問，再刪掉素材庫裡的那份複本。回傳刪了幾個。"""
+        by_path = self.library_paths()
+        ids = [by_path[p] for p in paths if p in by_path]
+        if not ids:
+            return 0
+        names = "、".join(os.path.basename(p) for p in paths[:3]) + (f" 等 {len(paths)} 個" if len(paths) > 3 else "")
+        if not self._confirm(f"從全域素材庫刪掉 {names}？\n刪的是素材庫裡複製的那一份；原本的檔案、"
+                             "已經放上時間軸或記進專案的不受影響。"):
+            return 0
+        self.library, gone = assetlib.remove_items(self.library_root, self.library, ids)
+        self._save_library()
+        for item in gone:
+            path = assetlib.path_of(self.library_root, item)
+            if path not in {e["path"] for e in self.entries}:
+                self.info.pop(path, None)
+        self.note = f"從全域素材庫刪掉 {len(gone)} 個。"
+        self._fill_categories()
+        self._refresh()
+        self.changed.emit()
+        return len(gone)
+
     # ----- 畫面 -----
     def _refresh(self):
         keep = set(self.selected_paths())
         self.list.blockSignals(True)
         try:
             self.list.clear()
-            for entry in self.entries:
-                path, kind = entry["path"], entry["kind"]
+            shown = self.visible()
+            for path, kind, label, seconds, tip in shown:
                 info = self.info.get(path, {})
-                label = os.path.basename(path)
-                length = mediabin.duration_label(info.get("seconds"))
+                length = mediabin.duration_label(seconds)
                 item = QListWidgetItem(f"{label}\n{length}" if length else label)
                 item.setData(Qt.UserRole, path)
-                item.setToolTip(f"{mediabin.KIND_NAMES[kind]}：{path}")
+                item.setToolTip(tip)
                 thumb = info.get("thumb")
                 pix = QPixmap(thumb) if thumb else QPixmap()
                 if not pix.isNull():
@@ -269,10 +540,19 @@ class MediaBin(QWidget):
                 item.setSelected(path in keep)
         finally:
             self.list.blockSignals(False)
-        if not self.entries:
-            self.empty_label.setText(EMPTY_TEXT)
-        self.empty_label.setVisible(not self.entries or self.empty_label.text() != EMPTY_TEXT)
-        self.list.setVisible(bool(self.entries))
+        if self.scope == "global":
+            self.empty_label.setText(self.note or (GLOBAL_EMPTY_TEXT if not self.library
+                                                   else (NO_MATCH_TEXT if not shown else "")))
+            self.empty_label.setVisible(bool(self.empty_label.text()))
+        else:
+            if not self.entries:
+                self.empty_label.setText(EMPTY_TEXT)
+            elif not shown and self.empty_label.text() in (EMPTY_TEXT, NO_MATCH_TEXT):
+                self.empty_label.setText(NO_MATCH_TEXT)
+            elif shown and self.empty_label.text() == NO_MATCH_TEXT:
+                self.empty_label.setText(EMPTY_TEXT)
+            self.empty_label.setVisible(not self.entries or self.empty_label.text() != EMPTY_TEXT)
+        self.list.setVisible(bool(shown))
         self._update_buttons()
 
     def _update_buttons(self):
