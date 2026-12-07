@@ -26,7 +26,7 @@ from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QDialog,
     QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QTextEdit,
-    QAbstractButton, QListWidgetItem, QPushButton,
+    QAbstractButton, QListWidgetItem, QMenu, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
@@ -239,6 +239,8 @@ FEATURE_MAP = (
     ("時間軸（字幕、波形、縮圖、剪點、素材軌）", "player_panel.timeline", "timeline"),
     ("音樂塊上的波形（E-12k 新增：照進點、循環、音量；四頁籤的時間軸也有）", "player_panel.timeline", "timeline"),
     ("疊加塊上的縮圖（E-12n 新增：圖片每格同一張、影片照進點取畫面；四頁籤的時間軸也有）", "player_panel.timeline", "timeline"),
+    ("時間軸右鍵選單（E-12o 新增：分割、刪除、這一列的鎖定與隱藏／靜音，接工具列與軌道標頭現有的動作）",
+     "player_panel.timeline", "timeline"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
@@ -975,6 +977,7 @@ class EditorWindow(MainWindow):
         p.pictureChanged.connect(self._fill_pictures)
 
         p.timeline.cueSelected.connect(lambda _i: self.sync_inspector())
+        p.timeline.contextMenuRequested.connect(self._show_timeline_menu)  # E-12o
         p.timeline.trackItemSelected.connect(lambda _k, _i: self.sync_inspector())
         # 拖檔案到時間軸：狀態列講會怎麼放（E-8c；時間軸上同時畫落點與標籤）
         p.timeline.dropPreviewChanged.connect(
@@ -1329,6 +1332,59 @@ class EditorWindow(MainWindow):
         for tool in (self.mark_in_tool, self.mark_out_tool):
             tool.setEnabled(t.duration > 0)
         self.cut_range_tool.setEnabled(t.duration > 0 and p.marked_range() is not None)
+
+    # E-12o：時間軸右鍵選單。項目都接現有的動作（工具列的〔分割〕〔刪除〕、軌道標頭的鎖頭與眼睛／喇叭），不另寫一份
+    TIMELINE_MENU_LOCKED = "（軌道鎖住了）"
+
+    def timeline_menu(self, row, picked):
+        """
+        右鍵選單的內容：按在字幕、素材、主片段上（picked）有分割、刪除；按在疊加或音樂那一列有鎖定、隱藏／靜音。
+        回傳 QMenu；沒有東西可列是 None。鎖住的軌上的素材，分割、刪除停用並寫明原因。
+        """
+        p = self.player_panel
+        t = theme.tokens(self._theme)
+        menu = QMenu(self)
+        menu.setObjectName("timelineMenu")
+
+        def add(icon_name, text, slot, enabled=True):
+            action = menu.addAction(icons.icon(icon_name, t["text.primary"], t["text.muted"], size=16), text)
+            action.setEnabled(enabled)
+            action.triggered.connect(lambda _c=False: slot())
+            return action
+
+        if picked:
+            locked = picked == "track" and p.timeline.track_selected is not None \
+                and p.timeline.track_selected[0] in p.tracks_locked
+            note = self.TIMELINE_MENU_LOCKED if locked else ""
+            add("split", f"在播放頭分割{note}\t{SPLIT_KEY}", self.split_at_playhead, not locked)
+            add("delete", f"刪除{note}\tDelete", self.delete_selection, not locked)
+        if row in timeline_mod.TRACK_NAMES:
+            if not menu.isEmpty():
+                menu.addSeparator()
+            name = timeline_mod.TRACK_NAMES[row]
+            locked = row in p.tracks_locked
+            add("unlock" if locked else "lock", f"解鎖{name}軌" if locked else f"鎖住{name}軌",
+                lambda: p.toggle_lock(row))
+            on_icon, off_icon = timeline_mod.TRACK_TOGGLES[row][:2]
+            off = row in p.tracks_off
+            word = ("顯示", "隱藏") if row == "overlays" else ("打開", "靜音")
+            add(on_icon if off else off_icon, f"{word[0] if off else word[1]}{name}軌", lambda: p.toggle_track(row))
+        if menu.isEmpty():
+            menu.deleteLater()
+            return None
+        return menu
+
+    def _show_timeline_menu(self, global_pos, row, picked):
+        """時間軸按了右鍵：照按的地方跳選單（選取已經在時間軸那邊換好）。回傳跳出的選單（測試用）。"""
+        self._update_timeline_tools()
+        menu = self.timeline_menu(row, picked)
+        if menu is not None:
+            self._exec_menu(menu, global_pos)
+            menu.deleteLater()
+        return menu
+
+    def _exec_menu(self, menu, global_pos):
+        menu.exec(global_pos)
 
     def split_at_playhead(self):
         """
