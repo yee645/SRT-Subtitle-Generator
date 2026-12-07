@@ -86,7 +86,7 @@ from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGraphicsItem, QGraphicsRectItem, QGraphicsScene,
     QGraphicsView,
-    QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout,
+    QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
     QWidget,
 )
 
@@ -401,6 +401,13 @@ class PlayerPanel(QWidget):
         self.main_volume_spin.setSuffix("%")
         self.main_volume_spin.setToolTip(MAIN_VOLUME_TIP)
         self.main_volume_spin.setEnabled(False)
+        # E-12l：主片靜音（剪映的「關閉原聲」）：輸出不帶主片原聲、預覽也靜音，音量另外記著
+        self.main_muted = False
+        self.main_mute_btn = QToolButton()
+        self.main_mute_btn.setText("靜音")
+        self.main_mute_btn.setCheckable(True)
+        self.main_mute_btn.setToolTip(MAIN_MUTE_TIPS[False])
+        self.main_mute_btn.setEnabled(False)
         for w in (self.zoom_out_btn, self.zoom_in_btn, self.fit_btn):
             w.setToolTip("時間軸縮放（也可以按住 Ctrl 轉滾輪）")
 
@@ -578,6 +585,7 @@ class PlayerPanel(QWidget):
         controls.addWidget(self.slider, 1)
         controls.addWidget(self.time_label)
         controls.addWidget(self.main_volume_spin)  # E-12g：四頁籤放播放控制這一列（進度條讓得出位置，底下那列滿了）
+        controls.addWidget(self.main_mute_btn)  # E-12l
 
         footer = QHBoxLayout()
         self._footer = footer
@@ -672,6 +680,7 @@ class PlayerPanel(QWidget):
         self.assemble_btn.clicked.connect(lambda: self.export_tracks())
         self.picture_btn.clicked.connect(lambda: self.show_picture_dialog())
         self.main_volume_spin.valueChanged.connect(lambda v: self.set_main_volume(v / 100.0))
+        self.main_mute_btn.toggled.connect(self.set_main_muted)
         self.overlay_picture_btn.clicked.connect(lambda: self.show_picture_dialog("overlay"))
         self.music_settings_btn.clicked.connect(lambda: self.show_music_dialog())
         self.track_exporter.progress.connect(self._on_assemble_progress)
@@ -742,6 +751,7 @@ class PlayerPanel(QWidget):
         # 畫面調整是這一支的，換片子就還原
         self.main_adjust = {}
         self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
+        self.set_main_muted(False, force=True)  # 靜音也是（E-12l）
         if self.picture_dialog is not None:  # 疊加素材都清掉了：小視窗回到調主片
             self._set_picture_target("main")
         self._apply_picture_preview()
@@ -1071,6 +1081,7 @@ class PlayerPanel(QWidget):
         self.assemble_btn.setEnabled(ready and idle and (any(self.tracks.values()) or self.main_changed()))
         self.picture_btn.setEnabled(ready and idle and not self.exporter.busy)
         self.main_volume_spin.setEnabled(ready and idle and not self.exporter.busy)
+        self.main_mute_btn.setEnabled(ready and idle and not self.exporter.busy)
         self._show_track_props()
 
     def _show_track_props(self):
@@ -1400,20 +1411,51 @@ class PlayerPanel(QWidget):
         clip = {"path": self.media_path, "in": 0.0, "out": self.media_duration()}
         if self.main_adjust:
             clip["adjust"] = dict(self.main_adjust)
-        if self.main_volume != 1.0:
-            clip["volume"] = self.main_volume  # E-12g
+        if self.effective_main_volume() != 1.0:
+            clip["volume"] = self.effective_main_volume()  # E-12g；靜音時是 0（E-12l）
         return clip
 
     def _with_main_volume(self, timeline):
         """切片籃一段的時間軸帶上主片音量（E-12g；跟畫面調整一樣套）。"""
-        if self.main_volume != 1.0:
+        if self.effective_main_volume() != 1.0:
             for clip in timeline["main"]:
-                clip["volume"] = self.main_volume
+                clip["volume"] = self.effective_main_volume()  # 靜音時是 0（E-12l）
         return timeline
 
     def main_changed(self):
         """主片調過畫面或音量（E-12g）：這樣輸出要走多軌（濾鏡、volume），不能直接複製。"""
-        return bool(self.main_adjust) or self.main_volume != 1.0
+        return bool(self.main_adjust) or self.effective_main_volume() != 1.0
+
+    def effective_main_volume(self):
+        """輸出與預覽實際用的主片音量（E-12l）：靜音時是 0，不然是主片音量。"""
+        return 0.0 if self.main_muted else self.main_volume
+
+    def set_main_muted(self, muted, force=False):
+        """
+        主片靜音（E-12l；剪映的「關閉原聲」）：輸出不帶主片原聲（畫面照舊）、預覽也靜音；
+        主片音量另外記著，打開時回到原本的大小。不記復原（跟軌道的隱藏／靜音一樣），專案標成有變更。
+        沒開影片、輸出中就不改（force：換片子、開專案時重設）。回傳之後的狀態。
+        """
+        muted = bool(muted)
+        if not force and (not self.media_path or self.exporter.busy or self.track_exporter.busy):
+            muted = self.main_muted
+        changed = muted != self.main_muted
+        self.main_muted = muted
+        self.audio.setVolume(min(self.effective_main_volume(), 1.0))
+        btn = self.main_mute_btn
+        if btn.isChecked() != muted:
+            btn.blockSignals(True)
+            btn.setChecked(muted)
+            btn.blockSignals(False)
+        btn.setToolTip(MAIN_MUTE_TIPS[muted])
+        self.timeline.set_main_muted(muted)
+        if changed:
+            self._update_track_buttons()
+            self._update_export_button()
+            self._refresh_info()
+            if not force:
+                self._status("主片靜音：輸出不帶原聲（畫面照舊）" if muted else "主片原聲打開了", 4000)
+        return self.main_muted
 
     def set_main_volume(self, volume, force=False):
         """
@@ -1426,7 +1468,7 @@ class PlayerPanel(QWidget):
         volume = round(min(max(float(volume), 0.0), assemble_mod.MAX_MAIN_VOLUME), 2)
         changed = volume != self.main_volume
         self.main_volume = volume
-        self.audio.setVolume(min(volume, 1.0))
+        self.audio.setVolume(min(self.effective_main_volume(), 1.0))  # 靜音中照舊不出聲（E-12l）
         self._sync_main_volume()
         if changed:
             self._update_track_buttons()
@@ -2077,6 +2119,7 @@ class PlayerPanel(QWidget):
             "media": self.media_path,
             "adjust": dict(self.main_adjust),
             **({"volume": self.main_volume} if self.main_volume != 1.0 else {}),
+            **({"muted": True} if self.main_muted else {}),
             "subtitles": self._subtitle_path,
             "cues": [dict(c) for c in self.cues],
             "tracks": copy.deepcopy(self.tracks),
@@ -2198,6 +2241,7 @@ class PlayerPanel(QWidget):
         self.tracks = copy.deepcopy(state["tracks"])
         self.set_main_adjust(state["adjust"])
         self.set_main_volume(state.get("volume", 1.0), force=True)
+        self.set_main_muted(state.get("muted", False), force=True)
         self.set_tracks_off(state.get("tracks_off") or [])
         self.set_tracks_locked(state.get("tracks_locked") or [])
         self.cut_overrides = copy.deepcopy(state["cuts"]["overrides"])
@@ -3276,6 +3320,11 @@ OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變�
 
 MAIN_VOLUME_TIP = ("主片聲音的大小（100%＝原本的大小，0%＝靜音，最大 200%）；照剪點輸出、輸出多軌、切片籃都照這個輸出。"
                    "預覽最大放到 100%，放大的部分輸出才聽得到")
+MAIN_MUTE_TIPS = {  # E-12l：主片靜音按鈕的提示（沒靜音時, 靜音中）
+    False: "主片靜音（剪映的「關閉原聲」）：照剪點輸出、輸出多軌、切片籃都不帶主片原聲，畫面照舊；預覽也靜音。"
+           "音量會記著，再按一下回到原本的大小",
+    True: "主片靜音中：輸出不帶原聲。按一下打開（回到原本的音量）",
+}
 MUSIC_FADE_TIPS = {"fade_in": "這段音樂從無聲慢慢變大聲要幾秒（0＝直接出聲）；預覽不放音樂，輸出才聽得到",
                    "fade_out": "這段音樂結束前慢慢變小聲到無聲要幾秒（0＝直接停）；兩個加起來比這段長時照比例縮短"}
 FADE_TIPS = {"fade_in": "這段疊加畫面從透明慢慢淡進來要幾秒（0＝直接出現）；預覽與輸出一樣",

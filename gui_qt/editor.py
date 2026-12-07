@@ -193,6 +193,7 @@ FEATURE_MAP = (
     ("影片與字幕狀態（改過幾處沒存）", "player_panel.info_label", "inspector"),
     ("畫面調整（E-8d 攤在屬性面板，不另開小視窗）", "main_picture", "inspector"),
     ("主片音量（E-12g 新增，四頁籤也有）", "player_panel.main_volume_spin", "inspector"),
+    ("主片靜音（E-12l 新增：主片音量右邊的喇叭；四頁籤在播放控制那一列）", "player_panel.main_mute_btn", "inspector"),
     ("軌道的隱藏／靜音（E-12h 新增：疊加軌的眼睛、音樂軌的喇叭；四頁籤沒有軌道標頭）", "track_header", "timeline"),
     ("軌道鎖定（E-12j 新增：疊加、音樂兩列的鎖頭；四頁籤沒有軌道標頭）", "track_header", "timeline"),
     ("編輯用代理檔", "player_panel.proxy_box", "inspector"),
@@ -862,7 +863,13 @@ class EditorWindow(MainWindow):
         p._refresh_info()
         col.addWidget(_secondary(p.info_label))
         col.addWidget(_title("主片段", "sectionTitle"))
-        col.addWidget(p.main_volume_spin)  # E-12g：主片音量（四頁籤在底下那一列）
+        volume_row = QHBoxLayout()  # E-12g：主片音量（四頁籤在底下那一列）；E-12l：右邊一顆靜音
+        volume_row.setSpacing(4)
+        volume_row.addWidget(p.main_volume_spin, 1)
+        p.main_mute_btn.setText("")  # 只留圖示（說明在提示文字裡）
+        p.main_mute_btn.setObjectName("mainMute")
+        volume_row.addWidget(p.main_mute_btn)
+        col.addLayout(volume_row)
         # E-8d：畫面調整直接攤在這裡（四頁籤照舊開小視窗）。原本那顆按鈕留在這一頁、藏起來（能不能調照它）
         col.addWidget(self._iconify(p.picture_btn, "picture", role="list"))
         p.picture_btn.setVisible(False)
@@ -1967,6 +1974,11 @@ class EditorWindow(MainWindow):
             btn.setIcon(icons.icon(icon_name, t["text.secondary"] if rail else t["text.primary"],
                                    t["text.muted"], t["accent"], size=22 if rail else 18))
             btn.setIconSize(QSize(22, 22) if rail else QSize(18, 18))
+        # E-12l：主片靜音：沒按是喇叭、按下是打叉的喇叭（強調色）
+        p = self.player_panel
+        p.main_mute_btn.setIcon(icons.toggle_icon("speaker", "speaker_off", t["text.primary"], t["text.muted"],
+                                                  t["accent"], size=18))
+        p.main_mute_btn.setIconSize(QSize(18, 18))
         self.logo_label.setPixmap(icons.pixmap("logo", t["accent"], 22, self.devicePixelRatioF()))
         self.theme_tool.setToolTip("切換為淺色" if self._theme == "dark" else "切換為深色")
         self._update_play_icon()
