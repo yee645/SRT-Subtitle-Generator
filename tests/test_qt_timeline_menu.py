@@ -144,7 +144,8 @@ else:
         return shown[-1] if len(shown) > before else None
 
     def texts(menu):
-        return [t.split("\t")[0] for t, _e, _a in menu] if menu else None
+        """選單項目（不含快捷鍵）。複製、貼上是 E-12p 的項目，在 test_qt_track_paste.py 測，這裡不算。"""
+        return [t.split("\t")[0] for t, _e, _a in menu if not t.startswith(("複製", "貼上"))] if menu else None
 
     def enabled(menu, prefix):
         return [e for t, e, _a in menu if t.startswith(prefix)] == [True]
@@ -188,6 +189,21 @@ else:
     right_click("cues", 3.5, choose="在播放頭分割")
     check("按〔分割〕切字幕（4 秒）", [(c["start"], c["end"]) for c in p.cues] == [(0.5, 2.0), (3.0, 4.0), (4.0, 5.0)],
           str(p.cues))
+    p.undo()
+    wait(30)
+    # 字幕與素材可以同時選著（〔刪除〕刪最後選的）：在已經選著的那塊上再按右鍵，也要變成「最後選的」
+    tv.select_cue(0, seek=False)
+    tv.select_track_item("overlays", 0, seek=False)
+    right_click("cues", 1.0, choose="刪除")
+    check("已選著的字幕上再按右鍵〔刪除〕：刪字幕、不刪素材", [c["text"] for c in p.cues] == ["第二句"]
+          and len(p.tracks["overlays"]) == 1, f"{p.cues} {p.tracks['overlays']}")
+    p.undo()
+    wait(30)
+    tv.select_track_item("overlays", 0, seek=False)
+    tv.select_cue(0, seek=False)
+    right_click("overlays", 2.5, choose="刪除")
+    check("已選著的素材上再按右鍵〔刪除〕：刪素材、不刪字幕", len(p.cues) == 2 and p.tracks["overlays"] == [],
+          f"{p.cues} {p.tracks['overlays']}")
     p.undo()
     wait(30)
 
