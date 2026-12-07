@@ -437,6 +437,10 @@ if old_app_src is not None:
         # 至少 5%）、靠邊貼齊、整理成 assemble.normalize 收得下的 rect；純計算、零 GUI 依賴、不 import config
         # （全新檔案）。框與把手在 gui_qt/overlay_handles.py，test_overlaydrag.py 驗規則。
         "subtitle/overlaydrag.py",
+        # 剪輯器 E-12k：時間軸上音樂塊的波形——每一欄對到音樂檔的哪一段（進點、循環、放完就沒聲音）、照音量放大縮小；
+        # 純計算、零 GUI 依賴、不 import config（全新檔案，峰值表沿用 subtitle/waveform.py）。
+        # 畫在 gui_qt/timeline.py 的音樂塊上，test_clipwave.py 驗規則。
+        "subtitle/clipwave.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
