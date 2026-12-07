@@ -173,6 +173,11 @@ else:
     check("圖示：按下是強調色、沒按是一般字色", near_count(on, dark["accent"]) >= 5 and near_count(off, dark["accent"]) == 0
           and near_count(off, dark["text.primary"]) >= 5, (near_count(on, dark["accent"]), near_count(off, dark["accent"])))
     check("圖示：按下跟沒按畫的不一樣（打叉的喇叭）", on != off)
+    from gui_qt import icons  # noqa: E402
+    ratio = on.devicePixelRatio()
+    check("按下是打叉的喇叭、沒按是喇叭（圖形，不只是顏色）",
+          on == icons.pixmap("speaker_off", dark["accent"], 18, ratio).toImage()
+          and off == icons.pixmap("speaker", dark["text.primary"], 18, ratio).toImage())
 
     # ----- 3 -----
     spin.setValue(60)
@@ -214,6 +219,10 @@ else:
     wait(50)
     check("開回來：還是靜音、音量 70%、按鈕按著", p.main_muted and btn.isChecked() and p.main_volume == 0.7
           and p.audio.volume() < 0.01 and not p.project_changed(), (p.main_muted, p.main_volume))
+    check("（準備）開回來：資訊那一行沒寫有變更", "有變更還沒存" not in p.info_label.text(), p.info_label.text())
+    btn.click()
+    wait(30)
+    check("存過之後按靜音：資訊那一行馬上寫有變更還沒存", "有變更還沒存" in p.info_label.text(), p.info_label.text())
     p.open_video(other)
     wait_until(lambda: p.media_path == other)
     wait(100)
