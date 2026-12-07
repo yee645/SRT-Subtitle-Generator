@@ -175,6 +175,8 @@ FEATURE_MAP = (
     ("接到主片後面（E-11d1，新功能：多支影片整支接在主片後面，輸出成新的主片）", "media_bin.append_btn", "left:media"),
     ("全域素材庫（E-13a1a，新功能：素材庫上面〔全域〕＝每個專案都看得到的素材，匯入時複製一份；用了自動記進專案）",
      "media_bin.global_btn", "left:media"),
+    ("內建素材（E-13a2，新功能：素材庫上面〔內建〕＝程式自己產生的純色底、漸層底、3-2-1 倒數、箭頭與框等圖形）",
+     "media_bin.builtin_btn", "left:media"),
     ("素材搜尋與分類（E-13a1a，新功能：專案找檔名、全域找名稱與標籤；分類下拉）", "media_bin.search_box", "left:media"),
     ("開啟影片", "player_panel.open_btn", "left:media"),
     ("載入字幕", "player_panel.subs_btn", "left:media"),

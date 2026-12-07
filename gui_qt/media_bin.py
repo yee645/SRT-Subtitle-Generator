@@ -7,6 +7,10 @@
 清單跟著專案存（E-8a）：增減時寫進 `PlayerPanel.bin_paths`，存專案時一起記；開專案時照專案的清單重排
 （`PlayerPanel.binRestored`），找不到的檔案不放進來（開專案的訊息會列出來）。
 
+E-13a2：〔內建〕分頁是程式自己產生的素材（純色底、漸層底、3-2-1 倒數、常用圖形；`subtitle/builtinassets.py`、
+`gui_qt/builtin_assets.py`），第一次打開時在全域素材庫資料夾裡的「內建」子資料夾現場產生，有自己的索引；
+用法跟全域素材一樣（拖、加到播放頭、用了記進專案），只是不能匯入、刪除。
+
 E-13a1b：全域素材可以〔標籤…〕增刪標籤、改分類（含自己加的）；右鍵加星號（排最前面）；格子上面列常用標籤，
 點一下就篩；專案素材右鍵〔加到全域〕。
 
@@ -25,12 +29,13 @@ import threading
 from PySide6.QtCore import QMimeData, QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from subtitle import assemble as assemble_mod
 from subtitle import assetlib
+from subtitle import builtinassets
 from subtitle import mediabin
 
 THUMB_SIZE = QSize(112, 63)  # 16:9
@@ -50,6 +55,8 @@ LIBRARY_ROOT = ""  # 測試換成暫存資料夾；空的＝設定檔旁邊的�
 LIBRARY_FOLDER = "素材庫"
 REMOVE_TIP = "從素材庫拿掉（不刪檔案，已經放上時間軸的不受影響）"
 GLOBAL_REMOVE_TIP = "從全域素材庫刪掉複製進來的那一份（會先問；原本的檔案、已經放上時間軸的不受影響）"
+BUILTIN_EMPTY_TEXT = "內建素材還沒產生出來：關掉再打開〔內建〕分頁試一次。"
+BUILTIN_TIP = "程式自己產生的素材（純色底、漸層底、3-2-1 倒數、箭頭與框等圖形）：全部自製、可以自由使用"
 IMPORT_TIP = "一次選多個影片、圖片、聲音放進素材庫（不會改動原始檔案）"
 GLOBAL_IMPORT_TIP = "一次選多個影片、圖片、聲音，複製一份進全域素材庫：每個專案都能用（原始檔案不動）"
 
@@ -220,14 +227,19 @@ class MediaBin(QWidget):
         self.library = []       # 全域素材庫的索引（第一次切到〔全域〕才讀）
         self.library_root = ""
         self._library_loaded = False
+        self.builtin = []       # E-13a2：內建素材的索引（第一次切到〔內建〕才產生、讀）
+        self.builtin_root = ""
+        self._builtin_loaded = False
         self.note = ""          # 最近一次匯入／讀索引要講的話（下面那一行）
         self.project_btn = QPushButton("專案")
         self.project_btn.setToolTip("只在這個專案用的素材（跟著專案存）")
         self.global_btn = QPushButton("全域")
         self.global_btn.setToolTip("全域素材庫：每個專案都看得到（複製一份放在設定檔旁邊的「素材庫」資料夾）")
+        self.builtin_btn = QPushButton("內建")
+        self.builtin_btn.setToolTip(BUILTIN_TIP)
         self.scope_group = QButtonGroup(self)
         self.scope_group.setExclusive(True)
-        for btn in (self.project_btn, self.global_btn):
+        for btn in (self.project_btn, self.global_btn, self.builtin_btn):
             btn.setCheckable(True)
             self.scope_group.addButton(btn)
         self.project_btn.setChecked(True)
@@ -287,6 +299,7 @@ class MediaBin(QWidget):
         scope_row.setSpacing(4)
         scope_row.addWidget(self.project_btn)
         scope_row.addWidget(self.global_btn)
+        scope_row.addWidget(self.builtin_btn)
         scope_row.addStretch(1)
         scope_row.addWidget(self.import_btn)
         find_row = QHBoxLayout()
@@ -317,6 +330,7 @@ class MediaBin(QWidget):
         self.tags_label.linkActivated.connect(self.filter_tag)
         self.project_btn.clicked.connect(lambda _c=False: self.set_scope("project"))
         self.global_btn.clicked.connect(lambda _c=False: self.set_scope("global"))
+        self.builtin_btn.clicked.connect(lambda _c=False: self.set_scope("builtin"))
         self.search_box.textChanged.connect(lambda _t: self._refresh())
         self.category_box.currentIndexChanged.connect(lambda _i: self._refresh())
         player.binRestored.connect(self.restore)
@@ -330,12 +344,16 @@ class MediaBin(QWidget):
     # ----- 專案／全域 -----
     def set_scope(self, scope):
         """切換〔專案〕〔全域〕：搜尋字與分類留著（換個地方找同樣的東西）。"""
-        if scope not in ("project", "global"):
+        if scope not in ("project", "global", "builtin"):
             return False
+        if scope == "builtin" or self.scope == "builtin":
+            self.note = ""  # 全域那邊講的話不帶到內建，反過來也是
         if scope == "global":
             self._load_library()
+        elif scope == "builtin":
+            self._load_builtin()
         self.scope = scope
-        (self.global_btn if scope == "global" else self.project_btn).setChecked(True)
+        {"global": self.global_btn, "builtin": self.builtin_btn}.get(scope, self.project_btn).setChecked(True)
         self.import_btn.setToolTip(GLOBAL_IMPORT_TIP if scope == "global" else IMPORT_TIP)
         self.remove_btn.setToolTip(GLOBAL_REMOVE_TIP if scope == "global" else REMOVE_TIP)
         if scope == "project":  # 全域那邊講的話（匯入略過、索引壞掉）不帶過來
@@ -359,6 +377,53 @@ class MediaBin(QWidget):
             if path not in self.info:
                 self.info[path] = {"thumb": "", "seconds": item.get("seconds")}
                 self._probe.start({"path": path, "kind": item["kind"]})
+
+    def _load_builtin(self):
+        """
+        E-13a2：讀內建素材的索引；這一版還沒產生過就現場產生（要等幾秒）。產生不完整的（例如 ffmpeg 出錯）
+        不記「產生過」，下次打開再補。
+        """
+        if self._builtin_loaded:
+            return
+        self._load_library()  # 內建資料夾在全域素材庫資料夾裡
+        self.builtin_root = os.path.join(self.library_root, builtinassets.FOLDER)
+        self.builtin, note = assetlib.load_index(self.builtin_root)
+        failed = []
+        if builtinassets.needs_build(self.builtin_root):
+            from gui_qt import builtin_assets  # noqa: PLC0415 — 只有第一次要畫，用到才載入
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                done, failed = builtin_assets.build(self.builtin_root)
+            finally:
+                QApplication.restoreOverrideCursor()
+            today = datetime.date.today().isoformat()
+            self.builtin, added = builtinassets.register(
+                self.builtin, done, today,
+                seconds_of=lambda spec: assemble_mod.probe_seconds(os.path.join(self.builtin_root, spec["file"])))
+            try:
+                assetlib.save_index(self.builtin_root, self.builtin)
+                if not failed:
+                    builtinassets.mark_built(self.builtin_root, [spec["key"] for spec in done])
+            except OSError as exc:
+                failed.append(("索引", str(exc)))
+            note = f"產生了 {len(added)} 個內建素材。" if added else note
+            if failed:
+                note = f"內建素材有 {len(failed)} 個沒產生出來（{failed[0][0]}：{failed[0][1]}），下次打開再試。"
+        self._builtin_loaded = True
+        self.note = note
+        for item in self.builtin:
+            path = assetlib.path_of(self.builtin_root, item)
+            if path not in self.info:
+                self.info[path] = {"thumb": "", "seconds": item.get("seconds")}
+                self._probe.start({"path": path, "kind": item["kind"]})
+
+    def _store(self):
+        """現在這一頁的 (資料夾, 索引)：全域或內建；專案分頁回傳 ("", [])。"""
+        if self.scope == "global":
+            return self.library_root, self.library
+        if self.scope == "builtin":
+            return self.builtin_root, self.builtin
+        return "", []
 
     def _save_library(self):
         try:
@@ -401,11 +466,10 @@ class MediaBin(QWidget):
         全域素材用上了（放上時間軸、接到主片）：記進這個專案的素材庫（存專案時一起記）並更新「最後使用」。
         回傳記了幾個全域素材；不是全域素材的不管。
         """
-        if not self.library:
-            return 0
         by_path = self.library_paths()
+        builtin_ids = {assetlib.path_of(self.builtin_root, i): i["id"] for i in self.builtin}
         used = [os.path.normpath(os.path.abspath(p)) for p in paths]
-        used = [p for p in used if p in by_path]
+        used = [p for p in used if p in by_path or p in builtin_ids]
         if not used:
             return 0
         self.entries, added, _skipped = mediabin.add_paths(self.entries, used)
@@ -416,8 +480,15 @@ class MediaBin(QWidget):
         if added:
             self._sync_player()
         when = datetime.datetime.now().isoformat(timespec="seconds")
-        self.library = assetlib.mark_used(self.library, [by_path[p] for p in used], when)
-        self._save_library()
+        if any(p in by_path for p in used):
+            self.library = assetlib.mark_used(self.library, [by_path[p] for p in used if p in by_path], when)
+            self._save_library()
+        if any(p in builtin_ids for p in used):
+            self.builtin = assetlib.mark_used(self.builtin, [builtin_ids[p] for p in used if p in builtin_ids], when)
+            try:
+                assetlib.save_index(self.builtin_root, self.builtin)
+            except OSError:
+                pass
         self._refresh()
         self.changed.emit()
         return len(used)
@@ -430,7 +501,13 @@ class MediaBin(QWidget):
     def _fill_categories(self):
         """分類下拉：全部＋內建分類（全域再加上用到的自訂分類）；原本選的還在就留著。"""
         keep = self.category_box.currentData()
-        pairs = assetlib.categories_in(self.library) if self.scope == "global" else list(assetlib.CATEGORIES)
+        if self.scope == "builtin":  # 內建只列有的分類（底圖、倒數、圖形）
+            pairs = []
+            for item in self.builtin:
+                if (item["category"], item["category"]) not in pairs:
+                    pairs.append((item["category"], item["category"]))
+        else:
+            pairs = assetlib.categories_in(self.library) if self.scope == "global" else list(assetlib.CATEGORIES)
         self.category_box.blockSignals(True)
         try:
             self.category_box.clear()
@@ -452,12 +529,14 @@ class MediaBin(QWidget):
         """
         text, category = self.search_box.text(), self.category()
         out = []
-        if self.scope == "global":
-            for item in assetlib.search(self.library, text, category=category):
-                path = assetlib.path_of(self.library_root, item)
+        if self.scope in ("global", "builtin"):
+            root, items = self._store()
+            for item in assetlib.search(items, text, category=category):
+                path = assetlib.path_of(root, item)
                 seconds = self.info.get(path, {}).get("seconds") or item.get("seconds")
                 tags = "、".join(item["tags"]) or "（沒有）"
-                tip = (f"{assetlib.category_name(item['category'])}：{item['name']}\n標籤：{tags}"
+                license_ = f"\n授權：{item['license']}" if item["license"] else ""
+                tip = (f"{assetlib.category_name(item['category'])}：{item['name']}\n標籤：{tags}{license_}"
                        f"\n加入：{item['added'] or '—'}　最後使用：{item['used'][:10] or '還沒用過'}\n{path}")
                 out.append((path, item["kind"], (STAR if item["star"] else "") + item["name"], seconds, tip))
             return out
@@ -554,8 +633,9 @@ class MediaBin(QWidget):
         """〔接到主片後面〕（E-11d1）：選取的影片照素材庫的順序接在主片後面。回傳是否開始。"""
         chosen = set(self.selected_paths())
         paths = [e["path"] for e in self.entries if e["path"] in chosen]  # 照素材庫排的順序，不是點選的順序
-        if self.scope == "global":
-            order = [assetlib.path_of(self.library_root, i) for i in assetlib.search(self.library)]
+        if self.scope in ("global", "builtin"):
+            root, items = self._store()
+            order = [assetlib.path_of(root, i) for i in assetlib.search(items)]
             paths = [p for p in order if p in chosen]  # 照格子排的順序
         if not paths or any(mediabin.kind_of(p) != "video" for p in paths):
             return False
@@ -646,6 +726,8 @@ class MediaBin(QWidget):
             return None
         menu = QMenu(self)
         menu.setObjectName("binMenu")
+        if self.scope == "builtin":
+            return None  # 內建素材沒有要改的（星號、標籤、刪除都不開放）
         if self.scope == "global":
             ids = self.selected_ids()
             starred = all(item["star"] for item in self.library if item["id"] in ids)
@@ -682,6 +764,8 @@ class MediaBin(QWidget):
 
     def remove_selected(self):
         paths = self.selected_paths()
+        if self.scope == "builtin":
+            return 0  # 內建素材不能刪（按鈕也停用）
         if self.scope == "global":
             return self._remove_from_library(paths)
         self.entries = mediabin.remove_paths(self.entries, paths)
@@ -739,7 +823,11 @@ class MediaBin(QWidget):
                 item.setSelected(path in keep)
         finally:
             self.list.blockSignals(False)
-        if self.scope == "global":
+        if self.scope == "builtin":
+            self.empty_label.setText(self.note or (BUILTIN_EMPTY_TEXT if not self.builtin
+                                                   else (NO_MATCH_TEXT if not shown else "")))
+            self.empty_label.setVisible(bool(self.empty_label.text()))
+        elif self.scope == "global":
             self.empty_label.setText(self.note or (GLOBAL_EMPTY_TEXT if not self.library
                                                    else (NO_MATCH_TEXT if not shown else "")))
             self.empty_label.setVisible(bool(self.empty_label.text()))
@@ -757,12 +845,13 @@ class MediaBin(QWidget):
 
     def _fill_tag_links(self, shown):
         """全域分頁：格子裡素材最常用的幾個標籤（搜尋框已經有的不列），點一下就篩。"""
-        if self.scope != "global" or not shown:
+        if self.scope == "project" or not shown:
             self.tags_label.clear()
             self.tags_label.hide()
             return
         visible = {path for path, *_rest in shown}
-        items = [i for i in self.library if assetlib.path_of(self.library_root, i) in visible]
+        root, store = self._store()
+        items = [i for i in store if assetlib.path_of(root, i) in visible]
         have = assetlib.query_words(self.search_box.text())
         tags = [t for t, _n in assetlib.tag_counts(items) if t.lower() not in have][:TAG_LINKS]
         # 一個標籤不折行（中文字之間本來可以斷）：字跟字中間放「不斷行」的連接字元，只影響顯示
@@ -776,7 +865,8 @@ class MediaBin(QWidget):
         ready = bool(self.player.media_path)
         self.add_btn.setEnabled(bool(paths) and ready)
         self.main_btn.setEnabled(len(paths) == 1 and mediabin.kind_of(paths[0]) == "video")
-        self.remove_btn.setEnabled(bool(paths))
+        self.remove_btn.setEnabled(bool(paths) and self.scope != "builtin")
+        self.import_btn.setEnabled(self.scope != "builtin")
         self.append_btn.setEnabled(bool(paths) and ready and all(mediabin.kind_of(p) == "video" for p in paths)
                                    and not self.player.main_rebuilding())
         self.preview_btn.setEnabled(len(paths) == 1 and mediabin.kind_of(paths[0]) in ("video", "audio"))

@@ -457,6 +457,10 @@ if old_app_src is not None:
         # 同名加編號、不覆蓋）、複製、專案路徑換成新的那一份；零 GUI 依賴、不 import config（全新檔案，
         # 專案檔的位置由外面傳進來）。介面在 gui_qt/editor.py 的〔檔案〕選單，test_collect.py 驗規則。
         "subtitle/collect.py",
+        # 剪輯器 E-13a2：內建素材——清單（純色底、漸層底、倒數、圖形）、圖形的幾何、倒數片的 ffmpeg 參數、
+        # 產生過的記號與登記進索引；零 GUI 依賴、不 import config（全新檔案，畫圖在 gui_qt/builtin_assets.py）。
+        # test_builtinassets.py 驗規則。
+        "subtitle/builtinassets.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
