@@ -231,6 +231,7 @@ FEATURE_MAP = (
     ("標出點（E-10a）", "mark_out_tool", "timeline"),
     ("剪掉入點到出點那一段（E-10a，新功能：X；跟自動剪點一起決定預覽剪後與照剪點輸出）", "cut_range_tool", "timeline"),
     ("吸附開關（E-2b）", "snap_tool", "timeline"),
+    ("吸附線（E-12m 新增：拖曳吸到東西時在吸附點畫虛線；四頁籤的時間軸也有）", "player_panel.timeline", "timeline"),
     ("剪後檢視（E-10g，新功能：整條時間軸換成剪後的座標，跟輸出一樣；點了跳過去。E-10g2：字幕、素材可以選、拖曳改時間）",
      "ripple_tool", "timeline"),
     ("縮放滑桿（E-2b）", "zoom_slider", "timeline"),

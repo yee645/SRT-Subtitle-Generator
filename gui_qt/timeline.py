@@ -248,6 +248,7 @@ def _palette_colors(view):
         "cue_sel_pen": t["text.primary"],
         "cue_text": t["track.text"],
         "playhead": t["accent"],
+        "snap_line": t["text.primary"],  # E-12m：吸附線（虛線，跟強調色實線的播放頭分得開）
         # 剪點：半透明（深色底要濃一點才看得到），邊線與剪點列的方塊不透明
         "cut": alpha(t["track.cut"], 80 if dark else 64),
         "cut_edge": t["track.cut"],
@@ -507,6 +508,12 @@ class TimelineView(QGraphicsView):
         self.playhead = QGraphicsLineItem()
         self.playhead.setZValue(10)
         self.scene_.addItem(self.playhead)
+        # 吸附線（E-12m，照剪映、Premiere）：拖曳時吸到播放頭或別的東西的邊，在吸附點畫一條貫穿各列的虛線
+        self.snap_line = QGraphicsLineItem()
+        self.snap_line.setZValue(11)
+        self.snap_line.setVisible(False)
+        self.scene_.addItem(self.snap_line)
+        self.snap_line_at = None  # 吸附線在第幾秒（沒吸到是 None）
         self._relayout()
 
     # ---- 對外 ----------------------------------------------------------
@@ -1123,6 +1130,22 @@ class TimelineView(QGraphicsView):
         self.horizontalScrollBar().setValue(int(round(anchor_sec * new - anchor_x)))
         self.zoomChanged.emit(new)
 
+    def _snap(self, seconds, targets):
+        """吸附（`cueedit.snap`），吸到就在吸附點畫吸附線、沒吸到就收起來（E-12m）。回傳吸附後的秒數。"""
+        t = cueedit.snap(seconds, targets, self.snap_tolerance())
+        self._show_snap_line(t if t != seconds else None)
+        return t
+
+    def _show_snap_line(self, seconds):
+        """在第 seconds 秒畫吸附線（None＝收起來）。"""
+        self.snap_line_at = seconds
+        if seconds is None:
+            self.snap_line.setVisible(False)
+            return
+        x = float(seconds) * self.px_per_sec
+        self.snap_line.setLine(x, self.row_y["ruler"], x, self.total_h)
+        self.snap_line.setVisible(True)
+
     def snap_tolerance(self):
         """吸附的距離（秒）：SNAP_PX 換成秒數；關掉吸附時是 0（只有剛好落在吸附點上才算）。"""
         return SNAP_PX / self.px_per_sec if self.snap_enabled else 0.0
@@ -1324,7 +1347,7 @@ class TimelineView(QGraphicsView):
             pps = self.px_per_sec
             delta = self.mapToScene(int(pos.x()), 0).x() / pps - pressed
             base = start0 if part == cueedit.START else end0
-            t = cueedit.snap(base + delta, [self.position_ms / 1000.0], self.snap_tolerance())
+            t = self._snap(base + delta, [self.position_ms / 1000.0])
             t = min(max(t, 0.0), self.duration or t)
             start, end = (min(t, end0 - 0.05), end0) if part == cueedit.START else (start0, max(t, start0 + 0.05))
             self.main_segments[index] = (start, end)
@@ -1345,7 +1368,7 @@ class TimelineView(QGraphicsView):
             kind, index, part, item0, edge0, pressed = self._track_trim
             pps = self.px_per_sec
             delta = self.mapToScene(int(pos.x()), 0).x() / pps - pressed
-            t = cueedit.snap(edge0 + delta, self._track_snap_targets(kind, index), self.snap_tolerance())
+            t = self._snap(edge0 + delta, self._track_snap_targets(kind, index))
             self.tracks[kind][index] = assemble_mod.trim_item(kind, item0, part, t, self.duration)
             self._refresh_track(kind, index)
             event.accept()
@@ -1367,11 +1390,11 @@ class TimelineView(QGraphicsView):
             start0, end0 = assemble_mod.item_span(kind, dict(self.tracks[kind][index], at=at0),
                                                   self.duration)
             targets = self._track_snap_targets(kind, index)
-            at = cueedit.snap(at0 + delta, targets, self.snap_tolerance())
-            # 尾巴也能吸：頭沒吸到時，看尾巴（at＋原本長度）有沒有靠近吸附點
+            at = self._snap(at0 + delta, targets)
+            # 尾巴也能吸：頭沒吸到時，看尾巴（at＋原本長度）有沒有靠近吸附點（吸附線畫在尾巴吸到的地方）
             if at == at0 + delta:
                 length = end0 - start0
-                tail = cueedit.snap(at0 + delta + length, targets, self.snap_tolerance())
+                tail = self._snap(at0 + delta + length, targets)
                 at = tail - length
             self.tracks[kind][index]["at"] = assemble_mod.clamp_at(at, self.duration)
             self._refresh_track(kind, index)
@@ -1387,7 +1410,7 @@ class TimelineView(QGraphicsView):
                 targets = [self.position_ms / 1000.0]
                 for _i, cue in self.cues:
                     targets += [float(cue["start"]), float(cue["end"])]
-                t = cueedit.snap(base + delta, targets, self.snap_tolerance())
+                t = self._snap(base + delta, targets)
                 marks = list(self.cut_marks)
                 marks[index] = dict(marks[index], start=start0, end=end0)
                 start, end = cutmarks_mod.drag_mark_edge(marks, index, part, t,
@@ -1414,6 +1437,11 @@ class TimelineView(QGraphicsView):
             else:
                 base = start0 if part == cueedit.START else end0
                 self._drag_times = cueedit.drag_edge(self._source, index, part, base + delta, **common)
+            # 字幕的吸附在 cueedit 裡面做：邊剛好落在播放頭上＝吸到了（E-12m）
+            head = self.position_ms / 1000.0
+            raw = (start0 + delta, start0 + delta + (end0 - start0)) if part == cueedit.BODY else (base + delta,)
+            hit = [e for e in self._drag_times if abs(e - head) < 1e-6 and all(abs(v - head) > 1e-6 for v in raw)]
+            self._show_snap_line(head if hit and self.snap_enabled else None)
             self._refresh_cue(index)
             event.accept()
             return
@@ -1447,6 +1475,7 @@ class TimelineView(QGraphicsView):
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         self._dragging = False
+        self._show_snap_line(None)  # E-12m：放開就收起吸附線
         if self._main_trim:
             index, part, start0, end0, _pressed = self._main_trim
             self._main_trim = None
@@ -1517,6 +1546,8 @@ class TimelineView(QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key_Escape:
+            self._show_snap_line(None)  # E-12m：反悔也收起吸附線
         if event.key() == Qt.Key_Escape and self._main_trim:
             # 修主片頭尾修到一半反悔：放回原樣，什麼都不送出
             index, _part, start0, end0, _pressed = self._main_trim
@@ -1622,6 +1653,9 @@ class TimelineView(QGraphicsView):
         self.cue_bg.setRect(0, self.row_y["cues"], width, self.row_h["cues"])
         self.cue_bg.setBrush(QBrush(self.colors["row"]))
         self.playhead.setPen(QPen(self.colors["playhead"], 2))
+        if hasattr(self, "snap_line"):
+            self.snap_line.setPen(QPen(self.colors["snap_line"], 1, Qt.DashLine))
+            self._show_snap_line(self.snap_line_at)
         self._build_cues()
         self._build_cut_marks()
         self._build_seams()
