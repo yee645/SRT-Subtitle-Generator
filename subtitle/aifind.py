@@ -52,8 +52,8 @@ def what_is_sent(query):
     return f"只有你打的那句話（「{clean_query(query)}」）"
 
 
-def _json_object(text):
-    """回覆裡的第一個 JSON 物件（AI 有時會包 ```json 或多講一句）。"""
+def json_object(text, error=None):
+    """回覆裡的第一個 JSON 物件（AI 有時會包 ```json 或多講一句）。找不到拋 error（預設 PlanError）。"""
     text = str(text or "")
     start = text.find("{")
     while start != -1:
@@ -72,12 +72,12 @@ def _json_object(text):
                         return value
                     break
         start = text.find("{", start + 1)
-    raise PlanError("AI 的回覆裡找不到搜尋詞")
+    raise error or PlanError("AI 的回覆裡找不到搜尋詞")
 
 
 def parse_plan(text):
     """AI 的回覆 → {"words": [...], "kind": "", "length": ""}。讀不懂拋 PlanError。"""
-    data = _json_object(text)
+    data = json_object(text)
     raw = data.get("words")
     if not isinstance(raw, list):
         raise PlanError("AI 的回覆裡沒有搜尋詞")
