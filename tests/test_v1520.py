@@ -461,6 +461,11 @@ if old_app_src is not None:
         # 產生過的記號與登記進索引；零 GUI 依賴、不 import config（全新檔案，畫圖在 gui_qt/builtin_assets.py）。
         # test_builtinassets.py 驗規則。
         "subtitle/builtinassets.py",
+        # 剪輯器 E-14a：AI 助手設定與連線規則——不使用／本機開源模型／雲端（Claude、Gemini、OpenAI、自訂）、
+        # 金鑰只送給自己那家、官方網址固定、只限本機時擋雲端、送出前寫明送什麼送去哪、組請求與讀回覆；
+        # 零 GUI 依賴、不 import config（全新檔案，設定由外面傳進來；SDK 延遲 import、連線物件可換成假的）。
+        # 介面在 gui_qt/ai_dialog.py，test_aiassist.py 驗規則。
+        "subtitle/aiassist.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
