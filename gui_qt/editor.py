@@ -1405,9 +1405,12 @@ class EditorWindow(MainWindow):
     # ---- 把素材收進專案資料夾（E-13a1c）----
     def _confirm_collect(self, text):
         """問一聲（測試換掉）。"""
-        answer = QMessageBox.question(self, "把素材收進專案資料夾", text, QMessageBox.Yes | QMessageBox.No,
-                                      QMessageBox.Yes)
-        return answer == QMessageBox.Yes
+        box = QMessageBox(QMessageBox.Question, "把素材收進專案資料夾", text, parent=self)
+        go = box.addButton("複製並存專案", QMessageBox.AcceptRole)
+        box.addButton("取消", QMessageBox.RejectRole)
+        box.setDefaultButton(go)
+        box.exec()
+        return box.clickedButton() is go
 
     def collect_assets(self):
         """

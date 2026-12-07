@@ -673,8 +673,12 @@ class MediaBin(QWidget):
 
     def _confirm(self, text):
         """問一聲（測試換掉）。"""
-        answer = QMessageBox.question(self, "從全域素材庫刪掉", text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        return answer == QMessageBox.Yes
+        box = QMessageBox(QMessageBox.Question, "從全域素材庫刪掉", text, parent=self)
+        delete = box.addButton("刪掉", QMessageBox.DestructiveRole)
+        keep = box.addButton("取消", QMessageBox.RejectRole)
+        box.setDefaultButton(keep)  # 刪檔：預設不要
+        box.exec()
+        return box.clickedButton() is delete
 
     def remove_selected(self):
         paths = self.selected_paths()
