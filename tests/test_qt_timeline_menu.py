@@ -110,9 +110,9 @@ else:
     win._exec_menu = fake_exec
 
     # 6. 沒有片子：不跳
-    pt0 = tv.mapFromScene(QPointF(10, tv.row_y["cues"] + 5))
+    pt0 = tv.mapFromScene(QPointF(10, tv.row_y["overlays"] + 5))  # 疊加列：有片子時空白處也有選單
     QApplication.sendEvent(tv.viewport(), QContextMenuEvent(QContextMenuEvent.Mouse, pt0, tv.viewport().mapToGlobal(pt0)))
-    check("沒有片子：按右鍵不跳選單", not shown)
+    check("沒有片子：按右鍵不跳選單（疊加列也不跳）", not shown)
 
     p.open_video(main)
     check("（準備）影片有畫面", wait_until(lambda: not p.video_item.nativeSize().isEmpty()))
