@@ -445,6 +445,10 @@ if old_app_src is not None:
         # （影片照 at、in；圖片每格同一張）、格數上限；純計算、零 GUI 依賴、不 import config（全新檔案）。
         # 畫在 gui_qt/timeline.py 的疊加塊上（縮圖條沿用 subtitle/filmstrip.py），test_cliptiles.py 驗規則。
         "subtitle/cliptiles.py",
+        # 剪輯器 E-12p：素材複製貼上——貼在播放頭的那一份（只換開始時間、深拷貝）、超出片尾照拖尾的規則截掉；
+        # 純計算、零 GUI 依賴、不 import config（全新檔案，截尾沿用 subtitle/assemble.py 的 trim_item）。
+        # 接在 gui_qt/player.py 的 paste_track，test_trackpaste.py 驗規則。
+        "subtitle/trackpaste.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

@@ -99,7 +99,7 @@ from gui_qt.overlay_handles import OverlayHandlesItem
 from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
-from subtitle import insertclip, mediabin, overlaydrag, verticalframe
+from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
 from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
@@ -497,6 +497,7 @@ class PlayerPanel(QWidget):
         self.tracks = {"overlays": [], "music": []}
         self.tracks_off = set()  # E-12h：軌道標頭關掉的軌（預覽與輸出都不算）
         self.tracks_locked = set()  # E-12j：軌道標頭鎖住的軌（不能改）
+        self.track_clipboard = None  # E-12p：複製的素材 (哪一軌, dict)；只存在程式裡，不碰系統剪貼簿
         # 上一次畫到時間軸上的素材軌：refresh_tracks 拿它比，有變就記一筆復原（每個改素材的地方都會呼叫 refresh_tracks）
         self._tracks_shadow = copy.deepcopy(self.tracks)
         self.add_overlay_btn = QPushButton("加入畫面…")
@@ -1394,6 +1395,52 @@ class PlayerPanel(QWidget):
         self.timeline.select_track_item(kind, -1, seek=False)
         self.refresh_tracks()
         return True
+
+    # ---- 素材複製貼上（E-12p，剪映、Premiere 的 Ctrl+C／Ctrl+V）-----------------------------------------
+    def copy_selected_track(self):
+        """
+        複製選取的那段疊加或音樂（只存在程式裡、不碰系統剪貼簿；鎖住的軌也能複製，只是讀）。
+        回傳哪一軌；沒選素材拋 ValueError。
+        """
+        selected = self.timeline.track_selected
+        if not selected or not 0 <= selected[1] < len(self.tracks.get(selected[0], ())):
+            raise ValueError("沒有選取素材：先點一下疊加或音樂那一列的方塊")
+        kind, index = selected
+        self.track_clipboard = (kind, copy.deepcopy(self.tracks[kind][index]))
+        return kind
+
+    def paste_error(self):
+        """現在按貼上會怎樣：貼得上是 ""，貼不上是原因（右鍵選單與狀態列用）。"""
+        if self.track_clipboard is None:
+            return "還沒有複製素材：選一段疊加或音樂按 Ctrl+C"
+        kind, item = self.track_clipboard
+        if not self.media_path or self.media_duration() <= 0:
+            return "還沒開影片"
+        if self.track_exporter.busy:
+            return "正在輸出多軌"
+        if kind in self.tracks_locked:
+            name = timeline_mod.TRACK_NAMES[kind]
+            return f"{name}軌鎖住了：先在時間軸左邊按{name}那一列的鎖頭打開"
+        if not os.path.isfile(item.get("path", "")):
+            return f"找不到 {os.path.basename(item.get('path', ''))}"
+        if not trackpaste.can_paste(self.player.position() / 1000.0, self.media_duration()):
+            return "播放頭太靠近片尾，貼不下"
+        return ""
+
+    def paste_track(self):
+        """
+        把複製的素材貼在播放頭（同一列、同樣設定，超出片尾的截掉；可以復原）。貼完選新的那段。
+        回傳 (哪一軌, 第幾段)；貼不了拋 ValueError（講原因）。
+        """
+        error = self.paste_error()
+        if error:
+            raise ValueError(error)
+        kind, item = self.track_clipboard
+        new = trackpaste.paste_item(kind, item, self.player.position() / 1000.0, self.media_duration())
+        self.tracks[kind].append(new)
+        self.refresh_tracks()
+        self.timeline.select_track_item(kind, len(self.tracks[kind]) - 1, seek=False)
+        return kind, len(self.tracks[kind]) - 1
 
     def remove_selected_track(self):
         selected = self.timeline.track_selected

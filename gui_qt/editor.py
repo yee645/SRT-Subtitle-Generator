@@ -87,7 +87,8 @@ MENUS = (
               ("審片標記匯出 EDL…", "marker_list.edl_btn", ""), ("審片標記複製成 YouTube 章節", "marker_list.chapters_btn", ""),
               None, ("關閉視窗", "@close", ""))),
     ("編輯", (("復原", "player_panel.undo_btn", "Ctrl+Z"), ("重做", "player_panel.redo_btn", "Ctrl+Shift+Z"), None,
-              ("在播放頭分割", "split_tool", "Ctrl+B"), ("刪除選取", "delete_tool", "Delete"), None,
+              ("在播放頭分割", "split_tool", "Ctrl+B"), ("刪除選取", "delete_tool", "Delete"),
+              ("複製素材", "@copy_selection", "Ctrl+C"), ("貼上素材到播放頭", "@paste_at_playhead", "Ctrl+V"), None,
               ("標入點", "@mark:in", "I"), ("標出點", "@mark:out", "O"), ("剪掉入點到出點", "@mark:cut", "X"),
               ("恢復入點到出點", "@mark:restore", "Shift+X"), ("清掉入出點", "@mark:clear", "Alt+X"),
               ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("一鍵剪口播", "player_panel.talk_btn", ""), ("片段照時間排回", "@reset_order", ""), None,
@@ -239,6 +240,8 @@ FEATURE_MAP = (
     ("時間軸（字幕、波形、縮圖、剪點、素材軌）", "player_panel.timeline", "timeline"),
     ("音樂塊上的波形（E-12k 新增：照進點、循環、音量；四頁籤的時間軸也有）", "player_panel.timeline", "timeline"),
     ("疊加塊上的縮圖（E-12n 新增：圖片每格同一張、影片照進點取畫面；四頁籤的時間軸也有）", "player_panel.timeline", "timeline"),
+    ("素材複製貼上（E-12p 新增：選疊加或音樂的一段 Ctrl+C，Ctrl+V 貼在播放頭；編輯選單與右鍵選單也有）",
+     "player_panel.timeline", "timeline"),
     ("時間軸右鍵選單（E-12o 新增：分割、刪除、這一列的鎖定與隱藏／靜音，接工具列與軌道標頭現有的動作）",
      "player_panel.timeline", "timeline"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
@@ -1358,6 +1361,12 @@ class EditorWindow(MainWindow):
             note = self.TIMELINE_MENU_LOCKED if locked else ""
             add("split", f"在播放頭分割{note}\t{SPLIT_KEY}", self.split_at_playhead, not locked)
             add("delete", f"刪除{note}\tDelete", self.delete_selection, not locked)
+            if picked == "track":
+                add("copy", "複製\tCtrl+C", self.copy_selection)  # E-12p：鎖住的軌也能複製（只是讀）
+        if picked or row in timeline_mod.TRACK_NAMES:
+            error = p.paste_error()  # E-12p：貼在播放頭；貼不上就停用、寫原因
+            add("paste", "貼上到播放頭" + (f"（{error}）" if error and p.track_clipboard is not None else "")
+                + "\tCtrl+V", self.paste_at_playhead, not error)
         if row in timeline_mod.TRACK_NAMES:
             if not menu.isEmpty():
                 menu.addSeparator()
@@ -1385,6 +1394,28 @@ class EditorWindow(MainWindow):
 
     def _exec_menu(self, menu, global_pos):
         menu.exec(global_pos)
+
+    def copy_selection(self):
+        """Ctrl+C（E-12p）：複製選取的疊加或音樂。回傳哪一軌；不能複製回傳 ""，狀態列講原因。"""
+        try:
+            kind = self.player_panel.copy_selected_track()
+        except ValueError as exc:
+            self.statusBar().showMessage(f"不能複製：{exc}", 5000)
+            return ""
+        self.statusBar().showMessage(f"已複製這段{TRACK_TITLES.get(kind, '素材')}：把播放頭移到要放的地方，按 Ctrl+V 貼上",
+                                     5000)
+        return kind
+
+    def paste_at_playhead(self):
+        """Ctrl+V（E-12p）：把複製的素材貼在播放頭。回傳 (哪一軌, 第幾段)；貼不了回傳 None，狀態列講原因。"""
+        try:
+            kind, index = self.player_panel.paste_track()
+        except ValueError as exc:
+            self.statusBar().showMessage(f"不能貼上：{exc}", 5000)
+            return None
+        self.statusBar().showMessage(f"已貼上{TRACK_TITLES.get(kind, '素材')}，選著貼上的那段（Ctrl+Z 可以復原）", 5000)
+        self._update_timeline_tools()
+        return kind, index
 
     def split_at_playhead(self):
         """
@@ -1630,6 +1661,9 @@ class EditorWindow(MainWindow):
         # E-2b：剪映的分割、刪除（Delete 在打字的地方是那個欄位自己的，不會被這裡搶走）
         bindings.append((QKeySequence(SPLIT_KEY), self.split_at_playhead))
         bindings.append((QKeySequence(QKeySequence.Delete), self.delete_selection))
+        # E-12p：素材複製貼上（打字的地方 Ctrl+C／V 是那個欄位自己的複製貼上，不會被這裡搶走）
+        bindings.append((QKeySequence(QKeySequence.Copy), self.copy_selection))
+        bindings.append((QKeySequence(QKeySequence.Paste), self.paste_at_playhead))
         # E-6a：播放、J／K／L、逐格、縮放、匯出、存專案（打字的地方會自己留下這些字，不會被搶走）
         actions = {"play": p.toggle_play, "rewind": lambda: self.jkl("J"), "pause": lambda: self.jkl("K"),
                    "forward": lambda: self.jkl("L"), "prev_frame": lambda: self.step_frame(-1),
