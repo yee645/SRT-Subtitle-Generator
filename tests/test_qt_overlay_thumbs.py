@@ -155,6 +155,21 @@ else:
     check("檔名底下墊一塊、在縮圖上面、檔名在它上面", len(plates) == 1 and labels
           and kids.index(thumbs[-1]) < kids.index(plates[0]) < kids.index(labels[0]))
 
+    p.tracks["overlays"][0]["duration"] = 0.1  # 很窄（不畫檔名）的塊：縮圖照樣截在塊尾
+    p.refresh_tracks()
+    wait(30)
+    narrow = block(0).rect()
+    check("（準備）窄到不畫檔名", narrow.width() <= 24 and not plate(0)[1], narrow.width())
+    check("窄的塊：縮圖照樣鋪、超出的截掉（不會畫到塊外面）", tv.overlay_thumb_items(0)
+          and bool(block(0).flags() & QGraphicsItem.ItemClipsChildrenToShape)
+          and block(0).sceneBoundingRect().right() <= narrow.right() + 1.5
+          and block(0).childrenBoundingRect().right() > narrow.right(), (narrow, block(0).childrenBoundingRect()))
+    outside = pixel(0, (narrow.right() + 6) / pps)
+    check("窄的塊：塊外面看不到那張圖", not (outside[0] > 200 and outside[1] > 200 and outside[2] < 80), outside)
+    p.tracks["overlays"][0]["duration"] = 2.0
+    p.refresh_tracks()
+    wait(30)
+
     # ----- 2 -----
     check("（準備）加一段影片（3 秒開始、進點 1 秒＝綠、藍）", p.add_track("overlays", clip, at=3.0) and not errors,
           str(errors))
