@@ -93,6 +93,17 @@ def pixmap(name, color, size=20, ratio=1.0):
     return out
 
 
+def toggle_icon(off_name, on_name, color, disabled, active, size=20):
+    """開關按鈕的 QIcon（E-12l）：沒按下是 off_name（一般色），按下是 on_name（強調色），停用用停用色。"""
+    out = QIcon()
+    for ratio in (1.0, 2.0):
+        out.addPixmap(pixmap(off_name, color, size, ratio), QIcon.Normal, QIcon.Off)
+        out.addPixmap(pixmap(on_name, active, size, ratio), QIcon.Normal, QIcon.On)
+        out.addPixmap(pixmap(off_name, disabled, size, ratio), QIcon.Disabled, QIcon.Off)
+        out.addPixmap(pixmap(on_name, disabled, size, ratio), QIcon.Disabled, QIcon.On)
+    return out
+
+
 def icon(name, color, disabled=None, active=None, size=20):
     """QIcon：一般、停用（`disabled`）、選取／打開（`active`）各一張。高解析度螢幕另畫兩倍大的一份。"""
     out = QIcon()

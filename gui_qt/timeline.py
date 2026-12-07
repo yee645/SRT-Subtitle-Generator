@@ -333,6 +333,8 @@ class WaveRow(_Row):
             self.paint_note(painter, self.timeline.wave_note, colors)
             return
         left, right = int(math.floor(rect.left())), int(math.ceil(rect.right()))
+        if self.timeline.main_muted:  # E-12l：主片靜音，波形淡掉（跟關掉的軌一樣）
+            painter.setOpacity(TRACK_OFF_OPACITY)
         columns = self.timeline.wave_columns(left, right)
         mid = self.row_y + self.row_h / 2
         half = self.row_h / 2 - 2
@@ -488,6 +490,7 @@ class TimelineView(QGraphicsView):
         self.tracks_locked = set()  # 鎖住的軌（E-12j）：不能拖、修、拖淡入淡出把手
         # 音樂塊上的波形（E-12k）：音樂檔 → 峰值表（抽不到是 None，不再抽）；背景抽、抽好重畫音樂軌
         self.music_peaks = {}
+        self.main_muted = False  # E-12l：主片靜音（「聲音」列的波形淡掉；播放器那邊決定）
         self.music_wave_loader = MusicWaveLoader(self)
         self.music_wave_loader.ready.connect(self._on_music_peaks)
         # 修頭尾：(哪一軌, 第幾段, "start"/"end", 原本的 dict, 原本那個邊的秒數, 按下的秒數)
@@ -738,6 +741,13 @@ class TimelineView(QGraphicsView):
             self.tracks_off = off
             self._build_tracks()
             self.rowsChanged.emit()  # 標頭重畫
+
+    def set_main_muted(self, muted):
+        """主片靜音（E-12l）：「聲音」列的波形淡掉。"""
+        muted = bool(muted)
+        if muted != self.main_muted:
+            self.main_muted = muted
+            self.wave.update()
 
     def set_tracks_locked(self, locked):
         """哪幾軌鎖住了（E-12j）：上面的方塊畫斜線、不能拖，標頭的鎖頭跟著換。"""

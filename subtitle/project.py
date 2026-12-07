@@ -281,7 +281,8 @@ def _bin(paths):
 
 # 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記、E-11e1 切片籃、E-12g 主片音量（原本的大小不寫）、
 # E-12h 關掉的軌（都開著不寫）
-OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off", "tracks_locked"}  # E-12j 鎖住的軌（都沒鎖不寫）
+OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off", "tracks_locked",  # E-12j 鎖住的軌（都沒鎖不寫）
+                 "muted"}  # E-12l 主片靜音（沒靜音不寫）
 
 
 def _tracks_off(value) -> list:
@@ -339,6 +340,11 @@ def normalize_state(state) -> dict:
     volume = _main_volume(state.get("volume", 1.0))
     if volume != 1.0:
         out["volume"] = volume
+    muted = state.get("muted", False)
+    if not isinstance(muted, bool):
+        raise ProjectError("主片靜音要是 true 或 false")
+    if muted:  # E-12l：主片靜音（音量另外記著，打開時回到原本的大小）
+        out["muted"] = True
     out["cues"] = _cues(state.get("cues") or [])
     out["tracks"] = _tracks(state.get("tracks") or {}, out["media"])
     out["cuts"] = _cuts(state.get("cuts") or {})
@@ -354,7 +360,7 @@ def normalize_state(state) -> dict:
         raise ProjectError(str(exc)) from None
     if basket:  # 選填（E-11e1）：切片籃空的就不寫，舊專案與舊程式都照舊
         out["basket"] = basket
-    if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"] or "volume" in out) and not out["media"]:
+    if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"] or "volume" in out or "muted" in out) and not out["media"]:
         raise ProjectError("有素材軌或畫面調整，卻沒有主片")
     return out
 
@@ -402,7 +408,8 @@ def to_document(state, project_path) -> dict:
         "format": FORMAT,
         "version": VERSION,
         "media": {"file": _portable(state["media"], base) if state["media"] else None,
-                  "adjust": state["adjust"], **({"volume": state["volume"]} if "volume" in state else {})},
+                  "adjust": state["adjust"], **({"volume": state["volume"]} if "volume" in state else {}),
+                  **({"muted": True} if state.get("muted") else {})},
         "subtitles": {"file": _portable(state["subtitles"], base) if state["subtitles"] else None,
                       "cues": state["cues"]},
         "tracks": tracks,
@@ -466,6 +473,7 @@ def from_document(doc, project_path):
         "media": _resolve(media["file"], base, "主片", missing) if media.get("file") else "",
         "adjust": media.get("adjust") or {},
         "volume": media.get("volume", 1.0),
+        "muted": media.get("muted", False),
         "subtitles": _resolve(subtitles["file"], base, "字幕檔", missing) if subtitles.get("file") else "",
         "cues": subtitles.get("cues") or [],
         "tracks": resolved,
