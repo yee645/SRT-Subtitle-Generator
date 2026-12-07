@@ -216,6 +216,39 @@ def no_sdk(conn):
     raise ai.AIError("缺少 anthropic 套件")
 
 
+# 真正的 SDK 物件：網址一律明寫（環境變數不能把資料改送到別處）。用假的 anthropic／openai 模組看收到什麼。
+import types  # noqa: E402
+
+made = []
+
+
+def fake_sdk(name, cls):
+    mod = types.ModuleType(name)
+    setattr(mod, cls, lambda **kw: made.append((name, kw)) or object())
+    return mod
+
+
+saved_mods = {n: sys.modules.get(n) for n in ("anthropic", "openai")}
+sys.modules["anthropic"] = fake_sdk("anthropic", "Anthropic")
+sys.modules["openai"] = fake_sdk("openai", "OpenAI")
+try:
+    ai.make_client(ai.connection(cloud()))
+    ai.make_client(ai.connection(cloud(provider="openai", cloud_model="m")))
+    ai.make_client(ai.connection(local()))
+finally:
+    for n, m in saved_mods.items():
+        if m is None:
+            sys.modules.pop(n, None)
+        else:
+            sys.modules[n] = m
+check("SDK：Claude 用 anthropic、明寫官方網址與它自己的金鑰", made[0][0] == "anthropic"
+      and made[0][1].get("base_url") == "https://api.anthropic.com" and made[0][1].get("api_key") == "sk-ant", str(made[:1]))
+check("SDK：OpenAI 明寫網址與它自己的金鑰", made[1][0] == "openai" and made[1][1].get("base_url") == "https://api.openai.com/v1"
+      and made[1][1].get("api_key") == "sk-oa")
+check("SDK：本機明寫本機網址、佔位金鑰", made[2][1].get("base_url") == "http://localhost:11434/v1"
+      and made[2][1].get("api_key") == ai.PLACEHOLDER_KEY)
+
+
 try:
     ai.ask(c, "s", "u", client_factory=no_sdk)
     check("缺套件講清楚", False)
