@@ -11,6 +11,9 @@ E-13a1a：上面多〔專案〕〔全域〕切換、搜尋框與分類下拉。�
 全域素材庫（`subtitle/assetlib.py`，資料夾在設定檔旁邊的「素材庫」，測試換 `LIBRARY_ROOT`）：〔匯入素材…〕複製
 一份進素材庫、〔移除〕刪掉那份複本（先問）。全域素材一樣能拖到時間軸、加到播放頭、看素材、開成主片；
 放上時間軸或接到主片的，自動記進這個專案的素材庫並更新「最後使用」。
+
+E-13a3a：〔找免費素材…〕開 `gui_qt/free_assets.py`（Openverse 的官方 API）；「只限本機」開著時按鈕停用、
+提示寫原因。下載到全域的經 `import_online`（作者、授權、出處填好）。設定由編輯器給 `config_getter`。
 """
 import datetime
 import os
@@ -27,7 +30,9 @@ from PySide6.QtWidgets import (
 
 from subtitle import assemble as assemble_mod
 from subtitle import assetlib
+from subtitle import freeassets
 from subtitle import mediabin
+from subtitle import netpolicy
 
 THUMB_SIZE = QSize(112, 63)  # 16:9
 EMPTY_TEXT = "匯入影片、圖片、聲音之後排在這裡：拖到下面的時間軸上，或選好按〔加到播放頭〕。"
@@ -76,6 +81,8 @@ def probe_info(path):
     return info
 
 
+FREE_TIP = ("從 Openverse 找可以合法使用的音樂、音效、圖片（只走官方 API；預設只列 CC0、公眾領域、CC BY），"
+            "下載到全域素材庫或這個專案。搜尋時只送出關鍵字")
 APPEND_TIP = ("選取的影片照素材庫的順序整支接在主片後面（多支手機片接成一支）：在主片旁邊輸出一支新的主片"
               "「片名_接片1.mp4」（原本的不動），要一點時間——同一台機器、同一個設定拍的直接接、不重新壓縮，幾秒就好；"
               "接上來的每一支是畫面軌上獨立的一段，"
@@ -146,6 +153,8 @@ class MediaBin(QWidget):
         self.library_root = ""
         self._library_loaded = False
         self.note = ""          # 最近一次匯入／讀索引要講的話（下面那一行）
+        self.config_getter = lambda: {}   # E-13a3a：編輯器換成讀它的設定（看「只限本機」、存線上素材的設定）
+        self.free_dialog = None
         self.project_btn = QPushButton("專案")
         self.project_btn.setToolTip("只在這個專案用的素材（跟著專案存）")
         self.global_btn = QPushButton("全域")
@@ -188,6 +197,7 @@ class MediaBin(QWidget):
         self.preview_btn.setToolTip("在來源監看播這個影片或聲音（不動主片）：標入出點，只把那一段放到時間軸的播放頭")
         self.remove_btn = QPushButton("移除")
         self.remove_btn.setToolTip(REMOVE_TIP)
+        self.free_btn = QPushButton("找免費素材…")  # E-13a3a
 
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
@@ -196,6 +206,7 @@ class MediaBin(QWidget):
         buttons.addStretch(1)
         main_row = QHBoxLayout()  # 接片一行自己放：跟上面四顆擠一行，窄的左側面板放不下
         main_row.addWidget(self.append_btn)
+        main_row.addWidget(self.free_btn)
         main_row.addStretch(1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -225,6 +236,7 @@ class MediaBin(QWidget):
         self.append_btn.clicked.connect(lambda _c=False: self.append_selected())
         self.remove_btn.clicked.connect(lambda _c=False: self.remove_selected())
         self.preview_btn.clicked.connect(lambda _c=False: self.preview_selected())
+        self.free_btn.clicked.connect(lambda _c=False: self.open_free_assets())
         self.list.itemSelectionChanged.connect(self._update_buttons)
         self.list.itemDoubleClicked.connect(lambda _item: self.add_selected())
         self.project_btn.clicked.connect(lambda _c=False: self.set_scope("project"))
@@ -333,6 +345,46 @@ class MediaBin(QWidget):
         self._refresh()
         self.changed.emit()
         return len(used)
+
+    # ----- 線上免費素材（E-13a3a） -----
+    def free_blocked(self):
+        """〔找免費素材…〕現在能不能用：「只限本機」開著就回傳原因。"""
+        return netpolicy.blocked_reason("freeassets", self.config_getter() or {})
+
+    def open_free_assets(self):
+        """開〔找免費素材〕視窗（同一個視窗重複用）；只限本機開著就不開、在下面那一行講。"""
+        reason = self.free_blocked()
+        if reason:
+            self.empty_label.setText(reason)
+            self.empty_label.show()
+            self._update_buttons()
+            return None
+        if self.free_dialog is None:
+            from gui_qt.free_assets import FreeAssetsDialog  # noqa: PLC0415 — 用到才載
+            self.free_dialog = FreeAssetsDialog(self, self.window())
+        self.free_dialog.show()
+        self.free_dialog.raise_()
+        return self.free_dialog
+
+    def import_online(self, path, item):
+        """下載好的線上素材收進全域素材庫（作者、授權、出處填好）。回傳 (有沒有收, 沒收的原因)。"""
+        self._load_library()
+        today = datetime.date.today().isoformat()
+        self.library, new, why = freeassets.add_to_library(self.library_root, self.library, path, item, today,
+                                                           info_of=probe_info)
+        if new is None:
+            self.note = f"沒有存進全域素材庫：{why}"
+            self._refresh()
+            return False, why
+        self._save_library()
+        full = assetlib.path_of(self.library_root, new)
+        self.info[full] = {"thumb": "", "seconds": new.get("seconds")}
+        self._probe.start({"path": full, "kind": new["kind"]})
+        self.note = f"從 {new['source']} 下載了「{new['name']}」（{new['license']}）。"
+        self._fill_categories()
+        self._refresh()
+        self.changed.emit()
+        return True, ""
 
     def _on_timeline_drop(self, paths, _row, _seconds):
         """拖到時間軸（PlayerPanel.drop_files 已經放好）：沒開主片時放不上去，不記。"""
@@ -564,3 +616,6 @@ class MediaBin(QWidget):
         self.append_btn.setEnabled(bool(paths) and ready and all(mediabin.kind_of(p) == "video" for p in paths)
                                    and not self.player.main_rebuilding())
         self.preview_btn.setEnabled(len(paths) == 1 and mediabin.kind_of(paths[0]) in ("video", "audio"))
+        reason = self.free_blocked()
+        self.free_btn.setEnabled(not reason)
+        self.free_btn.setToolTip(reason or FREE_TIP)

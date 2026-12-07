@@ -80,7 +80,7 @@ KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",)
 # 或 "@方法名稱"。快捷鍵只寫在選單上給人看，真正的按鍵在 _install_shortcuts（同一組鍵註冊兩次 Qt 會兩個都不觸發）。
 MENUS = (
     ("檔案", (("開啟影片…", "player_panel.open_btn", ""), ("載入字幕…", "player_panel.subs_btn", ""),
-              ("匯入素材…", "media_bin.import_btn", ""), None,
+              ("匯入素材…", "media_bin.import_btn", ""), ("找免費素材…", "media_bin.free_btn", ""), None,
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
               ("匯出…", "export_button", "Ctrl+E"), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
@@ -174,6 +174,8 @@ FEATURE_MAP = (
     ("全域素材庫（E-13a1a，新功能：素材庫上面〔全域〕＝每個專案都看得到的素材，匯入時複製一份；用了自動記進專案）",
      "media_bin.global_btn", "left:media"),
     ("素材搜尋與分類（E-13a1a，新功能：專案找檔名、全域找名稱與標籤；分類下拉）", "media_bin.search_box", "left:media"),
+    ("找免費素材（E-13a3a，新功能：Openverse 官方 API，預設只列 CC0、公眾領域、CC BY；下載到全域或這個專案；"
+     "只限本機時停用）", "media_bin.free_btn", "left:media"),
     ("開啟影片", "player_panel.open_btn", "left:media"),
     ("載入字幕", "player_panel.subs_btn", "left:media"),
     ("加入畫面", "player_panel.add_overlay_btn", "left:media"),
@@ -639,6 +641,7 @@ class EditorWindow(MainWindow):
         p.timeline.durationChanged.connect(lambda _d: self.media_bin._update_buttons())
         self.source_monitor = None  # E-10f：第一次〔看素材〕才建
         self.media_bin.previewRequested.connect(self.open_source_monitor)
+        self.media_bin.config_getter = lambda: self.config_data  # E-13a3a：只限本機、線上素材的設定
         m.addWidget(self.media_bin, 1)
         m.addWidget(_title("匯入", "sectionTitle"))
         for btn, icon_name in ((p.open_btn, "film"), (p.subs_btn, "subtitles"),
@@ -2137,6 +2140,7 @@ class EditorWindow(MainWindow):
         data[key] = bool(on)
         self.config_data[netpolicy.CONFIG_KEY] = data
         self._sync_privacy_actions()
+        self.media_bin._update_buttons()  # E-13a3a：〔找免費素材…〕跟著只限本機停用
         self.statusBar().showMessage(netpolicy.status_text(self.config_data))
         return data
 

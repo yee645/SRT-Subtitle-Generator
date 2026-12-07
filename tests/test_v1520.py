@@ -453,6 +453,11 @@ if old_app_src is not None:
         # 自動標籤、搜尋與篩選、排序、刪除複本；資料與純計算＋檔案複製，零 GUI 依賴、不 import config
         # （全新檔案，素材庫資料夾的位置由外面傳進來）。介面在 gui_qt/media_bin.py，test_assetlib.py 驗規則。
         "subtitle/assetlib.py",
+        # 剪輯器 E-13a3a：線上免費素材——授權代號與篩選（預設只列 CC0、公眾領域、CC BY）、組官方 API 的查詢
+        # （只送關鍵字與篩選）、整理回應（再篩一次授權）、安全下載（只收 https、限大小、先寫暫存檔）、收進全域
+        # 素材庫（沿用 assetlib.import_files）、出處文字；零 GUI 依賴、不 import config（全新檔案，連線由外面傳
+        # fetch 進來）。視窗在 gui_qt/free_assets.py，test_freeassets.py 驗規則。
+        "subtitle/freeassets.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

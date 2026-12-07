@@ -32,7 +32,9 @@ check("settings_of：讀 qt_privacy", np_.settings_of({"qt_privacy": {"local_onl
       and not np_.settings_of(None)["local_only"] and np_.settings_of("壞掉")["update_check"])
 
 # ----- 2 -----
-check("五個連外功能", KEYS == ["update", "translate", "lookup", "transcribe_api", "download"])
+# E-13a3 加了線上免費素材：原本五個一個不少、順序不變，第六個是 freeassets
+check("六個連外功能（E-13a3 加線上免費素材）",
+      KEYS == ["update", "translate", "lookup", "transcribe_api", "download", "freeassets"])
 check("預設：全部可以", all(np_.blocked_reason(k, {}) == "" for k in KEYS))
 local = {"qt_privacy": {"local_only": True}}
 reasons = {k: np_.blocked_reason(k, local) for k in KEYS}
