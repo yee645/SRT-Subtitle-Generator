@@ -62,3 +62,24 @@ def clip_columns(peaks, item: dict, start: float, end: float, columns: int) -> l
         lo, hi = waveform.resample(peaks, src, src + width, 1)[0]
         out.append((max(-FULL, int(round(lo * volume))), min(FULL, int(round(hi * volume)))))
     return out
+
+
+def loudest(peaks) -> int:
+    """整個檔最大聲的那一格（絕對值）；全是安靜的回傳 0。"""
+    if len(peaks) == 0:
+        return 0
+    return max(max(peaks.maxs), -min(peaks.mins), 0)
+
+
+def clip_levels(peaks, item: dict, start: float, end: float, columns: int) -> list:
+    """
+    塊上每一欄畫多高（0～1，從塊的底部往上畫；剪映、Premiere 的音訊塊都這樣）：
+    以這個檔最大聲的地方為 1（小聲的檔也看得出起伏），再乘上這段的音量，超過 1 夾在 1。
+    音量 100% 時最大聲的地方頂到塊高；沒有聲音的欄是 0。
+    """
+    top = loudest(peaks)
+    if top <= 0:
+        return [0.0] * max(int(columns), 0) if end > start and len(peaks) else []
+    unit = dict(item, volume=1.0)
+    volume = max(float(item.get("volume", 1.0) if item.get("volume") is not None else 1.0), 0.0)
+    return [min(1.0, max(-lo, hi) / top * volume) for lo, hi in clip_columns(peaks, unit, start, end, columns)]

@@ -74,6 +74,7 @@ from PySide6.QtWidgets import (QGraphicsEllipseItem, QGraphicsItem, QGraphicsLin
 
 from gui_qt import icons
 from subtitle import assemble as assemble_mod
+from subtitle import clipwave
 from subtitle import cueedit
 from subtitle import cutmarks as cutmarks_mod
 from subtitle import designtokens
@@ -256,6 +257,7 @@ def _palette_colors(view):
         "music": t["track.audio"],
         "track_text": t["track.text"],
         "lock_hatch": alpha(t["track.text"], 110),  # E-12j：鎖住的軌上的斜線
+        "music_wave": alpha(t["track.text"], 130),  # E-12k：音樂塊上的波形（塊上的字色、半透明，檔名疊在上面看得清楚）
         # 疊加畫面的淡入淡出（E-12d）：塊的頭尾畫斜角，斜線上面「還透明」的那塊蓋上軌道底色，斜線用塊上的字色
         "fade": alpha(t["bg.raised"], 170),
         "fade_edge": t["track.text"],
@@ -484,6 +486,10 @@ class TimelineView(QGraphicsView):
         self._fade_drag = None
         self.tracks_off = set()  # 關掉的軌（E-12h；播放器那邊決定，這裡只照著畫）
         self.tracks_locked = set()  # 鎖住的軌（E-12j）：不能拖、修、拖淡入淡出把手
+        # 音樂塊上的波形（E-12k）：音樂檔 → 峰值表（抽不到是 None，不再抽）；背景抽、抽好重畫音樂軌
+        self.music_peaks = {}
+        self.music_wave_loader = MusicWaveLoader(self)
+        self.music_wave_loader.ready.connect(self._on_music_peaks)
         # 修頭尾：(哪一軌, 第幾段, "start"/"end", 原本的 dict, 原本那個邊的秒數, 按下的秒數)
         self._track_trim = None
         self.in_out = (None, None)  # 入點、出點（秒；None＝沒標），E-10a
@@ -1715,6 +1721,50 @@ class TimelineView(QGraphicsView):
         self.scene_.removeItem(self.track_items[kind][index])
         self.track_items[kind][index] = self._make_track_item(kind, index)
 
+    def _on_music_peaks(self, path, peaks):
+        """背景抽好一個音樂檔的峰值（E-12k）：記下來，用到這個檔的音樂塊重畫。"""
+        self.music_peaks[path] = peaks
+        if not hasattr(self, "track_items") or self._track_drag or self._track_trim or self._fade_drag:
+            return  # 拖曳中不整條重建（放開時會重畫）
+        for index, data in enumerate(self.tracks["music"]):
+            if str(data.get("path", "")) == path and index < len(self.track_items["music"]):
+                self._refresh_track("music", index)
+
+    def music_wave_path(self, index):
+        """第幾段音樂塊上畫的波形（給測試用）：QGraphicsPathItem；還沒抽好、抽不到是 None。"""
+        for child in self.track_items["music"][index].childItems():
+            if child.data(0) == "wave":
+                return child
+        return None
+
+    def _draw_music_wave(self, item, rect, data, start, end):
+        """
+        音樂塊上的波形（E-12k，照剪映、Premiere）：照進點、循環、音量（`subtitle/clipwave.py`），
+        從塊的底部往上畫（檔名在中間，不會被劃過）；峰值還沒抽好就先請背景去抽，抽好再重畫。
+        """
+        path = str(data.get("path", ""))
+        if path not in self.music_peaks:
+            self.music_peaks[path] = None if not path else MUSIC_WAVE_PENDING
+            if path:
+                self.music_wave_loader.load(path)
+            return
+        peaks = self.music_peaks[path]
+        if peaks is None or peaks is MUSIC_WAVE_PENDING or rect.width() < 4:
+            return
+        columns = int(min(rect.width(), MUSIC_WAVE_MAX_COLUMNS))
+        step = rect.width() / columns
+        bottom, tall = rect.bottom() - 1, rect.height() - 3
+        shape = QPainterPath()
+        for i, level in enumerate(clipwave.clip_levels(peaks, data, start, end, columns)):
+            if level <= 0:
+                continue
+            x = rect.left() + (i + 0.5) * step
+            shape.moveTo(x, bottom)
+            shape.lineTo(x, bottom - max(level * tall, 0.5))
+        wave = QGraphicsPathItem(shape, item)
+        wave.setPen(QPen(self.colors["music_wave"], max(1.0, min(step, 2.0))))
+        wave.setData(0, "wave")
+
     def _make_track_item(self, kind, index):
         pps = self.px_per_sec
         data = self.tracks[kind][index]
@@ -1765,6 +1815,8 @@ class TimelineView(QGraphicsView):
                + "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除"
                + "\n選取後拖上緣的小圓點改頭尾的淡化秒數")
         item.setToolTip(tip)
+        if kind == "music":  # E-12k：波形畫在最底下（斜角、斜線、檔名都疊在它上面）
+            self._draw_music_wave(item, rect, data, start, end)
         # 頭尾的斜角：疊加（E-12d）、音樂（E-12f）都畫；鎖住的軌不畫把手（E-12j）
         self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
                          handles=self.track_selected == (kind, index) and kind not in self.tracks_locked)
@@ -2002,6 +2054,37 @@ class TrackHeader(QWidget):
                                   int(lock.width()), self.devicePixelRatioF())
                 painter.drawPixmap(lock.topLeft(), pm)
         painter.end()
+
+
+MUSIC_WAVE_PENDING = object()  # 音樂檔的峰值還在背景抽（E-12k）
+MUSIC_WAVE_MAX_COLUMNS = 1500  # 一個音樂塊最多畫幾欄（拉得很近時每欄寬一點，拖曳時重畫不卡）
+
+
+class MusicWaveLoader(QObject):
+    """
+    背景抽音樂檔的峰值（E-12k）：一個檔一條執行緒，共用 `subtitle/waveform.load_peaks` 與快取
+    （跟主片的波形同一個資料夾）。抽到回傳 Peaks，抽不到（沒有 ffmpeg、不是音訊）回傳 None。
+    """
+
+    ready = Signal(str, object)  # 音樂檔路徑、Peaks 或 None
+
+    def load(self, path):
+        threading.Thread(target=self._run, args=(path,), daemon=True).start()
+
+    def _run(self, path):
+        peaks = None
+        if shutil.which("ffmpeg"):
+            try:
+                root = CACHE_ROOT
+                cache = os.path.join(root, waveform_mod.CACHE_DIR) if root else waveform_mod.CACHE_DIR
+                peaks = waveform_mod.load_peaks(path, cache_dir=cache)
+            except (waveform_mod.WaveformError, OSError):
+                peaks = None
+        try:
+            self.ready.emit(path, peaks)
+        except RuntimeError as exc:  # 視窗已經關了才抽完
+            if "has been deleted" not in str(exc):
+                raise
 
 
 class TimelineLoader(QObject):

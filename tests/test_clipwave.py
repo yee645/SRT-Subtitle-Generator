@@ -4,6 +4,7 @@
 
 1. source_time：照 at、in 對到音樂檔的位置；還沒開始、放完了是 None；循環在 in～out 之間重複；沒給 out 到檔尾。
 2. clip_columns：每一欄取對到的那一段；進點、循環、放完就沒聲音；照音量放大縮小、超過夾在最大值。
+   clip_levels：塊上畫多高（以檔裡最大聲為 1、乘音量、夾在 1）。
 3. 真的音樂檔：前一秒有聲、後一秒安靜，塊上的波形也是前段高、後段平。
 """
 import array
@@ -67,6 +68,23 @@ check("欄數 0、區間空的、空峰值表：空清單", clipwave.clip_column
       and clipwave.clip_columns(peaks, item, 2, 2, 5) == []
       and clipwave.clip_columns(waveform.Peaks(rate), item, 0, 1, 3) == [])
 check("一欄裡跨兩秒：取大的（尖峰不被平均掉）", clipwave.clip_columns(peaks, {"at": 0.0}, 0.0, 4.0, 1) == [(-4000, 4000)])
+
+# ----- 2b：塊上畫多高（從底部往上，0～1） -----
+check("最大聲那一格", clipwave.loudest(peaks) == 4000 and clipwave.loudest(waveform.Peaks(rate)) == 0)
+lv = clipwave.clip_levels(peaks, {"at": 0.0, "volume": 1.0}, 0.0, 4.0, 4)
+check("以檔裡最大聲為 1", lv == [0.25, 0.5, 0.75, 1.0], lv)
+lv = clipwave.clip_levels(peaks, {"at": 0.0, "volume": 0.5}, 0.0, 4.0, 4)
+check("音量 50%：一半", lv == [0.125, 0.25, 0.375, 0.5], lv)
+lv = clipwave.clip_levels(peaks, {"at": 0.0, "volume": 2.0}, 0.0, 4.0, 4)
+check("音量 200%：超過 1 夾在 1", lv == [0.5, 1.0, 1.0, 1.0], lv)
+lv = clipwave.clip_levels(peaks, dict(item, volume=1.0), 0.0, 6.0, 6)
+check("沒聲音的欄是 0、進點照算", lv[:2] == [0.0, 0.0] and lv[2] == 0.5 and lv[4:] == [0.0, 0.0], lv)
+lv = clipwave.clip_levels(peaks, {"at": 0.0}, 0.0, 1.0, 1)
+check("沒給 volume：照原本大小", lv == [0.25], lv)
+silent = waveform.Peaks(rate, array.array("h", [0] * 10), array.array("h", [0] * 10))
+check("全是安靜的檔：每欄 0（不除以 0）", clipwave.clip_levels(silent, {"at": 0.0}, 0.0, 1.0, 3) == [0.0, 0.0, 0.0])
+check("欄數 0、空峰值表：空清單", clipwave.clip_levels(peaks, item, 0, 1, 0) == []
+      and clipwave.clip_levels(waveform.Peaks(rate), item, 0, 1, 3) == [])
 
 # ----- 3 -----
 if not shutil.which("ffmpeg"):
