@@ -7,12 +7,16 @@
 清單跟著專案存（E-8a）：增減時寫進 `PlayerPanel.bin_paths`，存專案時一起記；開專案時照專案的清單重排
 （`PlayerPanel.binRestored`），找不到的檔案不放進來（開專案的訊息會列出來）。
 
+E-13a1b：全域素材可以〔標籤…〕增刪標籤、改分類（含自己加的）；右鍵加星號（排最前面）；格子上面列常用標籤，
+點一下就篩；專案素材右鍵〔加到全域〕。
+
 E-13a1a：上面多〔專案〕〔全域〕切換、搜尋框與分類下拉。〔專案〕是上面說的這份；〔全域〕是每個專案都看得到的
 全域素材庫（`subtitle/assetlib.py`，資料夾在設定檔旁邊的「素材庫」，測試換 `LIBRARY_ROOT`）：〔匯入素材…〕複製
 一份進素材庫、〔移除〕刪掉那份複本（先問）。全域素材一樣能拖到時間軸、加到播放頭、看素材、開成主片；
 放上時間軸或接到主片的，自動記進這個專案的素材庫並更新「最後使用」。
 """
 import datetime
+import html
 import os
 import subprocess
 import tempfile
@@ -21,8 +25,8 @@ import threading
 from PySide6.QtCore import QMimeData, QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from subtitle import assemble as assemble_mod
@@ -38,6 +42,10 @@ NO_MATCH_TEXT = "沒有符合的素材：換個字或分類試試。"
 ALL_CATEGORIES = "全部分類"
 # 專案素材只有路徑：分類下拉照種類篩（音樂與音效都是聲音、圖片與圖形都是圖片）
 CATEGORY_KINDS = {"music": "audio", "sfx": "audio", "video": "video", "image": "image", "graphic": "image"}
+TAG_LINKS = 8  # 格子上面列幾個常用標籤
+STAR = "★ "
+WORD_JOINER = "\u2060"
+KEEP_CATEGORY = "（分類不改）"
 LIBRARY_ROOT = ""  # 測試換成暫存資料夾；空的＝設定檔旁邊的「素材庫」
 LIBRARY_FOLDER = "素材庫"
 REMOVE_TIP = "從素材庫拿掉（不刪檔案，已經放上時間軸的不受影響）"
@@ -129,6 +137,73 @@ class _BinList(QListWidget):
         return ["text/uri-list"]
 
 
+class TagDialog(QDialog):
+    """
+    〔標籤…〕（E-13a1b）：選的素材都有的標籤打勾、部分有的半勾；勾掉＝拿掉、勾上＝加上、半勾＝不動。
+    下面打新標籤（逗號隔開）、選或打分類（打新的名字＝自己加的分類）。
+    """
+
+    def __init__(self, count, every, some, known, categories, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("標籤與分類")
+        self.every, self.some = list(every), list(some)
+        intro = QLabel(f"選了 {count} 個素材。勾＝都加上、不勾＝都拿掉"
+                       + ("、半勾＝不動（只有部分素材有）" if count > 1 else "") + "。")
+        intro.setWordWrap(True)
+        self.tag_list = QListWidget()
+        self.tag_list.setObjectName("tagList")
+        for tag in known:
+            item = QListWidgetItem(tag)
+            flags = item.flags() | Qt.ItemIsUserCheckable
+            if tag in self.some:
+                flags |= Qt.ItemIsUserTristate
+            item.setFlags(flags)
+            item.setCheckState(Qt.Checked if tag in self.every else
+                               (Qt.PartiallyChecked if tag in self.some else Qt.Unchecked))
+            self.tag_list.addItem(item)
+        self.new_box = QLineEdit()
+        self.new_box.setPlaceholderText("新標籤（逗號或空白隔開）")
+        self.category_box = QComboBox()
+        self.category_box.setEditable(True)
+        self.category_box.addItem(KEEP_CATEGORY, None)
+        for code, name in categories:
+            self.category_box.addItem(name, code)
+        self.category_box.setToolTip("選一個分類，或打新的名字自己加一個分類")
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.button(QDialogButtonBox.Ok).setText("套用")
+        box.button(QDialogButtonBox.Ok).setProperty("role", "primary")
+        box.button(QDialogButtonBox.Cancel).setText("取消")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
+        layout.addWidget(intro)
+        layout.addWidget(self.tag_list, 1)
+        layout.addWidget(self.new_box)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("分類"))
+        row.addWidget(self.category_box, 1)
+        layout.addLayout(row)
+        layout.addWidget(box)
+        self.resize(340, 420)
+
+    def values(self):
+        """(要加的標籤, 要拿掉的標籤, 分類〔None＝不改〕)。"""
+        add, remove = [], []
+        for i in range(self.tag_list.count()):
+            item = self.tag_list.item(i)
+            tag, state = item.text(), item.checkState()
+            if state == Qt.Checked and tag not in self.every:
+                add.append(tag)
+            elif state == Qt.Unchecked and (tag in self.every or tag in self.some):
+                remove.append(tag)
+        add += assetlib.split_tags(self.new_box.text())
+        text = self.category_box.currentText().strip()
+        category = None if not text or text == KEEP_CATEGORY else text
+        return add, remove, category
+
+
 class MediaBin(QWidget):
     """素材庫：〔專案〕〔全域〕切換＋搜尋與分類＋〔匯入素材…〕＋縮圖格＋〔加到播放頭〕〔開成主片〕〔移除〕。"""
 
@@ -178,6 +253,13 @@ class MediaBin(QWidget):
         self.empty_label = QLabel(EMPTY_TEXT)
         self.empty_label.setWordWrap(True)
         self.empty_label.setProperty("secondary", True)
+        self.tags_label = QLabel()  # E-13a1b：常用標籤，點一下就篩
+        self.tags_label.setObjectName("tagLinks")
+        self.tags_label.setWordWrap(True)
+        self.tags_label.setTextFormat(Qt.RichText)
+        self.tags_label.setToolTip("點一個標籤就只看有這個標籤的素材（加進搜尋框）")
+        self.tag_btn = QPushButton("標籤…")
+        self.tag_btn.setToolTip("選取的全域素材增刪標籤、改分類（可以自己加分類）；右鍵還能加星號")
         self.add_btn = QPushButton("加到播放頭")
         self.add_btn.setToolTip("選取的素材放到播放頭的位置：影片與圖片疊在畫面上、聲音放音樂軌（一個接一個）")
         self.main_btn = QPushButton("開成主片")
@@ -196,6 +278,7 @@ class MediaBin(QWidget):
         buttons.addStretch(1)
         main_row = QHBoxLayout()  # 接片一行自己放：跟上面四顆擠一行，窄的左側面板放不下
         main_row.addWidget(self.append_btn)
+        main_row.addWidget(self.tag_btn)
         main_row.addStretch(1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -213,6 +296,7 @@ class MediaBin(QWidget):
         layout.addLayout(scope_row)
         layout.addLayout(find_row)
         layout.addWidget(self.empty_label)
+        layout.addWidget(self.tags_label)
         layout.addWidget(self.list, 1)
         layout.addLayout(buttons)
         layout.addLayout(main_row)
@@ -227,6 +311,10 @@ class MediaBin(QWidget):
         self.preview_btn.clicked.connect(lambda _c=False: self.preview_selected())
         self.list.itemSelectionChanged.connect(self._update_buttons)
         self.list.itemDoubleClicked.connect(lambda _item: self.add_selected())
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._show_item_menu)
+        self.tag_btn.clicked.connect(lambda _c=False: self.edit_selected_tags())
+        self.tags_label.linkActivated.connect(self.filter_tag)
         self.project_btn.clicked.connect(lambda _c=False: self.set_scope("project"))
         self.global_btn.clicked.connect(lambda _c=False: self.set_scope("global"))
         self.search_box.textChanged.connect(lambda _t: self._refresh())
@@ -371,7 +459,7 @@ class MediaBin(QWidget):
                 tags = "、".join(item["tags"]) or "（沒有）"
                 tip = (f"{assetlib.category_name(item['category'])}：{item['name']}\n標籤：{tags}"
                        f"\n加入：{item['added'] or '—'}　最後使用：{item['used'][:10] or '還沒用過'}\n{path}")
-                out.append((path, item["kind"], item["name"], seconds, tip))
+                out.append((path, item["kind"], (STAR if item["star"] else "") + item["name"], seconds, tip))
             return out
         paths = assetlib.search_paths([e["path"] for e in self.entries], text, kind=CATEGORY_KINDS.get(category, ""))
         kinds = {e["path"]: e["kind"] for e in self.entries}
@@ -476,6 +564,113 @@ class MediaBin(QWidget):
             self.note_used(paths)
         return started
 
+    # ----- 標籤、分類、星號（E-13a1b）-----
+    def selected_ids(self):
+        """全域分頁選的素材 id（照格子的順序）。"""
+        if self.scope != "global":
+            return []
+        by_path = self.library_paths()
+        return [by_path[p] for p in self.selected_paths() if p in by_path]
+
+    def _change_library(self, items, note):
+        self.library = items
+        self._save_library()
+        self.note = note
+        self._fill_categories()
+        self._refresh()
+        self.changed.emit()
+
+    def set_selected_star(self, on=None):
+        """選的全域素材加星號（on=None：全部都有星號就拿掉，不然都加上）。回傳改了幾個。"""
+        ids = self.selected_ids()
+        if not ids:
+            return 0
+        if on is None:
+            on = not all(item["star"] for item in self.library if item["id"] in ids)
+        items = assetlib.set_star(self.library, ids, on)
+        self._change_library(items, f"{'加上' if on else '拿掉'} {len(ids)} 個素材的星號。")
+        return len(ids)
+
+    def apply_tags(self, ids, add=(), remove=(), category=None):
+        """增刪標籤、改分類並存進索引。回傳改到幾筆（標籤或分類有變的算一筆）。"""
+        items, _n = assetlib.edit_tags(self.library, ids, add, remove)
+        if category:
+            items, _n = assetlib.set_category(items, ids, category)
+        changed = {i["id"] for i, old in zip(items, self.library)
+                   if i["tags"] != old["tags"] or i["category"] != old["category"]}
+        if changed:
+            self._change_library(items, f"改了 {len(changed)} 個素材的標籤或分類。")
+        return len(changed)
+
+    def _ask_tags(self, count, every, some):
+        """開〔標籤…〕對話框（測試換掉）；回傳 (加, 拿掉, 分類) 或 None（取消）。"""
+        known = [tag for tag, _n in assetlib.tag_counts(self.library)]
+        dialog = TagDialog(count, every, some, known, assetlib.categories_in(self.library), self)
+        return dialog.values() if dialog.exec() == QDialog.Accepted else None
+
+    def edit_selected_tags(self):
+        """〔標籤…〕：選的全域素材增刪標籤、改分類。回傳改到幾筆；取消或沒選回傳 0。"""
+        ids = self.selected_ids()
+        if not ids:
+            return 0
+        every, some = assetlib.shared_tags(self.library, ids)
+        answer = self._ask_tags(len(ids), every, some)
+        if not answer:
+            return 0
+        add, remove, category = answer
+        return self.apply_tags(ids, add, remove, category)
+
+    def filter_tag(self, tag):
+        """點常用標籤：加進搜尋框（已經有就不重複）。"""
+        words = assetlib.query_words(self.search_box.text())
+        if tag.lower() not in words:
+            text = self.search_box.text().strip()
+            self.search_box.setText(f"{text} {tag}".strip())
+        return self.search_box.text()
+
+    def add_selected_to_global(self):
+        """專案素材〔加到全域〕：複製一份進全域素材庫（專案這邊不動）。回傳 (加了哪些, 略過哪些)。"""
+        paths = self.selected_paths() if self.scope == "project" else []
+        if not paths:
+            return [], []
+        added, skipped = self.import_to_library(paths)
+        if self.scope == "project":
+            self.empty_label.setText(self.note)
+            self.empty_label.setVisible(True)
+        return added, skipped
+
+    def item_menu(self):
+        """格子的右鍵選單（選取的素材）；沒選回傳 None。"""
+        paths = self.selected_paths()
+        if not paths:
+            return None
+        menu = QMenu(self)
+        menu.setObjectName("binMenu")
+        if self.scope == "global":
+            ids = self.selected_ids()
+            starred = all(item["star"] for item in self.library if item["id"] in ids)
+            menu.addAction("拿掉星號" if starred else "加星號", lambda: self.set_selected_star(not starred))
+            menu.addAction("標籤與分類…", self.edit_selected_tags)
+            menu.addSeparator()
+            menu.addAction("從全域素材庫刪掉…", self.remove_selected)
+        else:
+            menu.addAction("加到全域素材庫", self.add_selected_to_global)
+            menu.addSeparator()
+            menu.addAction("從素材庫拿掉", self.remove_selected)
+        return menu
+
+    def _show_item_menu(self, pos):
+        item = self.list.itemAt(pos)
+        if item is not None and not item.isSelected():
+            self.list.clearSelection()
+            item.setSelected(True)
+        menu = self.item_menu()
+        if menu is not None:
+            self._exec_menu(menu, self.list.viewport().mapToGlobal(pos))
+
+    def _exec_menu(self, menu, global_pos):  # 測試換掉
+        menu.exec(global_pos)
+
     def _confirm(self, text):
         """問一聲（測試換掉）。"""
         answer = QMessageBox.question(self, "從全域素材庫刪掉", text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
@@ -553,7 +748,24 @@ class MediaBin(QWidget):
                 self.empty_label.setText(EMPTY_TEXT)
             self.empty_label.setVisible(not self.entries or self.empty_label.text() != EMPTY_TEXT)
         self.list.setVisible(bool(shown))
+        self._fill_tag_links(shown)
         self._update_buttons()
+
+    def _fill_tag_links(self, shown):
+        """全域分頁：格子裡素材最常用的幾個標籤（搜尋框已經有的不列），點一下就篩。"""
+        if self.scope != "global" or not shown:
+            self.tags_label.clear()
+            self.tags_label.hide()
+            return
+        visible = {path for path, *_rest in shown}
+        items = [i for i in self.library if assetlib.path_of(self.library_root, i) in visible]
+        have = assetlib.query_words(self.search_box.text())
+        tags = [t for t, _n in assetlib.tag_counts(items) if t.lower() not in have][:TAG_LINKS]
+        # 一個標籤不折行（中文字之間本來可以斷）：字跟字中間放「不斷行」的連接字元，只影響顯示
+        links = " ".join(f'<a href="{html.escape(t, quote=True)}">{html.escape(WORD_JOINER.join("#" + t))}</a>'
+                         for t in tags)
+        self.tags_label.setText(links)
+        self.tags_label.setVisible(bool(tags))
 
     def _update_buttons(self):
         paths = self.selected_paths()
@@ -564,3 +776,5 @@ class MediaBin(QWidget):
         self.append_btn.setEnabled(bool(paths) and ready and all(mediabin.kind_of(p) == "video" for p in paths)
                                    and not self.player.main_rebuilding())
         self.preview_btn.setEnabled(len(paths) == 1 and mediabin.kind_of(paths[0]) in ("video", "audio"))
+        self.tag_btn.setVisible(self.scope == "global")
+        self.tag_btn.setEnabled(self.scope == "global" and bool(paths))

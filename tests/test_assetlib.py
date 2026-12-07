@@ -194,6 +194,34 @@ check("指到素材庫外面的檔不碰", os.path.isfile(outside))
 used = assetlib.mark_used(kept, [kept[0]["id"]], "2026-12-08T03:20")
 check("mark_used 記時間、不改原本的", used[0]["used"] == "2026-12-08T03:20" and kept[0]["used"] == "")
 
+# ----- 7. 標籤、分類、星號（E-13a1b）-----
+check("打的標籤拆開、去重", assetlib.split_tags(" 鋼琴, 抒情、 鋼琴  Piano piano") == ["鋼琴", "抒情", "Piano"])
+pool = [assetlib._blank({"id": "a", "file": "a.mp3", "kind": "audio", "tags": ["鋼琴", "短"], "category": "music"}),
+        assetlib._blank({"id": "b", "file": "b.mp3", "kind": "audio", "tags": ["Piano", "鋼琴"], "category": "music"}),
+        assetlib._blank({"id": "c", "file": "c.png", "kind": "image", "tags": ["logo"], "category": "image"})]
+edited, n = assetlib.edit_tags(pool, ["a", "b"], add=["抒情", " "], remove=["PIANO", "短"])
+check("增刪標籤：只改選的、拿掉不分大小寫", [i["tags"] for i in edited] == [["鋼琴", "抒情"], ["鋼琴", "抒情"], ["logo"]]
+      and n == 2, str([i["tags"] for i in edited]))
+check("增刪標籤不改原本的清單", pool[0]["tags"] == ["鋼琴", "短"])
+check("加已經有的（不同大小寫）不算改到", assetlib.edit_tags(pool, ["c"], add=["LOGO"])[1] == 0)
+check("分類名稱換回代號", assetlib.category_code(" 音效 ") == "sfx" and assetlib.category_code("片頭") == "片頭"
+      and assetlib.category_code("") == "")
+moved, n = assetlib.set_category(pool, ["a", "c"], "片頭")
+check("改分類（自訂）", [i["category"] for i in moved] == ["片頭", "music", "片頭"] and n == 2
+      and pool[0]["category"] == "music")
+check("空的分類不換、一樣的不算", assetlib.set_category(pool, ["a"], " ")[1] == 0
+      and assetlib.set_category(pool, ["a"], "音樂")[1] == 0)
+check("自訂分類進選單", ("片頭", "片頭") in assetlib.categories_in(moved))
+starred = assetlib.set_star(pool, ["b"], True)
+check("加星號、不改原本的", starred[1]["star"] is True and pool[1]["star"] is False and starred[0]["star"] is False)
+check("星號拿掉", assetlib.set_star(starred, ["b"], False)[1]["star"] is False)
+check("星號的排最前面", [i["id"] for i in assetlib.search(starred)][0] == "b")
+check("標籤用量：多的在前、大小寫算同一個", assetlib.tag_counts(pool + [assetlib._blank(
+      {"id": "d", "file": "d", "kind": "image", "tags": ["LOGO"]})]) == [("鋼琴", 2), ("logo", 2), ("短", 1), ("Piano", 1)],
+      str(assetlib.tag_counts(pool)))
+check("選的幾筆：都有的、部分有的", assetlib.shared_tags(pool, ["a", "b"]) == (["鋼琴"], ["短", "Piano"])
+      and assetlib.shared_tags(pool, []) == ([], []))
+
 shutil.rmtree(tmp, ignore_errors=True)
 print()
 print("全部通過" if not failures else f"{len(failures)} 項失敗：{failures}")
