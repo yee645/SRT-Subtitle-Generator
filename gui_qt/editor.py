@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
-from gui_qt import icons, theme
+from gui_qt import ai_dialog, icons, theme
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
 from gui_qt.cut_strip import CutStrip
@@ -44,7 +44,7 @@ from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
 from subtitle import assemble as assemble_mod
 from subtitle import collect as collect_mod
-from subtitle import designtokens, editorguide, netpolicy, plainterms
+from subtitle import aiassist, designtokens, editorguide, netpolicy, plainterms
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -84,6 +84,7 @@ MENUS = (
               ("匯入素材…", "media_bin.import_btn", ""), None,
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
               ("把素材收進專案資料夾…", "@collect_assets", ""),
+              ("AI 助手設定…", "@open_ai_settings", ""),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
               ("匯出…", "export_button", "Ctrl+E"), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
               ("審片標記匯出 EDL…", "marker_list.edl_btn", ""), ("審片標記複製成 YouTube 章節", "marker_list.chapters_btn", ""),
@@ -251,6 +252,8 @@ FEATURE_MAP = (
      "player_panel.timeline", "timeline"),
     ("時間軸右鍵選單（E-12o 新增：分割、刪除、這一列的鎖定與隱藏／靜音，接工具列與軌道標頭現有的動作）",
      "player_panel.timeline", "timeline"),
+    ("AI 助手設定（E-14a 新增：檔案選單；不使用／本機開源模型／雲端 Claude、Gemini、OpenAI、自訂，各家金鑰分開記，可測試連線）",
+     "player_panel.save_project_btn", "top"),
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
      "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
@@ -1403,6 +1406,22 @@ class EditorWindow(MainWindow):
 
     def _exec_menu(self, menu, global_pos):
         menu.exec(global_pos)
+
+    # ---- AI 助手設定（E-14a）----
+    def _exec_ai_dialog(self, dlg):
+        """開對話框（測試換掉）。"""
+        dlg.exec()
+
+    def open_ai_settings(self):
+        """檔案 →〔AI 助手設定…〕。按〔儲存〕才寫回設定（存到 config.json 是關程式時）。回傳對話框。"""
+        dlg = ai_dialog.AIDialog(self.config_data, self)
+        dlg.saved.connect(self._save_ai_settings)
+        self._exec_ai_dialog(dlg)
+        return dlg
+
+    def _save_ai_settings(self, section):
+        self.config_data[aiassist.CONFIG_KEY] = section
+        self.statusBar().showMessage(aiassist.status_text(section), 8000)
 
     # ---- 把素材收進專案資料夾（E-13a1c）----
     def _confirm_collect(self, text):
