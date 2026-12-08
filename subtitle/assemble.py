@@ -31,7 +31,8 @@
 **轉場**（第 8 項）：主軌某一段可以帶 `"transition": {"type", "duration"}`，表示「從前一段
 轉進這一段」。`dissolve` 溶接（兩段畫面交疊淡換）、`fadeblack` 黑場（前一段淡到黑、再從黑淡
 出這一段）；兩種都讓前後兩段重疊 duration 秒，片長跟著少 duration 秒（ffmpeg `xfade`，聲音
-`acrossfade`）。整支片頭尾的淡入淡出是時間軸的 `fade_in`／`fade_out`（秒，從黑淡入／淡到黑，
+`acrossfade`）。剪輯器 E-13c1 再加六種（都是 ffmpeg 4.3 起就有的 xfade 種類）：白場、擦除、左推、右推、
+圓形展開、柔和擦除；重疊與片長的算法跟溶接一樣。整支片頭尾的淡入淡出是時間軸的 `fade_in`／`fade_out`（秒，從黑淡入／淡到黑，
 聲音一起），不改片長。
 
 **畫面調整**（第 9 項）：主軌與畫面素材的每一段都可以帶 `"adjust"`（亮度、對比、飽和度、
@@ -59,7 +60,18 @@ DEFAULT_MUSIC_VOLUME = 0.35   # 與 audio.DEFAULT_DUCKING["music_volume"] 一致
 MAX_MAIN_VOLUME = 2.0         # 主軌一段的聲音最大放大到 200%（E-12g；跟音樂軌的 volume 同一個上限）
 DEFAULT_DUCK = {"threshold": 0.06, "ratio": 8.0}  # 與 audio.DEFAULT_DUCKING 的手動預設值一致
 # 轉場：名稱 → (說明, ffmpeg xfade 的 transition)
-TRANSITIONS = {"dissolve": ("溶接", "fade"), "fadeblack": ("黑場", "fadeblack")}
+TRANSITIONS = {"dissolve": ("溶接", "fade"), "fadeblack": ("黑場", "fadeblack"),
+               # E-13c1：再加六種（xfade 4.3 起就有）
+               "fadewhite": ("白場", "fadewhite"), "wipeleft": ("擦除", "wipeleft"),
+               "slideleft": ("左推", "slideleft"), "slideright": ("右推", "slideright"),
+               "circleopen": ("圓形展開", "circleopen"), "smoothleft": ("柔和擦除", "smoothleft")}
+# 每一種長什麼樣（介面的提示）
+TRANSITION_TIPS = {
+    "dissolve": "兩段畫面交疊淡換", "fadeblack": "前一段淡到黑、再從黑淡出下一段",
+    "fadewhite": "前一段淡到白、再從白淡出下一段（閃白）", "wipeleft": "下一段從右往左把畫面擦過來",
+    "slideleft": "前一段往左推出去、下一段從右邊跟著進來", "slideright": "前一段往右推出去、下一段從左邊跟著進來",
+    "circleopen": "下一段從畫面中間開一個圓、越開越大", "smoothleft": "像擦除，但邊緣是柔和的漸層",
+}
 MIN_TRANSITION = 0.1
 MAX_TRANSITION = 5.0
 MAX_FADE = 10.0          # 片頭淡入、片尾淡出最長幾秒

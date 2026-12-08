@@ -211,6 +211,8 @@ FEATURE_MAP = (
     ("剪點種類", "player_panel.cut_combo", "inspector"),
     ("預覽剪後", "player_panel.preview_cut_box", "inspector"),
     ("接縫轉場", "player_panel.seam_combo", "inspector"),
+    ("更多轉場（E-13c1 新增：白場、擦除、左推、右推、圓形展開、柔和擦除，選了加在接縫下拉最後一項）",
+     "player_panel.seam_more_btn", "inspector"),
     ("轉場長度", "player_panel.seam_spin", "inspector"),
     ("還原剪點", "player_panel.cut_reset_btn", "inspector"),
     ("素材屬性：音量、循環、講話時壓低、配樂設定", "player_panel.volume_spin", "inspector"),
@@ -253,6 +255,8 @@ FEATURE_MAP = (
      "player_panel.timeline", "timeline"),
     ("時間軸右鍵選單（E-12o 新增：分割、刪除、這一列的鎖定與隱藏／靜音，接工具列與軌道標頭現有的動作）",
      "player_panel.timeline", "timeline"),
+    ("AI 找素材（E-14b1 新增：素材庫搜尋框旁〔AI 找〕；開了 AI 助手才出現，只送那句話，在本機照標籤與名稱排序）",
+     "media_bin.ai_btn", "left:media"),
     ("AI 助手設定（E-14a 新增：檔案選單；不使用／本機開源模型／雲端 Claude、Gemini、OpenAI、自訂，各家金鑰分開記，可測試連線）",
      "player_panel.save_project_btn", "top"),
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
@@ -914,6 +918,9 @@ class EditorWindow(MainWindow):
         seam.addWidget(p.seam_combo, 1)
         seam.addWidget(p.seam_spin)
         col.addLayout(seam)
+        p.seam_more_btn.setText("更多轉場…")
+        p.seam_more_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # 自己一列：面板窄，跟下拉擠會截字
+        col.addWidget(p.seam_more_btn)
         col.addWidget(p.cut_reset_btn)
         # E-10c：審片標記（M 加、Shift+M／Ctrl+Shift+M 跳下一個／上一個、寫備註）
         col.addWidget(_title("審片標記", "sectionTitle"))
@@ -1422,6 +1429,7 @@ class EditorWindow(MainWindow):
 
     def _save_ai_settings(self, section):
         self.config_data[aiassist.CONFIG_KEY] = section
+        self.media_bin.refresh_ai()  # E-14b1：〔AI 找〕跟著設定出現或藏起來
         self.statusBar().showMessage(aiassist.status_text(section), 8000)
 
     # ---- 把素材收進專案資料夾（E-13a1c）----
@@ -2219,6 +2227,7 @@ class EditorWindow(MainWindow):
         data[key] = bool(on)
         self.config_data[netpolicy.CONFIG_KEY] = data
         self._sync_privacy_actions()
+        self.media_bin.refresh_ai()  # 只限本機開著時雲端 AI 不能用
         self.statusBar().showMessage(netpolicy.status_text(self.config_data))
         return data
 
