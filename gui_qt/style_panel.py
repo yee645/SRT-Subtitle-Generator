@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from gui_qt.preset_box import PresetBox, SegmentationBox
 from gui_qt.style_templates import TemplateStrip, frame_background
-from subtitle import cueanim, exporter, styletemplates
+from subtitle import cueanim, exporter, styletemplates, subbox
 
 FONT_CHOICES = (
     "Microsoft JhengHei", "Microsoft JhengHei UI", "微軟正黑體", "Microsoft YaHei", "PMingLiU", "新細明體",
@@ -134,6 +134,7 @@ class StyleDialog(QDialog):
         grid.addWidget(self.emphasis_edit, 8, 0, 1, 3)
         grid.addWidget(QLabel("動態字幕"), 9, 0)
         grid.addWidget(self.dynamic_combo, 9, 1, 1, 2)
+        grid.addLayout(self._build_box_row(), 10, 0, 1, 3)  # E-13b2：底條
         buttons = QHBoxLayout()
         buttons.addWidget(self.reset_btn)
         buttons.addStretch(1)
@@ -177,6 +178,10 @@ class StyleDialog(QDialog):
         self.anim_in_combo.currentIndexChanged.connect(self._send)
         self.anim_out_combo.currentIndexChanged.connect(self._send)
         self.anim_spin.valueChanged.connect(self._send)
+        self.box_check.toggled.connect(self._send)
+        self.box_opacity_spin.valueChanged.connect(self._send)
+        self.box_padding_spin.valueChanged.connect(self._send)
+        self.box_color_btn.clicked.connect(self.choose_box_color)
         self.reset_btn.clicked.connect(self.reset)
         self.close_btn.clicked.connect(self.close)
         player.styleApplied.connect(self._on_project_style)
@@ -203,6 +208,11 @@ class StyleDialog(QDialog):
             self.emphasis_box.setChecked(style["emphasis_enabled"])
             self.emphasis_edit.setText(style["emphasis_words"])
             self.dynamic_combo.setCurrentIndex(self.dynamic_combo.findData(style["dynamic_mode"]))
+            box = subbox.settings(style)
+            self._box_color = box["color"]
+            self.box_check.setChecked(box["enabled"])
+            self.box_opacity_spin.setValue(box["opacity"])
+            self.box_padding_spin.setValue(box["padding"])
             anim = cueanim.settings(style)
             self.anim_in_combo.setCurrentIndex(self.anim_in_combo.findData(anim["in"]))
             self.anim_out_combo.setCurrentIndex(self.anim_out_combo.findData(anim["out"]))
@@ -223,6 +233,12 @@ class StyleDialog(QDialog):
             "emphasis_words": self.emphasis_edit.text(),
             "dynamic_mode": self.dynamic_combo.currentData(),
         })
+        # E-13b2：有底條才記（沒開的樣式跟以前一模一樣）
+        for key in subbox.KEYS:
+            out.pop(key, None)
+        out.update(subbox.style_fields({"enabled": self.box_check.isChecked(), "color": self._box_color,
+                                        "opacity": self.box_opacity_spin.value(),
+                                        "padding": self.box_padding_spin.value()}))
         # E-13d1：有動畫才記（沒動畫的樣式跟以前一模一樣：比對「有沒有改」、習慣設定照舊）
         for key in ("anim_in", "anim_out", "anim_seconds"):
             out.pop(key, None)
@@ -275,12 +291,44 @@ class StyleDialog(QDialog):
         self._send()
         return self._colors[key]
 
+    def choose_box_color(self):
+        """E-13b2：選底條的顏色；取消就不變。回傳選到的顏色或 None。"""
+        color = self._ask_color(self._box_color, "底條顏色")
+        if not color:
+            return None
+        self._box_color = color.upper()
+        self._send()
+        return self._box_color
+
     def reset(self):
         """還原成打開預覽版時的樣式。"""
         self.fill(self.opened_with)
         self._send()
 
     # ---- 內部 ----------------------------------------------------------
+
+    def _build_box_row(self):
+        """E-13b2：字幕底條（半透明的底，口播常用）。開了底條字就不畫邊框（燒錄的 ASS 底條就是這樣）。"""
+        self._box_color = subbox.DEFAULTS["color"]
+        self.box_check = QCheckBox("底條")
+        self.box_color_btn = QPushButton()
+        self.box_color_btn.setToolTip("底條的顏色")
+        self.box_opacity_spin = QSpinBox()
+        self.box_opacity_spin.setRange(*subbox.OPACITY_RANGE)
+        self.box_opacity_spin.setSuffix(" %")
+        self.box_opacity_spin.setToolTip("底條有多不透明：0% 全透明、100% 完全蓋住畫面")
+        self.box_padding_spin = QSpinBox()
+        self.box_padding_spin.setRange(*subbox.PADDING_RANGE)
+        self.box_padding_spin.setToolTip("字跟底條邊緣留多少（跟邊框寬同一個單位）")
+        row = QHBoxLayout()
+        row.addWidget(self.box_check)
+        row.addWidget(self.box_color_btn)
+        row.addWidget(QLabel("不透明"))
+        row.addWidget(self.box_opacity_spin)
+        row.addWidget(QLabel("留邊"))
+        row.addWidget(self.box_padding_spin)
+        row.addStretch(1)
+        return row
 
     def _build_anim_box(self):
         """E-13d1：整份字幕的入場、出場動畫（燒錄用 ASS 做，播放器上照同樣的時間畫）。"""
@@ -351,6 +399,13 @@ class StyleDialog(QDialog):
         self.emphasis_edit.setEnabled(style["emphasis_enabled"])
         self.color_buttons["emphasis_color"].setEnabled(style["emphasis_enabled"])
         self.template_strip.set_current(style)
+        box = subbox.settings(style)
+        for widget in (self.box_color_btn, self.box_opacity_spin, self.box_padding_spin):
+            widget.setEnabled(box["enabled"])
+        text = "#000000" if QColor(self._box_color).lightness() > 140 else "#FFFFFF"
+        self.box_color_btn.setText(f"底色 {self._box_color}")
+        self.box_color_btn.setStyleSheet(f"background-color: {self._box_color}; color: {text};")
+        self.box_check.setToolTip(subbox.describe(style))
         anim = cueanim.settings(style)
         self.anim_spin.setEnabled(anim["in"] != "none" or anim["out"] != "none")
         self.anim_note.setText(cueanim.describe(style))

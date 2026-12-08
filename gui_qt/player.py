@@ -100,12 +100,13 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
+from subtitle import subbox
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
 from subtitle.cuetime import CueIndex
-from subtitle.exporter import burn_layout, clean_style, dynamic_frame, split_emphasis_segments
+from subtitle.exporter import BURN_PLAY_RES, burn_layout, clean_style, dynamic_frame, split_emphasis_segments
 from subtitle.importer import load_subtitle_file
 
 
@@ -138,6 +139,8 @@ class OutlinedText(QGraphicsItem):
         self._segments = None    # 逐字動態字幕：[(片段, 是否亮起)]；None＝一般整句
         self.pop_scale = 1.0     # word 模式剛出現的字的縮放（place_subtitle 依對齊點套用）
         self._runs = []          # [(QPainterPath, QColor)]
+        self._box = None         # E-13b2：底條 (QColor 含透明度, 留邊像素)；None＝沒有底條
+        self._line_rects = []    # 每一行字的範圍（底條一行一塊，跟 libass 一樣）
         self._path = QPainterPath()
         self._rect = QRectF()
 
@@ -179,15 +182,33 @@ class OutlinedText(QGraphicsItem):
         self._emphasis_color = QColor(emphasis_color)
         self._rebuild()
 
+    def set_box(self, color=None, padding_px=0.0):
+        """E-13b2：底條（color 是含透明度的 QColor；None＝不畫）。開了底條就不畫字的邊框（跟燒錄一樣）。"""
+        self._box = (QColor(color), max(0.0, float(padding_px))) if color is not None else None
+        self._rebuild()
+
+    def box(self):
+        """現在的底條 (QColor, 留邊像素) 或 None（給測試用）。"""
+        return self._box
+
+    def line_boxes(self):
+        """每一行底條在項目座標裡的矩形（沒有底條是空的；給測試用）。"""
+        if self._box is None:
+            return []
+        pad = self._box[1]
+        return [r.adjusted(-pad, -pad, pad, pad) for r in self._line_rects]
+
     def _rebuild(self):
         self.prepareGeometryChange()
         metrics = QFontMetricsF(self._font)
         lines = self._text.split("\n") if self._text else []
         widest = max((metrics.horizontalAdvance(ln) for ln in lines), default=0.0)
-        runs, whole = [], QPainterPath()
+        runs, whole, line_rects = [], QPainterPath(), []
         for i, line in enumerate(lines):
             x = (widest - metrics.horizontalAdvance(line)) / 2
             baseline = metrics.ascent() + i * metrics.lineSpacing()
+            line_rects.append(QRectF(x, i * metrics.lineSpacing(), metrics.horizontalAdvance(line),
+                                     metrics.lineSpacing()))
             if self._segments is not None:
                 # 燒錄時逐字動態字幕不套重點字，只有「目前的字」換色
                 pieces = self._segments
@@ -201,15 +222,15 @@ class OutlinedText(QGraphicsItem):
                 runs.append((path, self._emphasis_color if emphasized else self._text_color))
                 whole.addPath(path)
                 x += metrics.horizontalAdvance(piece)
-        self._runs, self._path = runs, whole
+        self._runs, self._path, self._line_rects = runs, whole, line_rects
         height = metrics.lineSpacing() * len(lines) if lines else 0.0
-        pad = self._outline
+        pad = self._box[1] if self._box is not None else self._outline
         self._rect = QRectF(-pad, -pad, widest + 2 * pad, height + 2 * pad)
         self.update()
 
     def text_rect(self):
         """字本身（不含邊框留白）在項目座標裡的範圍：對齊用。"""
-        pad = self._outline
+        pad = self._box[1] if self._box is not None else self._outline
         return self._rect.adjusted(pad, pad, -pad, -pad)
 
     def boundingRect(self):  # noqa: N802
@@ -219,7 +240,10 @@ class OutlinedText(QGraphicsItem):
         if not self._text:
             return
         painter.setRenderHint(QPainter.Antialiasing)
-        if self._outline > 0:
+        if self._box is not None:
+            for rect in self.line_boxes():
+                painter.fillRect(rect, self._box[0])
+        elif self._outline > 0:
             pen = QPen(self._stroke_color, self._outline * 2)
             pen.setJoinStyle(Qt.RoundJoin)
             painter.strokePath(self._path, pen)
@@ -3676,6 +3700,13 @@ def place_subtitle(item, rect, style):
     大小與顏色。抽成獨立函式，測試才能拿同一套擺法畫在圖上跟真的燒錄比對。
     """
     look = burn_layout(style, rect.width(), rect.height())
+    box = subbox.settings(style)  # E-13b2：底條（留邊跟邊框寬一樣照 1080 高等比縮放）
+    if box["enabled"]:
+        color = QColor(box["color"])
+        color.setAlphaF(box["opacity"] / 100.0)
+        item.set_box(color, box["padding"] * rect.height() / BURN_PLAY_RES[1])
+    else:
+        item.set_box(None)
     item.setFont(ass_font(look["font_family"], look["font_px"]))
     item.set_look(look["text_color"], look["stroke_color"], look["outline_px"],
                   look["emphasis_words"], look["emphasis_color"])
