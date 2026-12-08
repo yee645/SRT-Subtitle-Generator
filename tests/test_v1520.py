@@ -487,6 +487,9 @@ if old_app_src is not None:
         # 剪輯器 E-13b2：字幕底條——把 ASS 的 Default 樣式改成 BorderStyle 3（底色＋透明度、留邊），沒開原樣；
         # 零 GUI 依賴、不 import config（全新檔案，exporter 一行都不改）。test_subbox.py 驗規則並真的用 libass 燒。
         "subtitle/subbox.py",
+        # 剪輯器 E-13e1：畫面特效（黑白、懷舊、冷暖色、高對比、模糊、暈影、銳利）——清單的檢查與整理、ffmpeg 濾鏡鏈；
+        # 零 GUI 依賴、不 import config（全新檔案）。assemble 每段素材照它加濾鏡、project 存主片的特效。test_vfx.py 真的用 ffmpeg 輸出量畫面。
+        "subtitle/vfx.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

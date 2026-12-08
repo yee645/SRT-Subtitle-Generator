@@ -40,6 +40,7 @@ from gui_qt.basket_list import BasketList
 from gui_qt.marker_list import MarkerList
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
+from gui_qt.vfx_panel import EffectControls
 from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
 from subtitle import assemble as assemble_mod
@@ -236,6 +237,7 @@ FEATURE_MAP = (
     ("字幕樣式（屬性面板的捷徑，同逐句校對那顆）", "cue_style_btn", "inspector"),
     ("這一句的入場動畫（E-13d2 新增：整份的在字幕樣式視窗〔動畫〕）", "cue_anim_in_combo", "inspector"),
     ("這一句的出場動畫（E-13d2 新增）", "cue_anim_out_combo", "inspector"),
+    ("主片的畫面特效（E-13e1 新增：黑白、懷舊、冷暖色、高對比、模糊、暈影、銳利）", "main_effects", "inspector"),
     ("字幕樣式模板（E-13b1 新增：字幕樣式視窗最上面一排縮圖，一鍵套用、套完能微調、可存成習慣設定）", "cue_style_btn", "inspector"),
     ("復原", "player_panel.undo_btn", "timeline"),
     ("重做", "player_panel.redo_btn", "timeline"),
@@ -904,6 +906,12 @@ class EditorWindow(MainWindow):
         self.main_picture.setObjectName("mainPicture")
         self._main_picture_mirror = _EnabledMirror(p.picture_btn, self.main_picture)
         col.addWidget(self.main_picture)
+        # E-13e1：畫面特效（黑白、懷舊、模糊、暈影…）；能不能改跟畫面調整一樣照那顆按鈕
+        col.addWidget(_title("畫面特效", "sectionTitle"))
+        self.main_effects = EffectControls(p.set_main_effects)
+        self.main_effects.setObjectName("mainEffects")
+        self._main_effects_mirror = _EnabledMirror(p.picture_btn, self.main_effects)
+        col.addWidget(self.main_effects)
         col.addWidget(p.proxy_box)
         col.addWidget(_title("剪點", "sectionTitle"))
         col.addWidget(p.talk_btn)
@@ -1050,6 +1058,8 @@ class EditorWindow(MainWindow):
         p = self.player_panel
         if self.main_picture.current() != p.main_adjust:
             self.main_picture.fill(p.main_adjust)
+        if self.main_effects.current() != p.main_effects:
+            self.main_effects.fill(p.main_effects)
         sel = p.timeline.track_selected
         if sel and sel[0] == "overlays" and 0 <= sel[1] < len(p.tracks["overlays"]):
             adjust = p.tracks["overlays"][sel[1]].get("adjust") or {}

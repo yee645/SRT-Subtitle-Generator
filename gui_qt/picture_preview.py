@@ -20,20 +20,25 @@ Y、飽和度只動 UV）：
 * 飽和度 s：`灰 + s*(x-灰)`，灰是這一點的亮度（`Grayscale8`）。
 
 `tests/test_qt_picture.py` 拿同一張圖分別用 ffmpeg 與這裡調，比顏色差多少。
+
+剪輯器 E-13e1 的**畫面特效**（`subtitle/vfx.py`）也在 `PictureEffect` 裡照同一套數字近似（`apply_effects`）：
+黑白、懷舊、冷暖色用灰圖與色片合成；高對比沿用上面的對比、飽和度；模糊是縮小再放大；暈影是一層放射漸層的黑。
+**銳利不預覽**（要逐點算；輸出才有）。`tests/test_qt_vfx.py` 拿同一張圖分別用 ffmpeg 與這裡套，比方向與大小。
 """
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSizeF, Qt
-from PySide6.QtGui import QColor, QColorSpace, QImage, QPainter, QTransform
+from PySide6.QtGui import QColor, QColorSpace, QImage, QPainter, QRadialGradient, QTransform
 from PySide6.QtWidgets import QGraphicsEffect
 
-from subtitle import picture
+from subtitle import picture, vfx
 
 _FORMAT = QImage.Format_ARGB32_Premultiplied
 _OVER = QPainter.CompositionMode_SourceOver
 _PLUS = QPainter.CompositionMode_Plus
 _DIFF = QPainter.CompositionMode_Difference
 _LIGHTEN = QPainter.CompositionMode_Lighten
+_MULTIPLY = QPainter.CompositionMode_Multiply
 
 
 def _paint(img, mode, source=None, color=None, opacity=1.0):
@@ -171,6 +176,90 @@ def adjust_image(image: QImage, adjust) -> QImage:
     return img
 
 
+def _tinted(img, color):
+    """img 每個顏色乘上 color／255 的新圖（色片相乘）。"""
+    out = img.copy()
+    _paint(out, _MULTIPLY, color=color)
+    return out
+
+
+def _channel_scale(img, red=1.0, blue=1.0):
+    """紅、藍各乘上一個倍數（冷色、暖色）：小於 1 用色片相乘，大於 1 把多出來的那一份加上去。"""
+    for value, is_red in ((red, True), (blue, False)):
+        if value < 1.0:
+            low = int(round(255 * value))
+            _paint(img, _MULTIPLY, color=QColor(low, 255, 255) if is_red else QColor(255, 255, low))
+        elif value > 1.0:
+            extra = int(round(255 * min(value - 1.0, 1.0)))
+            _plus_image(img, _tinted(img, QColor(extra, 0, 0) if is_red else QColor(0, 0, extra)), 1.0)
+
+
+def _sepia(img):
+    """懷舊：每一點換成 (1.351, 1.203, 0.937)×亮度（sepia 矩陣在灰上的結果；彩色的近似成先轉灰）。"""
+    gray = _gray(img)
+    tone = _tinted(gray, QColor(255, 255, int(round(255 * 0.937))))
+    _plus_image(tone, _tinted(gray, QColor(int(round(255 * 0.351)), int(round(255 * 0.203)), 0)), 1.0)
+    return tone
+
+
+def _vignette(img, a):
+    """暈影：中間不動、往角落一層放射漸層的黑，越外面越黑（強度 a 越大越黑）。"""
+    w, h = img.width(), img.height()
+    radius = 0.5 * (w * w + h * h) ** 0.5
+    grad = QRadialGradient(w / 2, h / 2, radius)
+    grad.setColorAt(0.0, QColor(0, 0, 0, 0))
+    grad.setColorAt(0.35, QColor(0, 0, 0, 0))
+    grad.setColorAt(1.0, QColor(0, 0, 0, int(round(255 * min(1.0, 0.95 * a)))))
+    painter = QPainter(img)
+    painter.fillRect(img.rect(), grad)
+    painter.end()
+
+
+def _blur(img, a):
+    """模糊：縮小再放大（平滑縮放）；縮多少照半徑（畫面高 × 3% × a）。"""
+    sigma = a * img.height() * vfx.BLUR
+    k = 1.0 + sigma
+    if k <= 1.05:
+        return img
+    small = img.scaled(max(1, int(img.width() / k)), max(1, int(img.height() / k)),
+                       Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    return small.scaled(img.width(), img.height(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+
+
+def has_effects(effects) -> bool:
+    """有沒有預覽得出來的特效開著（銳利不預覽；沒有就不必掛效果）。"""
+    return any(item["kind"] not in vfx.NOT_PREVIEWED for item in vfx.active(effects))
+
+
+def apply_effects(image: QImage, effects) -> QImage:
+    """照畫面特效（只套開著的、照 vfx 的順序）調一張圖，回傳新的圖。"""
+    img = image.convertToFormat(_FORMAT)
+    if img is image:
+        img = image.copy()
+    for item in vfx.active(effects):
+        a = item["amount"] / 100.0
+        kind = item["kind"]
+        if kind == "mono":
+            _paint(img, _OVER, source=_gray(img), opacity=a)
+        elif kind == "sepia":
+            _paint(img, _OVER, source=_sepia(img), opacity=a)
+        elif kind in ("cool", "warm"):
+            sign = 1.0 if kind == "warm" else -1.0
+            _channel_scale(img, red=1.0 + sign * vfx.SHIFT * a, blue=1.0 - sign * vfx.SHIFT * a)
+        elif kind == "punch":
+            _contrast_brightness(img, 1.0 + vfx.PUNCH[0] * a, 0.0)
+            _saturation(img, 1.0 + vfx.PUNCH[1] * a)
+        elif kind == "blur":
+            img = _blur(img, a)
+        elif kind == "vignette":
+            _vignette(img, a)
+    painter = QPainter(img)  # 跟 adjust_image 一樣：透明的地方遮回去
+    painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+    painter.drawImage(0, 0, image)
+    painter.end()
+    return img
+
+
 def has_color(adjust) -> bool:
     """這份調整有沒有動到顏色（沒有就不必掛效果，省每一格的運算）。"""
     adj = picture.normalize(adjust)
@@ -212,20 +301,30 @@ def item_geometry(adjust, native: QSizeF, target: QRectF):
 class PictureEffect(QGraphicsEffect):
     """掛在影片那一項上：每一格照調整的顏色重畫（只在有調顏色時掛）。"""
 
-    def __init__(self, adjust=None, parent=None):
+    def __init__(self, adjust=None, parent=None, effects=None):
         super().__init__(parent)
         self._adjust = picture.changes(adjust)
+        self._effects = vfx.changes(effects)
         self.frames = 0  # 調過幾格（給測試看有沒有真的在調）
 
     def set_adjust(self, adjust):
         self._adjust = picture.changes(adjust)
         self.update()
 
+    def set_effects(self, effects):
+        """E-13e1：換畫面特效。"""
+        self._effects = vfx.changes(effects)
+        self.update()
+
     def adjust(self):
         return dict(self._adjust)
 
+    def effects(self):
+        return [dict(i) for i in self._effects]
+
     def draw(self, painter):
-        if not has_color(self._adjust):
+        color, fx = has_color(self._adjust), has_effects(self._effects)
+        if not color and not fx:
             self.drawSource(painter)
             return
         # 用影片那一項自己的座標取圖（PySide6 拿不到裝置座標的位移），畫回同一個位置；
@@ -233,7 +332,11 @@ class PictureEffect(QGraphicsEffect):
         pixmap = self.sourcePixmap(Qt.LogicalCoordinates)
         if pixmap.isNull():
             return
-        image = adjust_image(pixmap.toImage(), self._adjust)
+        image = pixmap.toImage()
+        if color:
+            image = adjust_image(image, self._adjust)
+        if fx:
+            image = apply_effects(image, self._effects)  # 跟輸出一樣：先調色、再套特效
         self.frames += 1
         painter.drawImage(self.sourceBoundingRect(Qt.LogicalCoordinates), image)
 

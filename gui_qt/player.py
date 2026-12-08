@@ -100,7 +100,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
-from subtitle import subbox
+from subtitle import subbox, vfx
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
@@ -410,6 +410,7 @@ class PlayerPanel(QWidget):
         self.proxy_maker = ProxyMaker(self)
         # 畫面調整（3.0 第 9 項第二階段）：主片的亮度、對比、飽和度、旋轉、翻轉，播放器即時預覽
         self.main_adjust = {}
+        self.main_effects = []  # E-13e1：主片的畫面特效（subtitle/vfx.py 的清單）
         self.picture_effect = None
         self.picture_dialog = None
         self.picture_btn = QPushButton("畫面調整…")
@@ -796,6 +797,7 @@ class PlayerPanel(QWidget):
         self.timeline.set_tracks_locked(self.tracks_locked)
         # 畫面調整是這一支的，換片子就還原
         self.main_adjust = {}
+        self.main_effects = []  # 畫面特效也是（E-13e1）
         self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
         self.set_main_muted(False, force=True)  # 靜音也是（E-12l）
         if self.picture_dialog is not None:  # 疊加素材都清掉了：小視窗回到調主片
@@ -1573,12 +1575,17 @@ class PlayerPanel(QWidget):
         clip = {"path": self.media_path, "in": 0.0, "out": self.media_duration()}
         if self.main_adjust:
             clip["adjust"] = dict(self.main_adjust)
+        if self.main_effects:
+            clip["effects"] = [dict(i) for i in self.main_effects]  # E-13e1
         if self.effective_main_volume() != 1.0:
             clip["volume"] = self.effective_main_volume()  # E-12g；靜音時是 0（E-12l）
         return clip
 
     def _with_main_volume(self, timeline):
-        """切片籃一段的時間軸帶上主片音量（E-12g；跟畫面調整一樣套）。"""
+        """切片籃一段的時間軸帶上主片音量（E-12g；跟畫面調整一樣套）與畫面特效（E-13e1）。"""
+        if self.main_effects:
+            for clip in timeline["main"]:
+                clip["effects"] = [dict(i) for i in self.main_effects]
         if self.effective_main_volume() != 1.0:
             for clip in timeline["main"]:
                 clip["volume"] = self.effective_main_volume()  # 靜音時是 0（E-12l）
@@ -1586,7 +1593,7 @@ class PlayerPanel(QWidget):
 
     def main_changed(self):
         """主片調過畫面或音量（E-12g）：這樣輸出要走多軌（濾鏡、volume），不能直接複製。"""
-        return bool(self.main_adjust) or self.effective_main_volume() != 1.0
+        return bool(self.main_adjust or self.main_effects) or self.effective_main_volume() != 1.0
 
     def effective_main_volume(self):
         """輸出與預覽實際用的主片音量（E-12l）：靜音時是 0，不然是主片音量。"""
@@ -2280,6 +2287,7 @@ class PlayerPanel(QWidget):
         return {
             "media": self.media_path,
             "adjust": dict(self.main_adjust),
+            **({"effects": [dict(i) for i in self.main_effects]} if self.main_effects else {}),
             **({"volume": self.main_volume} if self.main_volume != 1.0 else {}),
             **({"muted": True} if self.main_muted else {}),
             "subtitles": self._subtitle_path,
@@ -2404,6 +2412,7 @@ class PlayerPanel(QWidget):
                 pass
         self.tracks = copy.deepcopy(state["tracks"])
         self.set_main_adjust(state["adjust"])
+        self.set_main_effects(state.get("effects") or [])
         self.set_main_volume(state.get("volume", 1.0), force=True)
         self.set_main_muted(state.get("muted", False), force=True)
         self.set_tracks_off(state.get("tracks_off") or [])
@@ -3341,14 +3350,36 @@ class PlayerPanel(QWidget):
             self._update_export_button()
         return dict(self.main_adjust)
 
+    def set_main_effects(self, effects):
+        """
+        E-13e1：改主片的畫面特效（`subtitle/vfx.py` 的清單），播放器立刻照著畫。回傳之後實際的清單（整理過）：
+        沒開影片、輸出中、或不合理就不改，回傳原本的。跟畫面調整一樣不進復原。
+        """
+        if not self.media_path or self.exporter.busy or self.track_exporter.busy:
+            return [dict(i) for i in self.main_effects]
+        try:
+            wanted = vfx.changes(effects)
+        except vfx.VfxError as exc:
+            self._show_track_error(str(exc))
+            return [dict(i) for i in self.main_effects]
+        if wanted != self.main_effects:
+            self.main_effects = wanted
+            self._apply_picture_preview()
+            self.refresh_tracks()
+            self._update_export_button()
+        return [dict(i) for i in self.main_effects]
+
     def _apply_picture_preview(self):
-        """顏色：有調才掛效果（每一格都要多算）；轉、翻：影片那一項的變換（_layout 裡設）。"""
-        if picture_preview.has_color(self.main_adjust):
+        """
+        顏色與畫面特效：有才掛效果（每一格都要多算）；轉、翻：影片那一項的變換（_layout 裡設）。
+        """
+        if picture_preview.has_color(self.main_adjust) or picture_preview.has_effects(self.main_effects):
             if self.picture_effect is None:
-                self.picture_effect = picture_preview.PictureEffect(self.main_adjust)
+                self.picture_effect = picture_preview.PictureEffect(self.main_adjust, effects=self.main_effects)
                 self.video_item.setGraphicsEffect(self.picture_effect)
             else:
                 self.picture_effect.set_adjust(self.main_adjust)
+                self.picture_effect.set_effects(self.main_effects)
         elif self.picture_effect is not None:
             self.video_item.setGraphicsEffect(None)  # Qt 會把效果刪掉
             self.picture_effect = None
@@ -3372,6 +3403,9 @@ class PlayerPanel(QWidget):
             parts.append("左右翻")
         if adj["flip_v"]:
             parts.append("上下翻")
+        fx = vfx.describe(self.main_effects)
+        if fx:
+            parts.append(f"特效 {fx}")  # E-13e1
         return "、".join(parts)
 
     def _place_subtitle(self):
