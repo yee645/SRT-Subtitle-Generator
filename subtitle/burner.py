@@ -92,7 +92,7 @@ def burn_filter(cues, style: Optional[dict], output_path: str):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fp:
             # E-13d1 入場出場動畫、E-13b2 底條
-            fp.write(subbox.apply_ass(cueanim.animate_ass(cues_to_ass(cues, style), style), style))
+            fp.write(subbox.apply_ass(cueanim.animate_ass(cues_to_ass(cues, style), style, cues), style))
         yield f"ass='{_escape_subtitle_path(temp)}'"
     finally:
         try:
@@ -132,7 +132,7 @@ def burn_subtitles(
         raise ValueError("沒有可燒錄的字幕內容。")
 
     suffix = ".ass" if use_ass else ".srt"
-    content = (subbox.apply_ass(cueanim.animate_ass(cues_to_ass(cues, style), style), style) if use_ass
+    content = (subbox.apply_ass(cueanim.animate_ass(cues_to_ass(cues, style), style, cues), style) if use_ass
                else cues_to_srt(cues))
 
     duration = probe_duration(video_path)

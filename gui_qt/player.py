@@ -271,6 +271,7 @@ class PlayerPanel(QWidget):
     markersChanged = Signal()  # 審片標記變了（E-10c；剪輯器的標記清單跟著重排）
     basketChanged = Signal()  # 切片籃變了、或輸出進度／結果那一行變了（E-11e1）
     styleApplied = Signal()  # 開專案換了字幕樣式（樣式的小視窗開著就跟著換）
+    styleChanged = Signal()  # 字幕樣式換了（E-13d2：屬性面板「跟著整份（…）」跟著改）
     cuesGenerated = Signal(str)  # 「生成字幕」套用完：一句話說生成了什麼（逐句校對寫在下面）
     # 資訊列裡「專案」「影片」「字幕」之間的分隔：四頁籤放在底下一整行，用全形空白；剪輯器放在窄的屬性面板，
     # 換成換行，一項一行，不會在「字幕：demo.srt，」後面折斷（E-9i）
@@ -856,6 +857,7 @@ class PlayerPanel(QWidget):
         self._show_at(self.player.position())  # 動態模式可能換了：照新模式重算這一刻
         self._place_subtitle()
         self._refresh_info()
+        self.styleChanged.emit()
 
     def show_cut_marks(self, source):
         """選要畫哪一種剪點（cutmarks.SOURCES 之一；空字串＝不顯示）。"""
@@ -2600,6 +2602,29 @@ class PlayerPanel(QWidget):
             self._after_edit()
         return after
 
+    def set_cue_anim(self, index, kind_in=None, kind_out=None):
+        """
+        E-13d2：第 index 句自己的入場、出場動畫（None＝跟著整份；"none"＝這句不要）。可以復原。
+        回傳改完的那一句；不認得的種類拋 ValueError。
+        """
+        if not 0 <= index < len(self.cues):
+            raise IndexError(index)
+        if kind_in not in (None, *cueanim.IN_KINDS) or kind_out not in (None, *cueanim.OUT_KINDS):
+            raise ValueError(f"不認得的動畫：{kind_in!r}、{kind_out!r}")
+        before = dict(self.cues[index])
+        after = {k: v for k, v in before.items() if k not in ("anim_in", "anim_out")}
+        if kind_in is not None:
+            after["anim_in"] = kind_in
+        if kind_out is not None:
+            after["anim_out"] = kind_out
+        if after != before:
+            self.history.record_cues([index], [before], [after])
+            self.cues = [dict(c) for c in self.cues]
+            self.cues[index] = after
+            self.timeline.set_cues(self.cues, keep_selection=True)
+            self._after_edit()
+        return after
+
     def new_cue_slot(self, seconds=None):
         """新的一句放哪裡（預設照播放頭）：回傳 (插在第幾個, 開始, 結束)；放不下拋 ValueError。"""
         if seconds is None:
@@ -3086,9 +3111,10 @@ class PlayerPanel(QWidget):
         motion = (1.0, 0.0, 0.0)
         if frame is None:
             text, scale = (cue["text"] if cue else ""), 1.0
-            if cue and cueanim.is_on(self._style):
-                # E-13d1：入場出場動畫，照燒錄同一套時間算這一刻（透明度、位移、縮放、打字機打出幾個字）
-                look = cueanim.frame(self._style, cue["start"], cue["end"], seconds, typed_count(text))
+            if cue and cueanim.is_on(self._style, cue):
+                # E-13d1：入場出場動畫，照燒錄同一套時間算這一刻（透明度、位移、縮放、打字機打出幾個字）；
+                # E-13d2：這一句有自己的設定就照它的
+                look = cueanim.frame(self._style, cue["start"], cue["end"], seconds, typed_count(text), cue)
                 text = typed_prefix(text, look["shown"])
                 scale = round(look["scale"], 3)
                 motion = (round(look["opacity"], 3), round(look["dx"], 4), round(look["dy"], 4))

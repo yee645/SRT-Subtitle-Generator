@@ -217,7 +217,7 @@ def cut_vertical_clip(
                         if safe_zone_enabled and safe_zone_side > 0 else None)
             with open(temp_subtitle, "w", encoding="utf-8") as fp:
                 ass = cueanim.animate_ass(cues_to_ass(clip_cues, effective_style, resolution=(out_w, out_h),
-                                                      margin_lr=margin_lr), effective_style)
+                                                      margin_lr=margin_lr), effective_style, clip_cues)
                 fp.write(subbox.apply_ass(ass, effective_style))  # E-13b2：底條
             subtitle_filter = f",ass='{_escape_subtitle_path(temp_subtitle)}'"
 
