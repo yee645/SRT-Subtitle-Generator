@@ -478,6 +478,12 @@ if old_app_src is not None:
         # 拿掉已經有的、只加勾選的；零 GUI 依賴、不 import config（全新檔案，連線在 aiassist）。
         # 介面在 gui_qt/media_bin.py 的右鍵〔AI 建議標籤…〕，test_aitags.py 驗規則。
         "subtitle/aitags.py",
+        # 剪輯器 E-13d1：字幕入場出場動畫——拿 exporter.cues_to_ass 寫好的 ASS 每一行加 \\fad、\\move、\\t、\\ko，
+        # 位置照 ASS 標頭算；預覽用的 frame 跟燒錄同一套時間。零 GUI 依賴、不 import config（全新檔案，
+        # exporter 一行都不改）。test_cueanim.py 驗規則並真的用 libass 燒。
+        "subtitle/cueanim.py",
+        # 剪輯器 E-13d1：短影音輸出燒字幕時也套入場出場動畫（只多包一層 cueanim.animate_ass，公開介面不變）。
+        "subtitle/shorts.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

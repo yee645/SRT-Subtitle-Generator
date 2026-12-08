@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 from typing import Callable, Optional
 
+from . import cueanim
 from .exporter import cues_to_ass, cues_to_srt
 
 logger = logging.getLogger(__name__)
@@ -90,7 +91,7 @@ def burn_filter(cues, style: Optional[dict], output_path: str):
     fd, temp = tempfile.mkstemp(suffix=".ass", dir=out_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fp:
-            fp.write(cues_to_ass(cues, style))
+            fp.write(cueanim.animate_ass(cues_to_ass(cues, style), style))  # E-13d1：入場出場動畫
         yield f"ass='{_escape_subtitle_path(temp)}'"
     finally:
         try:
@@ -130,7 +131,7 @@ def burn_subtitles(
         raise ValueError("沒有可燒錄的字幕內容。")
 
     suffix = ".ass" if use_ass else ".srt"
-    content = cues_to_ass(cues, style) if use_ass else cues_to_srt(cues)
+    content = cueanim.animate_ass(cues_to_ass(cues, style), style) if use_ass else cues_to_srt(cues)
 
     duration = probe_duration(video_path)
     temp_subtitle: Optional[str] = None
