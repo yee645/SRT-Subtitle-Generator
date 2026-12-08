@@ -1387,6 +1387,8 @@ class EditorWindow(MainWindow):
             error = p.paste_error()  # E-12p：貼在播放頭；貼不上就停用、寫原因
             add("paste", "貼上到播放頭" + (f"（{error}）" if error and p.track_clipboard is not None else "")
                 + "\tCtrl+V", self.paste_at_playhead, not error)
+        if row not in timeline_mod.TRACK_NAMES:
+            self._add_seam_menu(menu)
         if row in timeline_mod.TRACK_NAMES:
             if not menu.isEmpty():
                 menu.addSeparator()
@@ -1402,6 +1404,53 @@ class EditorWindow(MainWindow):
             menu.deleteLater()
             return None
         return menu
+
+    SEAM_MENU = "這一段怎麼接進來"
+
+    def _add_seam_menu(self, menu):
+        """
+        E-13c2：播放頭在第二段以後的保留片段裡，右鍵多一個子選單，只改這一段進場的接縫：
+        跟著整支（屬性面板的接縫設定）、硬切、或任一種轉場。回傳子選單；播放頭不在接縫後的片段裡是 None。
+        """
+        p = self.player_panel
+        found = p.seam_at(p.player.position() / 1000.0)
+        if found is None:
+            return None
+        k, at = found
+        kind, own = p.seam_kind_at(at)
+        if not menu.isEmpty():
+            menu.addSeparator()
+        sub = menu.addMenu(f"{self.SEAM_MENU}（第 {k + 1} 段）")
+        sub.setObjectName("seamMenu")
+        sub.setToolTipsVisible(True)
+        base = p.seam_combo.currentData() or ""
+        base_name = assemble_mod.TRANSITIONS[base][0] if base else "硬切"
+
+        def add(text, value, checked, tip=""):
+            action = sub.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(checked)
+            if tip:
+                action.setToolTip(tip)
+            action.triggered.connect(lambda _c=False: self.set_seam_here(at, value))
+            return action
+
+        add(f"跟著整支（{base_name}）", None, not own, "用屬性面板接縫那一列的設定")
+        sub.addSeparator()
+        add("硬切", "", own and kind == "", "直接接上")
+        for key, (label, _ffmpeg) in assemble_mod.TRANSITIONS.items():
+            add(label, key, own and kind == key, assemble_mod.TRANSITION_TIPS[key])
+        return sub
+
+    def set_seam_here(self, at, kind):
+        """改一個接縫的轉場（None＝跟著整支），狀態列講一聲。"""
+        p = self.player_panel
+        p.set_seam_override(at, kind)
+        if kind is None:
+            text = "這個接縫改回跟著整支的設定"
+        else:
+            text = f"這個接縫改用{assemble_mod.TRANSITIONS[kind][0] if kind else '硬切'}（其他接縫不變）"
+        self.statusBar().showMessage(text, 5000)
 
     def _show_timeline_menu(self, global_pos, row, picked):
         """時間軸按了右鍵：照按的地方跳選單（選取已經在時間軸那邊換好）。回傳跳出的選單（測試用）。"""

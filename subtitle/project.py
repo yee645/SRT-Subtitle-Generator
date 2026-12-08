@@ -248,7 +248,25 @@ def _seam(seam):
     duration = round(_finite(seam.get("duration", DEFAULT_SEAM["duration"]), "接縫轉場的長度"), 3)
     if not assemble.MIN_TRANSITION <= duration <= assemble.MAX_TRANSITION:
         raise ProjectError(f"接縫轉場的長度要在 {assemble.MIN_TRANSITION:g}～{assemble.MAX_TRANSITION:g} 秒之間")
-    return {"type": kind, "duration": duration}
+    out = {"type": kind, "duration": duration}
+    # E-13c2：個別改過的接縫 [{"at": 下一段在原片從哪一秒開始, "type"}]，照 at 排、同一個接縫只留最後一筆；沒有就不寫
+    own = {}
+    seams = seam.get("seams") or []
+    if not isinstance(seams, list):
+        raise ProjectError("個別接縫的轉場要是清單")
+    for item in seams:
+        if not isinstance(item, dict):
+            raise ProjectError("個別接縫的轉場每一項要是 dict")
+        at = round(_finite(item.get("at"), "接縫的位置"), 3)
+        if at < 0:
+            raise ProjectError("接縫的位置不能是負的")
+        kind = item.get("type") or ""
+        if kind not in SEAM_TYPES:
+            raise ProjectError(f"不認得的接縫轉場：{kind!r}")
+        own[at] = kind
+    if own:
+        out["seams"] = [{"at": at, "type": own[at]} for at in sorted(own)]
+    return out
 
 
 def _style(style):

@@ -42,6 +42,7 @@
 """
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import subprocess
@@ -946,26 +947,64 @@ def _piece_length(piece: dict) -> float:
     return float(piece["duration"]) if "duration" in piece else float(piece["out"]) - float(piece["in"])
 
 
+def seam_key(at) -> float:
+    """E-13c2：接縫怎麼認：下一段保留片段在原片從哪一秒開始（keep[k][0]，取到毫秒）。"""
+    return round(float(at), 3)
+
+
+def seam_plan(keep, transition=None) -> list:
+    """
+    E-13c2：每個接縫用哪一種轉場：[每段保留片段一個，None＝第一段或硬切，否則 {"type", "duration"}]。
+    transition：{"type", "duration", "seams"}——type 是整支的預設（"" 或省略＝硬切），
+    seams 是個別改過的接縫 [{"at": 下一段在原片從哪一秒開始（`seam_key`）, "type": 轉場或 ""＝這個接縫硬切}]；
+    對不上的（那段已經剪掉或改了範圍）不管。長度大家一樣。整個省略＝全部硬切。
+    """
+    plan = [None] * len(keep)
+    if not transition:
+        return plan
+    if not isinstance(transition, dict):
+        raise AssembleError("剪點接縫的 transition 要是 {\"type\", \"duration\"}")
+    base = transition.get("type") or ""
+    duration = transition.get("duration", 1.0)
+    own = {}
+    seams = transition.get("seams") or []
+    if not isinstance(seams, (list, tuple)):
+        raise AssembleError("剪點接縫的 seams 要是清單")
+    for item in seams:
+        if not isinstance(item, dict) or isinstance(item.get("at"), bool) \
+                or not isinstance(item.get("at"), (int, float)) or not math.isfinite(item["at"]):
+            raise AssembleError("剪點接縫的 seams 每一項要是 {\"at\": 秒, \"type\"}")
+        own[seam_key(item["at"])] = item.get("type") or ""
+    # 先檢查一遍（片子只有一段、用不到也一樣）：寫錯的種類或長度不要等到有接縫才發現
+    for kind in {base, *own.values()} - {""}:
+        _transition({"type": kind, "duration": duration}, "剪點接縫", 2)
+    for k in range(1, len(keep)):
+        kind = own.get(seam_key(keep[k][0]), base)
+        if kind:
+            plan[k] = _transition({"type": kind, "duration": duration}, "剪點接縫", 2)
+    return plan
+
+
 def seam_durations(timeline: dict, keep, transition=None) -> list:
     """
     剪點接縫的轉場各吃掉幾秒：[每段保留片段一個數字]，第一段與硬切是 0。每個接縫最多吃掉
     前後兩段各 (長度 − MIN_CLIP) 的一半（一段頭尾都有轉場也放得下），不到 MIN_TRANSITION 就
-    改硬切。keep 要先過 `usable_keep`。
+    改硬切。keep 要先過 `usable_keep`。transition 照 `seam_plan`（E-13c2：每個接縫可以不一樣）。
     """
     seams = [0.0] * len(keep)
-    if not transition:
+    plan = seam_plan(keep, transition)
+    if not any(plan):
         return seams
-    wanted = _transition(transition, "剪點接縫", 2)["duration"]
     pieces, _total = _cut_main(timeline, keep)
     first, last = {}, {}
     for k, piece in pieces:
         first.setdefault(k, piece)
         last[k] = piece
     for k in range(1, len(keep)):
-        if k not in first or k - 1 not in last:
+        if not plan[k] or k not in first or k - 1 not in last:
             continue
         room = min(_piece_length(last[k - 1]), _piece_length(first[k])) - MIN_CLIP
-        d = int(min(wanted, room / 2.0) * 1000) / 1000.0
+        d = int(min(plan[k]["duration"], room / 2.0) * 1000) / 1000.0
         seams[k] = d if d >= MIN_TRANSITION - 1e-9 else 0.0
     return seams
 
@@ -989,7 +1028,8 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     把剪點套到多軌時間軸上，回傳新的時間軸（不改原本的）。keep：要保留的 (開始, 結束)，
     是**原本**輸出時間軸上的秒數（`cutmarks.kept_segments`），不重疊；照輸出的順序排（一般照時間，
     E-10e 重排過就照重排的順序：主軌照這個順序接、疊加跟著它蓋到的那段走、音樂從開頭對到的位置起播）；
-    先過 `usable_keep`。transition：接縫的轉場 `{"type", "duration"}`（第 8 項第二階段），
+    先過 `usable_keep`。transition：接縫的轉場 `{"type", "duration"}`（第 8 項第二階段；E-13c2 起可以帶
+    "seams" 個別改接縫，見 `seam_plan`），
     省略＝硬切。規則：
 
     * **主軌**：只留 keep 那幾段（跨過主軌接縫的切成兩段），一段接一段。有接縫轉場時，
@@ -1012,12 +1052,12 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     if not keep:
         raise AssembleError("剪完什麼都不剩：請停用幾段剪點")
     seams = seam_durations(timeline, keep, transition)
-    kind = transition["type"] if transition else None
+    plan = seam_plan(keep, transition)
     pieces, total = _cut_main(timeline, keep)
     main, seen = [], set()
     for k, piece in pieces:
         if k not in seen and seams[k]:
-            piece = dict(piece, transition={"type": kind, "duration": seams[k]})
+            piece = dict(piece, transition={"type": plan[k]["type"], "duration": seams[k]})
         seen.add(k)
         main.append(piece)
     if not main:

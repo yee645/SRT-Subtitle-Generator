@@ -426,6 +426,7 @@ class PlayerPanel(QWidget):
                                         "轉場要輸出才看得到，時間軸上用斜線標出接縫重疊的地方")
         self.preview_cut_box.setEnabled(False)
         self._preview_keep = []  # 預覽剪後要播的保留片段（cutmarks.kept_segments）
+        self.seam_overrides = {}  # E-13c2：個別改過的接縫 {下一段在原片從哪一秒開始: 轉場或 ""＝硬切}
         # 接縫轉場（第 8 項第二階段）：剪點剪掉之後，前後兩段怎麼接
         self.seam_combo = QComboBox()
         self.seam_combo.addItem("接縫硬切", "")
@@ -781,6 +782,7 @@ class PlayerPanel(QWidget):
         self.manual_cuts = []
         self.main_splits = []
         self.segment_order = []
+        self.seam_overrides = {}  # E-13c2：個別接縫也是上一支的秒數
         self.history.forget("cuts")
         self.clear_in_out()
         self._set_markers([])  # 標記是上一支的時間
@@ -892,15 +894,16 @@ class PlayerPanel(QWidget):
     def _refresh_seams(self):
         """時間軸剪點列上標出接縫轉場吃掉的地方（硬切或沒有剪點就不標：沒有保留片段就沒有接縫）。"""
         transition = self.seam_transition()
-        spans = []
+        spans, label = [], ""
         if transition:
             keep = assemble_mod.usable_keep(self._preview_keep)
             main = {"main": [{"path": self.media_path or "x", "in": 0.0, "out": self.media_duration()}]}
             try:
-                spans = assemble_mod.seam_overlaps(keep, assemble_mod.seam_durations(main, keep, transition))
+                seams = assemble_mod.seam_durations(main, keep, transition)
+                spans = assemble_mod.seam_overlaps(keep, seams)
+                label = seam_label(assemble_mod.seam_plan(keep, transition), seams)
             except ValueError:
                 spans = []
-        label = assemble_mod.TRANSITIONS[transition["type"]][0] if transition else ""
         self.timeline.set_seam_overlaps(spans, label)
 
     def _preview_cuts(self, ms):
@@ -937,12 +940,59 @@ class PlayerPanel(QWidget):
         return True
 
     def seam_transition(self):
-        """剪點接縫的轉場 {"type", "duration"}；硬切回傳 None。"""
-        kind = self.seam_combo.currentData()
-        return {"type": kind, "duration": round(self.seam_spin.value(), 3)} if kind else None
+        """
+        剪點接縫的轉場 {"type", "duration"}（E-13c2：個別改過的接縫在 "seams"，見 assemble.seam_plan）；
+        全部都是硬切回傳 None。
+        """
+        kind = self.seam_combo.currentData() or ""
+        if not kind and not any(self.seam_overrides.values()):
+            return None
+        out = {"type": kind, "duration": round(self.seam_spin.value(), 3)}
+        if self.seam_overrides:
+            out["seams"] = [{"at": at, "type": self.seam_overrides[at]} for at in sorted(self.seam_overrides)]
+        return out
+
+    def _planned_seam_label(self):
+        """E-13c2：照現在的剪點，接縫用了什麼（seam_label；個別改成硬切的不算）。算不出來回傳空的。"""
+        keep = assemble_mod.usable_keep(self._preview_keep) if self._preview_keep else []
+        try:
+            plan = assemble_mod.seam_plan(keep, self.seam_transition())
+        except ValueError:
+            return ""
+        return seam_label(plan, [1 if step else 0 for step in plan])
+
+    def seam_at(self, seconds):
+        """
+        E-13c2：seconds（原片秒數）落在第幾段保留片段，回傳那一段進場的接縫 (k, at)；
+        第一段、剪掉的地方、還沒有剪點都回傳 None。
+        """
+        keep = assemble_mod.usable_keep(self._preview_keep) if self._preview_keep else []
+        for k, (start, end) in enumerate(keep):
+            if k and start - 1e-6 <= seconds <= end + 1e-6:
+                return k, assemble_mod.seam_key(start)
+        return None
+
+    def seam_kind_at(self, at):
+        """這個接縫現在用哪一種（"" 是硬切）、是不是個別改過的。"""
+        at = assemble_mod.seam_key(at)
+        if at in self.seam_overrides:
+            return self.seam_overrides[at], True
+        return self.seam_combo.currentData() or "", False
+
+    def set_seam_override(self, at, kind):
+        """E-13c2：這個接縫改用 kind（"" 是硬切；None＝跟著整支的設定）。回傳有沒有認得。"""
+        if kind not in (None, "") and kind not in assemble_mod.TRANSITIONS:
+            return False
+        at = assemble_mod.seam_key(at)
+        if kind is None:
+            self.seam_overrides.pop(at, None)
+        else:
+            self.seam_overrides[at] = kind
+        self._on_seam_changed()
+        return True
 
     def _on_seam_changed(self):
-        self.seam_spin.setEnabled(bool(self.seam_combo.currentData()))
+        self.seam_spin.setEnabled(bool(self.seam_combo.currentData()) or any(self.seam_overrides.values()))
         for key, action in self.seam_actions.items():
             action.setChecked(key == self.seam_combo.currentData())
         self._update_export_button()
@@ -995,7 +1045,9 @@ class PlayerPanel(QWidget):
                 assemble_mod.normalize(timeline)
                 cues, dropped = assemble_mod.cut_cues(self.cues, keep, seams)
                 plan = dict(plan, timeline=timeline, cues=cues, dropped=dropped,
-                            seam=dict(transition, count=sum(1 for d in seams if d)) if transition else None)
+                            seam=dict(transition, count=sum(1 for d in seams if d),
+                                      label=seam_label(assemble_mod.seam_plan(keep, transition), seams))
+                            if transition else None)
         except ValueError as exc:  # AssembleError 也是 ValueError
             self._show_export_error(str(exc))
             return False
@@ -1026,7 +1078,7 @@ class PlayerPanel(QWidget):
         if result.get("reordered"):
             note += "，照重排的片段順序"
         if result.get("seam") and result["seam"]["count"]:
-            note += f"，{result['seam']['count']} 個接縫用{assemble_mod.TRANSITIONS[result['seam']['type']][0]}"
+            note += f"，{result['seam']['count']} 個接縫用{result['seam']['label']}"
         if result.get("timeline") and result["timeline"]["main"][0].get("adjust"):
             note += "，畫面照調整輸出"
         note += "）"
@@ -1077,7 +1129,8 @@ class PlayerPanel(QWidget):
         cuts = self._track_cut_count()
         # 寫在段數後面：這一行太長時尾巴會被截掉，要剪的事不能被截掉
         transition = self.seam_transition() if cuts else None
-        seam = f"、接縫用{assemble_mod.TRANSITIONS[transition['type']][0]}" if transition else ""
+        label = self._planned_seam_label() if transition else ""
+        seam = f"、接縫用{label}" if label else ""
         cut_note = f"（會照剪點一起剪掉 {cuts} 處{seam}）" if cuts else ""
         if self.is_reordered():  # E-10e2：多軌也照重排的順序接
             cut_note = (cut_note[:-1] + "、照重排的順序）") if cut_note else "（照重排的片段順序）"
@@ -2213,7 +2266,9 @@ class PlayerPanel(QWidget):
                          **({"manual": [list(c) for c in self.manual_cuts]} if self.manual_cuts else {}),
                          **({"splits": list(self.main_splits)} if self.main_splits else {}),
                          **({"order": list(self.segment_order)} if self.segment_order else {})),
-            "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3)},
+            "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3),
+                     **({"seams": [{"at": at, "type": self.seam_overrides[at]} for at in sorted(self.seam_overrides)]}
+                        if self.seam_overrides else {})},
             "style": clean_style(self._style),
             "bin": list(self.bin_paths),
             **({"markers": [dict(m) for m in self.markers]} if self.markers else {}),
@@ -2337,7 +2392,9 @@ class PlayerPanel(QWidget):
         # 專案的轉場可以比選單給的長（最多 assemble.MAX_TRANSITION）：放得下才不會悄悄被改短
         self.seam_spin.setMaximum(max(self.seam_spin.maximum(), seam["duration"]))
         self.seam_spin.setValue(seam["duration"])
+        self.seam_overrides = {assemble_mod.seam_key(s["at"]): s["type"] for s in seam.get("seams") or []}
         self.set_seam_type(seam["type"])
+        self._on_seam_changed()  # 種類沒變時下拉不會通知：個別接縫與長度欄照樣要跟上
         self.show_cut_marks(state["cuts"]["source"])
         if state["style"]:
             self._config["subtitle_style"] = dict(state["style"])
@@ -3442,6 +3499,14 @@ SPEC_TIPS = {  # E-11f：輸出規格四個選單的提示
     "audio": "聲音的位元率（AAC）：192k 照以前；256k 音樂多的片子比較好，128k 檔案小",
 }
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
+def seam_label(plan, seams):
+    """E-13c2：真的有轉場的接縫用了什麼：都一樣就是那一種的名字，不一樣就是「轉場」，沒有就是空的。"""
+    kinds = {plan[k]["type"] for k, d in enumerate(seams) if d and plan[k]}
+    if len(kinds) == 1:
+        return assemble_mod.TRANSITIONS[kinds.pop()][0]
+    return "轉場" if kinds else ""
+
+
 SEAM_QUICK = ("dissolve", "fadeblack")  # 接縫下拉裡固定的幾種（E-13c1：其他的在〔更多轉場〕）
 
 
