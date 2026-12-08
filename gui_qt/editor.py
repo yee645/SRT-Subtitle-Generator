@@ -238,6 +238,7 @@ FEATURE_MAP = (
     ("這一句的入場動畫（E-13d2 新增：整份的在字幕樣式視窗〔動畫〕）", "cue_anim_in_combo", "inspector"),
     ("這一句的出場動畫（E-13d2 新增）", "cue_anim_out_combo", "inspector"),
     ("主片的畫面特效（E-13e1 新增：黑白、懷舊、冷暖色、高對比、模糊、暈影、銳利）", "main_effects", "inspector"),
+    ("疊加素材的畫面特效（E-13e2 新增：選一段疊加，屬性面板「畫面特效」）", "overlay_effects", "inspector"),
     ("字幕樣式模板（E-13b1 新增：字幕樣式視窗最上面一排縮圖，一鍵套用、套完能微調、可存成習慣設定）", "cue_style_btn", "inspector"),
     ("復原", "player_panel.undo_btn", "timeline"),
     ("重做", "player_panel.redo_btn", "timeline"),
@@ -1015,8 +1016,15 @@ class EditorWindow(MainWindow):
         self.overlay_picture = PictureControls(self._apply_overlay_picture, compact=True)
         self.overlay_picture.setObjectName("overlayPicture")
         col.addWidget(self.overlay_picture)
+        # E-13e2：疊加素材自己的畫面特效（跟主片同一個控件；選疊加時才顯示）
+        self.overlay_effects_title = _title("畫面特效", "sectionTitle")
+        col.addWidget(self.overlay_effects_title)
+        self.overlay_effects = EffectControls(self._apply_overlay_effects)
+        self.overlay_effects.setObjectName("overlayEffects")
+        col.addWidget(self.overlay_effects)
         p._prop_widgets["overlays"] = tuple(w for w in p._prop_widgets["overlays"]
-                                           if w is not p.overlay_picture_btn) + (self.overlay_picture,)
+                                           if w is not p.overlay_picture_btn) + (
+            self.overlay_picture, self.overlay_effects_title, self.overlay_effects)
         p.overlay_picture_btn.setVisible(False)
         col.addStretch(1)
         # 一串連續調整只記一筆復原（E-8b 的做法）：放開滑桿、裁切數字框按 Enter 或離開才算一筆；
@@ -1053,6 +1061,14 @@ class EditorWindow(MainWindow):
             return {}
         return p.set_overlay_adjust(sel[1], adjust, merge=("adjust", "overlays", sel[1]))
 
+    def _apply_overlay_effects(self, effects):
+        """E-13e2：屬性面板的疊加畫面特效——改選取的那段疊加（每改一次一筆復原）。回傳收下的清單。"""
+        p = self.player_panel
+        sel = p.timeline.track_selected
+        if not sel or sel[0] != "overlays" or not 0 <= sel[1] < len(p.tracks["overlays"]):
+            return []
+        return p.set_overlay_effects(sel[1], effects)
+
     def _fill_pictures(self):
         """屬性面板的兩組畫面調整照現在的值填（復原、開專案、四頁籤的小視窗改了都會跟著變）。"""
         p = self.player_panel
@@ -1065,6 +1081,9 @@ class EditorWindow(MainWindow):
             adjust = p.tracks["overlays"][sel[1]].get("adjust") or {}
             if self.overlay_picture.target != sel or self.overlay_picture.current() != adjust:
                 self.overlay_picture.set_target(sel, self._apply_overlay_picture, adjust)
+            effects = p.tracks["overlays"][sel[1]].get("effects") or []
+            if self.overlay_effects.current() != effects:
+                self.overlay_effects.fill(effects)
 
     def _time_spin(self, tip):
         spin = QDoubleSpinBox()

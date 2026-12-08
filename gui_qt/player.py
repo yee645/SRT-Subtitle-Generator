@@ -3331,6 +3331,30 @@ class PlayerPanel(QWidget):
                 self._merge_key = None
         return wanted
 
+    def set_overlay_effects(self, index, effects):
+        """
+        E-13e2：改第 index 段疊加素材的畫面特效（`subtitle/vfx.py` 的清單），預覽與時間軸跟著變、可以復原。
+        回傳之後實際的清單（整理過）；沒這一段、鎖住、輸出中、或不合理就不改，回傳原本的。
+        """
+        if not 0 <= index < len(self.tracks["overlays"]):
+            return []
+        item = self.tracks["overlays"][index]
+        current = vfx.changes(item.get("effects") or [])
+        if self._locked("overlays") or self.track_exporter.busy:
+            return current
+        try:
+            wanted = vfx.changes(effects)
+        except vfx.VfxError as exc:
+            self._show_track_error(str(exc))
+            return current
+        if wanted != (item.get("effects") or []):
+            item = dict(item, effects=wanted)
+            if not wanted:
+                del item["effects"]
+            self.tracks["overlays"][index] = item
+            self.refresh_tracks()
+        return wanted
+
     def set_main_adjust(self, adjust):
         """
         改主片的畫面調整，播放器立刻照著畫。回傳之後實際的調整（只留改過的項目）：沒開影片、
