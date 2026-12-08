@@ -436,7 +436,7 @@ class PlayerPanel(QWidget):
                                    "照剪點輸出、輸出多軌都照這個；有轉場時片子會再短一點（兩段重疊那幾秒）")
         # E-13c1：全部轉場的選單（每一種寫它長什麼樣）
         self.seam_more_btn = QToolButton()
-        self.seam_more_btn.setText("更多轉場…")
+        self.seam_more_btn.setText("")  # 舊版面跟剪點擠同一列（四頁籤視窗寬度不能變）：只留下拉箭頭，說明在提示裡；剪輯器裡自成一列，改寫全名
         self.seam_more_btn.setToolTip("更多轉場：溶接、黑場、白場、擦除、左推、右推、圓形展開、柔和擦除")
         self.seam_more_btn.setPopupMode(QToolButton.InstantPopup)
         self.seam_menu = QMenu(self.seam_more_btn)
@@ -626,8 +626,11 @@ class PlayerPanel(QWidget):
         cut_row.addWidget(self.talk_btn)
         cut_row.addWidget(self.gap_spin)
         cut_row.addWidget(self.preview_cut_box)
-        cut_row.addWidget(self.seam_combo)
-        cut_row.addWidget(self.seam_more_btn)
+        seam_pair = QHBoxLayout()  # 下拉跟〔更多〕貼在一起：看得出是同一件事，也省一格間距（四頁籤視窗寬度不能變）
+        seam_pair.setSpacing(0)
+        seam_pair.addWidget(self.seam_combo)
+        seam_pair.addWidget(self.seam_more_btn)
+        cut_row.addLayout(seam_pair)
         cut_row.addWidget(self.seam_spin)
         cut_row.addWidget(self.cut_reset_btn)
         cut_row.addWidget(self.export_btn)

@@ -918,6 +918,7 @@ class EditorWindow(MainWindow):
         seam.addWidget(p.seam_combo, 1)
         seam.addWidget(p.seam_spin)
         col.addLayout(seam)
+        p.seam_more_btn.setText("更多轉場…")
         p.seam_more_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # 自己一列：面板窄，跟下拉擠會截字
         col.addWidget(p.seam_more_btn)
         col.addWidget(p.cut_reset_btn)
