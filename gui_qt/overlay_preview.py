@@ -33,6 +33,7 @@ from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsS
 from gui_qt import picture_preview
 from subtitle import assemble as assemble_mod
 from subtitle import picture as picture_mod
+from subtitle import vfx as vfx_mod
 
 POSTER_STEP = 1.0     # 影片素材的預覽格多久換一次（秒）
 POSTER_WIDTH = 480    # 抽出來的預覽格縮到多寬（夠看清楚就好，抽得快）
@@ -122,6 +123,10 @@ class OverlayPreview(QObject):
             # 拿來當記住調好的圖的鍵：裁切是 list，換成 tuple 才能當鍵
             adjust = tuple(sorted((k, tuple(v) if isinstance(v, list) else v)
                                   for k, v in picture_mod.changes(item.get("adjust")).items()))
+            # E-13e2：畫面特效也是調好的圖的一部分（開著的才算；銳利預覽不出來，照樣當鍵不影響）
+            effects = tuple((i["kind"], i["amount"]) for i in vfx_mod.active(item.get("effects")))
+            if effects:
+                adjust = adjust + (("effects", effects),)
             plan.append((index, path, rect, art, adjust, assemble_mod.overlay_alpha(item, seconds, total)))
         native = tuple(native_size) if native_size else None
         signature = (tuple(plan), (video_rect.x(), video_rect.y(), video_rect.width(), video_rect.height()),
@@ -195,7 +200,12 @@ class OverlayPreview(QObject):
         if key not in self._adjusted:
             if len(self._adjusted) >= MAX_POSTERS:  # 調整一直在變（拉滑桿）：太多就整個清掉重算
                 self._adjusted.clear()
-            self._adjusted[key] = picture_preview.apply_to_image(image, dict(adjust))
+            settings = dict(adjust)
+            effects = settings.pop("effects", ())
+            image = picture_preview.apply_to_image(image, settings)
+            if effects:  # E-13e2：調完畫面再套特效（跟輸出同一個順序）
+                image = picture_preview.apply_effects(image, [{"kind": k, "amount": a} for k, a in effects])
+            self._adjusted[key] = image
         return self._adjusted[key]
 
     def _request(self, key):

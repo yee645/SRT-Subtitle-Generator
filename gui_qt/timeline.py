@@ -84,6 +84,7 @@ from subtitle import cutmarks as cutmarks_mod
 from subtitle import designtokens
 from subtitle import filmstrip as filmstrip_mod
 from subtitle import mediabin
+from subtitle import vfx
 from subtitle import waveform as waveform_mod
 
 # 列高（像素）
@@ -1979,6 +1980,9 @@ class TimelineView(QGraphicsView):
             opacity = assemble_mod.overlay_opacity(data)
             if opacity < 1.0:
                 marks.append(f"不透明度 {opacity * 100:.0f}%")
+            effects = vfx.describe(data.get("effects")) if data.get("effects") else ""
+            if effects:  # E-13e2：塊上的字與提示寫出特效
+                marks.append(f"特效 {effects}")
             fades = assemble_mod.overlay_fades(data, end - start)
             for key, word in (("fade_in", "淡入"), ("fade_out", "淡出")):
                 if fades.get(key):
