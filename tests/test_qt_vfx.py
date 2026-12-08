@@ -183,6 +183,22 @@ else:
     wait(400)
     check("播放器真的每一格在套", p.picture_effect is not None and p.picture_effect.frames > shown)
 
+    def center():
+        rect = p.view.mapFromScene(p.video_item.sceneBoundingRect()).boundingRect()
+        c = QColor(p.view.grab().toImage().pixel(rect.center()))
+        return c.red(), c.green(), c.blue()
+
+    p.set_main_effects([])
+    p.player.setPosition(1500)
+    wait(400)
+    plain = center()
+    p.set_main_effects([{"kind": "mono"}])
+    p.player.setPosition(2000)
+    wait(400)
+    gray = center()
+    check("播放器畫面：原本是綠的、開黑白後變灰", plain[1] > plain[0] + 40 and max(gray) - min(gray) <= 6, (plain, gray))
+    p.set_main_effects([{"kind": "warm", "amount": 30}, {"kind": "blur", "amount": 20, "on": False}])
+
     # ----- 4 -----
     clip = p._main_clip()
     check("多軌輸出的主片那一段帶著特效", clip.get("effects") == p.main_effects)

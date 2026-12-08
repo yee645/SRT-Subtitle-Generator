@@ -75,8 +75,7 @@ class EffectControls(QWidget):
     def _changed(self, kind):
         if self._filling:
             return
-        self.spins[kind].setEnabled(self.checks[kind].isChecked())
-        self._push(self.current())
+        self._push(self.current())  # 強度那格能不能改由 fill 照收下的清單設
 
     def _push(self, effects):
         accepted = self._apply(effects)
