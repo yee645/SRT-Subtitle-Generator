@@ -107,6 +107,7 @@ else:
     check("選了就換（大寫）", dlg.choose_box_color() == "#1A2B3C"
           and p._config["subtitle_style"]["box_color"] == "#1A2B3C" and "#1A2B3C" in dlg.box_color_btn.text())
     dlg.box_opacity_spin.setValue(80)
+    check("改不透明馬上記下來", p._config["subtitle_style"]["box_opacity"] == 80)
     dlg.box_padding_spin.setValue(20)
     check("不透明、留邊記下來", p._config["subtitle_style"]["box_opacity"] == 80
           and p._config["subtitle_style"]["box_padding"] == 20)

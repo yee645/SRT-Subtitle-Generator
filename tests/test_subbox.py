@@ -57,6 +57,9 @@ check("BorderStyle 3、OutlineColour、Outline、Shadow", got[15] == "3" and got
       and got[17] == "0", style_line)
 check("其他欄位不動", [g for i, g in enumerate(got) if i not in (5, 15, 16, 17)]
       == [w for i, w in enumerate(want) if i not in (5, 15, 16, 17)], f"{got} {want}")
+shadowed = exporter.cues_to_ass(cues, st).replace(",1,2,0,2,", ",1,2,3,2,")
+check("原本有陰影的也歸零（陰影會用 BackColour 在底條旁邊再畫一塊）",
+      ",3,12,0,2," in subbox.apply_ass(shadowed, st) and ",1,2,3,2," in shadowed, shadowed[-400:])
 check("Dialogue 不動", [ln for ln in out.split("\n") if ln.startswith("Dialogue")]
       == [ln for ln in plain.split("\n") if ln.startswith("Dialogue")])
 
