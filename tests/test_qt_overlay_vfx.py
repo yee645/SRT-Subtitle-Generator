@@ -71,6 +71,10 @@ else:
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=320x180", "-frames:v", "1",
                     red], check=True)
 
+    music = os.path.join(tmp, "music.m4a")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=660:duration=2", music],
+                   check=True)
+
     ed.apply_initial_theme(app, "dark")
     win = ed.EditorWindow(copy.deepcopy(config.DEFAULT_CONFIG))
     win.resize(1440, 900)
@@ -89,7 +93,7 @@ else:
     check("（準備）影片有畫面", wait_until(lambda: not p.video_item.nativeSize().isEmpty()))
     wait_until(lambda: p.media_duration() > 5.5)
     check("（準備）兩段紅色圖片（0～3 秒、4～6 秒；圖片預設 3 秒）", p.add_track("overlays", red, at=0.0)
-          and p.add_track("overlays", red, at=4.0) and not errors, str(errors))
+          and p.add_track("overlays", red, at=4.0) and p.add_track("music", music, at=0.0) and not errors, str(errors))
     p.player.setPosition(1000)
     wait(50)
 
@@ -117,6 +121,9 @@ else:
     check("選疊加：屬性面板有「畫面特效」", fx.isVisible() and win.overlay_effects_title.isVisible()
           and ed.region(win, "inspector").isAncestorOf(fx))
     check("一開始都沒勾", not any(c.isChecked() for c in fx.checks.values()))
+    tv.select_track_item("music", 0, seek=False)
+    wait(20)
+    check("選音樂：不顯示（音樂沒有畫面）", not fx.isVisible() and not win.overlay_effects_title.isVisible())
     tv.select_track_item("", -1, seek=False)
     wait(20)
     check("沒選素材：不顯示", not fx.isVisible())
@@ -174,7 +181,7 @@ else:
 
     # ----- 5 -----
     out = os.path.join(tmp, "out.mp4")
-    timeline = {"main": [p._main_clip()], "overlays": copy.deepcopy(p.tracks["overlays"]), "music": []}
+    timeline = {"main": [p._main_clip()], "overlays": copy.deepcopy(p.tracks["overlays"]), "music": []}  # 只量畫面
     assemble.render(assemble.normalize(timeline), out)
 
     def frame_at(sec):
@@ -190,7 +197,7 @@ else:
     path = os.path.join(tmp, "o.srtproj")
     p.save_project(path)
     p.open_project(path)
-    wait_until(lambda: len(p.tracks["overlays"]) == 2)
+    wait_until(lambda: len(p.tracks["overlays"]) == 2 and len(p.tracks["music"]) == 1)
     check("存專案再開：兩段的特效都在", p.tracks["overlays"][0].get("effects") == [{"kind": "mono", "amount": 100}]
           and p.tracks["overlays"][1].get("effects") == [{"kind": "vignette", "amount": 50}], p.tracks["overlays"])
     check("每一種名稱都對得上", set(vfx.KINDS) == set(fx.checks))
