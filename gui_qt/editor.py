@@ -43,6 +43,7 @@ from gui_qt.picture_panel import PictureControls
 from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
 from subtitle import assemble as assemble_mod
+from subtitle import cueanim
 from subtitle import collect as collect_mod
 from subtitle import aiassist, designtokens, editorguide, netpolicy, plainterms
 from subtitle import playhead
@@ -233,6 +234,8 @@ FEATURE_MAP = (
     ("字幕的開始／結束時間（E-3a；原本只能在時間軸上拖）", "cue_start_spin", "inspector"),
     ("字幕的開始／結束時間（結束）", "cue_end_spin", "inspector"),
     ("字幕樣式（屬性面板的捷徑，同逐句校對那顆）", "cue_style_btn", "inspector"),
+    ("這一句的入場動畫（E-13d2 新增：整份的在字幕樣式視窗〔動畫〕）", "cue_anim_in_combo", "inspector"),
+    ("這一句的出場動畫（E-13d2 新增）", "cue_anim_out_combo", "inspector"),
     ("字幕樣式模板（E-13b1 新增：字幕樣式視窗最上面一排縮圖，一鍵套用、套完能微調、可存成習慣設定）", "cue_style_btn", "inspector"),
     ("復原", "player_panel.undo_btn", "timeline"),
     ("重做", "player_panel.redo_btn", "timeline"),
@@ -964,6 +967,27 @@ class EditorWindow(MainWindow):
         self.cue_panel.hint = CUE_EDIT_HINT
         self.cue_panel.editor.setToolTip(CUE_APPLY_TIP)
         self.cue_panel._load_editor(self.cue_panel.selected_index())
+        # E-13d2：這一句自己的入場、出場動畫（第一項「跟著整份」＝字幕樣式視窗〔動畫〕的設定）
+        col.addWidget(_title("動畫", "sectionTitle"))
+        anim = QGridLayout()
+        anim.setHorizontalSpacing(8)
+        anim.setVerticalSpacing(6)
+        self.cue_anim_in_combo = QComboBox()
+        self.cue_anim_out_combo = QComboBox()
+        for row, (name, combo, kinds, tips) in enumerate((
+                ("入場", self.cue_anim_in_combo, cueanim.IN_KINDS, cueanim.IN_TIPS),
+                ("出場", self.cue_anim_out_combo, cueanim.OUT_KINDS, cueanim.OUT_TIPS))):
+            combo.addItem("跟著整份", None)
+            for key, label in kinds.items():
+                combo.addItem(label, key)
+                combo.setItemData(combo.count() - 1, tips[key], Qt.ToolTipRole)
+            combo.setToolTip(f"只改這一句的{name}動畫；「跟著整份」用字幕樣式視窗〔動畫〕的設定（長度也照那裡）")
+            combo.currentIndexChanged.connect(lambda _i: self._set_cue_anim())
+            anim.addWidget(_secondary(QLabel(name)), row, 0)
+            anim.addWidget(combo, row, 1)
+        anim.setColumnStretch(1, 1)
+        col.addLayout(anim)
+        p.styleChanged.connect(self._refresh_cue_anim)
         col.addWidget(_title("全部字幕", "sectionTitle"))
         self.cue_style_btn = QPushButton("字幕樣式…")
         self.cue_style_btn.setToolTip(self.cue_panel.style_btn.toolTip() or "字型、大小、顏色、位置（套用到全部字幕）")
@@ -1084,6 +1108,37 @@ class EditorWindow(MainWindow):
             spin.setEnabled(adding is None)
             spin.blockSignals(False)
         self.cue_length_label.setText("" if adding is not None else f"{end - start:.3f} 秒")
+        self._fill_cue_anim(None if adding is not None else p.cues[index])
+
+    def _fill_cue_anim(self, cue):
+        """E-13d2：屬性面板的動畫照這一句擺（「跟著整份」寫出整份現在是什麼；新增中不能改）。"""
+        whole = cueanim.settings(self.player_panel._style)
+        dynamic = str(self.player_panel._style.get("dynamic_mode") or "off") != "off"
+        for combo, key, kinds in ((self.cue_anim_in_combo, "anim_in", cueanim.IN_KINDS),
+                                  (self.cue_anim_out_combo, "anim_out", cueanim.OUT_KINDS)):
+            combo.blockSignals(True)
+            combo.setItemText(0, f"跟著整份（{kinds[whole[key[5:]]]}）")
+            own = (cue or {}).get(key)
+            combo.setCurrentIndex(combo.findData(own) if own in kinds else 0)
+            combo.setEnabled(cue is not None and not dynamic)
+            combo.blockSignals(False)
+
+    def _refresh_cue_anim(self):
+        """字幕樣式換了：選著一句的話，「跟著整份（…）」照新的寫。"""
+        p = self.player_panel
+        index = p.timeline.selected
+        if self.cue_panel._adding is None and 0 <= index < len(p.cues):
+            self._fill_cue_anim(p.cues[index])
+
+    def _set_cue_anim(self):
+        """屬性面板改了這一句的動畫：記進字幕（可以復原），狀態列講一聲。"""
+        p = self.player_panel
+        index = p.timeline.selected
+        if self.cue_panel._adding is not None or not 0 <= index < len(p.cues):
+            return
+        cue = p.set_cue_anim(index, self.cue_anim_in_combo.currentData(), self.cue_anim_out_combo.currentData())
+        text = cueanim.describe(dict(p._style, **{k: v for k, v in cue.items() if k in ("anim_in", "anim_out")}))
+        self.statusBar().showMessage(f"第 {index + 1} 句：{text}（可以復原）", 5000)
 
     def _set_cue_time(self, start=None, end=None):
         """屬性面板改了開始或結束：照拖邊的規則夾好、記進復原，夾過的值填回去。"""

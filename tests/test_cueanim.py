@@ -182,8 +182,8 @@ else:
     captured = []
     original = burner.cueanim.animate_ass
 
-    def spy(ass, st):
-        out_ass = original(ass, st)
+    def spy(ass, st, *rest):
+        out_ass = original(ass, st, *rest)
         captured.append(out_ass)
         return out_ass
 

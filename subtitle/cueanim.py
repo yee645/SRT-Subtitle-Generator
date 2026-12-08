@@ -15,6 +15,8 @@
 * 每一句動畫最多占那一句長度的 40%（入場、出場各算；短句不會整句都在動）。
 * `\\move` 一行只能有一個：入場出場都要移動時，入場照移、出場改成淡出（預覽也一樣）。
 * 逐字動態字幕（karaoke／word）開著時整個不套：那種字幕一句拆成很多行，每行都動會一直閃。
+* E-13d2：每一句可以有自己的入場、出場（字幕的 `anim_in`／`anim_out`，沒寫＝跟著整份；"none"＝這句不要），
+  長度照整份的。燒錄時 Dialogue 照順序對到字幕（`cues_to_ass` 一句一行）。
 
 零 GUI 依賴、不 import config。
 """
@@ -64,12 +66,28 @@ def settings(style: Mapping | None) -> dict:
     return {"in": kind_in, "out": kind_out, "seconds": seconds}
 
 
-def is_on(style: Mapping | None) -> bool:
-    """有沒有動畫要做（逐字動態字幕開著時不做）。"""
+def effective(style: Mapping | None, cue: Mapping | None = None) -> dict:
+    """E-13d2：這一句實際用的設定：字幕自己有寫就用它的，沒寫跟著整份（長度一律照整份）。"""
     s = settings(style)
+    if cue:
+        if cue.get("anim_in") in IN_KINDS:
+            s["in"] = cue["anim_in"]
+        if cue.get("anim_out") in OUT_KINDS:
+            s["out"] = cue["anim_out"]
+    return s
+
+
+def is_on(style: Mapping | None, cue: Mapping | None = None) -> bool:
+    """有沒有動畫要做（給了 cue 就看那一句；逐字動態字幕開著時不做）。"""
     if str((style or {}).get("dynamic_mode") or "off") != "off":
         return False
+    s = effective(style, cue)
     return s["in"] != "none" or s["out"] != "none"
+
+
+def has_own(cue: Mapping | None) -> bool:
+    """E-13d2：這一句有沒有自己的動畫設定（時間軸、屬性面板用）。"""
+    return bool(cue) and (cue.get("anim_in") in IN_KINDS or cue.get("anim_out") in OUT_KINDS)
 
 
 def describe(style: Mapping | None) -> str:
@@ -101,15 +119,16 @@ def typing_seconds(count: int, start: float, end: float, seconds: float) -> floa
     return min(length * TYPE_SHARE, max(float(seconds), TYPE_PER_CHAR * max(int(count), 0)))
 
 
-def frame(style: Mapping | None, start: float, end: float, t: float, count: int = 0) -> dict:
+def frame(style: Mapping | None, start: float, end: float, t: float, count: int = 0,
+          cue: Mapping | None = None) -> dict:
     """
     預覽：t 秒時這一句長什麼樣 {"opacity", "dx", "dy", "scale", "shown"}。dx、dy 是畫面寬、高的幾成
     （往右、往下是正的）；shown 是打字機打出幾個字（count 是整句幾個字；不是打字機就是 count）。
     """
     out = {"opacity": 1.0, "dx": 0.0, "dy": 0.0, "scale": 1.0, "shown": int(count)}
-    if not is_on(style):
+    if not is_on(style, cue):
         return out
-    s = settings(style)
+    s = effective(style, cue)
     din, dout = durations(start, end, s["seconds"], s["in"], s["out"])
     since, left = float(t) - float(start), float(end) - float(t)
     if din > 0 and since < din:
@@ -213,21 +232,31 @@ def count_chars(text: str) -> int:
     return len(plain)
 
 
-def animate_ass(ass: str, style: Mapping | None) -> str:
+def animate_ass(ass: str, style: Mapping | None, cues=None) -> str:
     """
     在 `cues_to_ass` 寫好的 ASS 每一行 Dialogue 加動畫標籤；沒有動畫（或逐字動態字幕開著）原樣回傳。
+    cues（E-13d2）：寫這份 ASS 用的字幕，每一句自己的動畫照順序對到 Dialogue；行數對不上就只用整份的。
     """
-    if not is_on(style):
+    if str((style or {}).get("dynamic_mode") or "off") != "off":
         return ass
-    s = settings(style)
+    cues = list(cues) if cues is not None else []
+    count_lines = sum(1 for line in ass.split("\n") if line.startswith("Dialogue:"))
+    if len(cues) != count_lines:
+        cues = []
+    if not is_on(style) and not any(is_on(style, c) for c in cues):
+        return ass
     info = _header(ass)
     x, y = anchor(info)
     rise, slide = round(info["h"] * RISE), round(info["w"] * SLIDE)
     lines = ass.split("\n")
+    index = -1
     for n, line in enumerate(lines):
         if not line.startswith("Dialogue:"):
             continue
-        head, text = line.split(",,", 1)[0], line
+        index += 1
+        s = effective(style, cues[index] if cues else None)
+        if s["in"] == "none" and s["out"] == "none":
+            continue
         parts = line.split(",", 9)
         if len(parts) < 10:
             continue
@@ -255,6 +284,5 @@ def animate_ass(ass: str, style: Mapping | None) -> str:
             total = typing_seconds(count, start, end, s["seconds"])
             tags.append("\\2a&HFF&")
             body = _typewriter(body, round(total * 100))
-        del head, text
         lines[n] = ",".join(parts[:9]) + ",{" + "".join(tags) + "}" + body
     return "\n".join(lines)
