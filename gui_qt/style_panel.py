@@ -23,13 +23,13 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QGroupBox, QSlider, QSpinBox, QVBoxLayout,
+    QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QGroupBox, QSlider, QSpinBox, QVBoxLayout,
 )
 
 from gui_qt.preset_box import PresetBox, SegmentationBox
 from gui_qt.style_templates import TemplateStrip, frame_background
-from subtitle import exporter, styletemplates
+from subtitle import cueanim, exporter, styletemplates
 
 FONT_CHOICES = (
     "Microsoft JhengHei", "Microsoft JhengHei UI", "微軟正黑體", "Microsoft YaHei", "PMingLiU", "新細明體",
@@ -144,9 +144,11 @@ class StyleDialog(QDialog):
         self.preset_box = PresetBox(player._config, self.profile, self.apply_profile)
         self.template_strip = TemplateStrip()  # E-13b1：樣式模板（一鍵套用，套完照樣能微調）
         self.template_strip.picked.connect(self.apply_template)
+        self.anim_box = self._build_anim_box()  # E-13d1：入場、出場動畫
         columns = QHBoxLayout()
         columns.addWidget(self.look_box, 3)
         side = QVBoxLayout()
+        side.addWidget(self.anim_box)
         side.addWidget(self.segmentation_box)
         side.addStretch(1)
         columns.addLayout(side, 2)
@@ -172,6 +174,9 @@ class StyleDialog(QDialog):
         self.emphasis_box.toggled.connect(self._send)
         self.emphasis_edit.editingFinished.connect(self._send)
         self.dynamic_combo.currentIndexChanged.connect(self._send)
+        self.anim_in_combo.currentIndexChanged.connect(self._send)
+        self.anim_out_combo.currentIndexChanged.connect(self._send)
+        self.anim_spin.valueChanged.connect(self._send)
         self.reset_btn.clicked.connect(self.reset)
         self.close_btn.clicked.connect(self.close)
         player.styleApplied.connect(self._on_project_style)
@@ -198,6 +203,10 @@ class StyleDialog(QDialog):
             self.emphasis_box.setChecked(style["emphasis_enabled"])
             self.emphasis_edit.setText(style["emphasis_words"])
             self.dynamic_combo.setCurrentIndex(self.dynamic_combo.findData(style["dynamic_mode"]))
+            anim = cueanim.settings(style)
+            self.anim_in_combo.setCurrentIndex(self.anim_in_combo.findData(anim["in"]))
+            self.anim_out_combo.setCurrentIndex(self.anim_out_combo.findData(anim["out"]))
+            self.anim_spin.setValue(anim["seconds"])
         finally:
             self._filling = False
         self._refresh_labels(style)
@@ -214,6 +223,12 @@ class StyleDialog(QDialog):
             "emphasis_words": self.emphasis_edit.text(),
             "dynamic_mode": self.dynamic_combo.currentData(),
         })
+        # E-13d1：有動畫才記（沒動畫的樣式跟以前一模一樣：比對「有沒有改」、習慣設定照舊）
+        for key in ("anim_in", "anim_out", "anim_seconds"):
+            out.pop(key, None)
+        if self.anim_in_combo.currentData() != "none" or self.anim_out_combo.currentData() != "none":
+            out.update(anim_in=self.anim_in_combo.currentData(), anim_out=self.anim_out_combo.currentData(),
+                       anim_seconds=round(self.anim_spin.value(), 2))
         out.update(self._colors)
         return exporter.clean_style(out)
 
@@ -267,6 +282,38 @@ class StyleDialog(QDialog):
 
     # ---- 內部 ----------------------------------------------------------
 
+    def _build_anim_box(self):
+        """E-13d1：整份字幕的入場、出場動畫（燒錄用 ASS 做，播放器上照同樣的時間畫）。"""
+        self.anim_in_combo = QComboBox()
+        for key, label in cueanim.IN_KINDS.items():
+            self.anim_in_combo.addItem(label, key)
+            self.anim_in_combo.setItemData(self.anim_in_combo.count() - 1, cueanim.IN_TIPS[key], Qt.ToolTipRole)
+        self.anim_out_combo = QComboBox()
+        for key, label in cueanim.OUT_KINDS.items():
+            self.anim_out_combo.addItem(label, key)
+            self.anim_out_combo.setItemData(self.anim_out_combo.count() - 1, cueanim.OUT_TIPS[key], Qt.ToolTipRole)
+        self.anim_spin = QDoubleSpinBox()
+        self.anim_spin.setRange(*cueanim.SECONDS_RANGE)
+        self.anim_spin.setSingleStep(0.1)
+        self.anim_spin.setDecimals(1)
+        self.anim_spin.setSuffix(" 秒")
+        self.anim_spin.setToolTip("入場、出場各花幾秒；短句最多占那一句的四成（打字機字多時會打久一點）")
+        self.anim_note = QLabel()
+        self.anim_note.setProperty("secondary", "true")
+        self.anim_note.setWordWrap(True)
+        box = QGroupBox("動畫")
+        box.setToolTip("每一句字幕出現、消失的方式；燒進畫面與播放器預覽都照這個。逐字動態字幕開著時先不套")
+        grid = QGridLayout(box)
+        grid.addWidget(QLabel("入場"), 0, 0)
+        grid.addWidget(self.anim_in_combo, 0, 1)
+        grid.addWidget(QLabel("出場"), 1, 0)
+        grid.addWidget(self.anim_out_combo, 1, 1)
+        grid.addWidget(QLabel("長度"), 2, 0)
+        grid.addWidget(self.anim_spin, 2, 1)
+        grid.addWidget(self.anim_note, 3, 0, 1, 2)
+        grid.setColumnStretch(1, 1)
+        return box
+
     def _ask_color(self, current, title):
         """跳出選色視窗；回傳 "#RRGGBB" 或 None（取消）。測試換掉這一個。"""
         color = QColorDialog.getColor(QColor(current), self, f"選{title}")
@@ -304,3 +351,6 @@ class StyleDialog(QDialog):
         self.emphasis_edit.setEnabled(style["emphasis_enabled"])
         self.color_buttons["emphasis_color"].setEnabled(style["emphasis_enabled"])
         self.template_strip.set_current(style)
+        anim = cueanim.settings(style)
+        self.anim_spin.setEnabled(anim["in"] != "none" or anim["out"] != "none")
+        self.anim_note.setText(cueanim.describe(style))

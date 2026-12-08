@@ -100,7 +100,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
-from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
+from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
@@ -278,7 +278,7 @@ class PlayerPanel(QWidget):
         self.last_basket_export = None
         self._index = CueIndex([])
         self._subtitle_path = ""
-        self._shown = ("", None, 1.0)  # 疊加層目前畫的是什麼：(文字, 片段, 縮放)
+        self._shown = ("", None, 1.0, (1.0, 0.0, 0.0))  # 畫著什麼：(文字, 片段, 縮放, (透明度, 位移))
         self.cues = []          # 目前的字幕（複本）；時間軸上拖曳改的時間回寫到這裡
         self.history = cueedit.EditHistory()
         self._saved_cues = []   # 上次存檔（或載入）時的樣子：拿來算「改過幾處」
@@ -3059,21 +3059,32 @@ class PlayerPanel(QWidget):
         cue = self._index.at(seconds)
         mode = str(self._style.get("dynamic_mode") or "off")
         frame = dynamic_frame(cue, mode, seconds) if cue else None
+        motion = (1.0, 0.0, 0.0)
         if frame is None:
-            state = (cue["text"] if cue else "", None, 1.0)
+            text, scale = (cue["text"] if cue else ""), 1.0
+            if cue and cueanim.is_on(self._style):
+                # E-13d1：入場出場動畫，照燒錄同一套時間算這一刻（透明度、位移、縮放、打字機打出幾個字）
+                look = cueanim.frame(self._style, cue["start"], cue["end"], seconds, typed_count(text))
+                text = typed_prefix(text, look["shown"])
+                scale = round(look["scale"], 3)
+                motion = (round(look["opacity"], 3), round(look["dx"], 4), round(look["dy"], 4))
+            state = (text, None, scale, motion)
         else:
             # 逐字動態字幕（karaoke／word）：照燒錄的規則算這一刻顯示什麼
             state = ("".join(p for p, _lit in frame["segments"]),
-                     tuple(frame["segments"]), round(frame["scale"], 3))
+                     tuple(frame["segments"]), round(frame["scale"], 3), motion)
         if state == self._shown:
             return
         self._shown = state
-        text, segments, scale = state
+        text, segments, scale, motion = state
         if segments is None:
             self.subtitle_item.clear_segments()
             self.subtitle_item.setText(text)
+            self.subtitle_item.pop_scale = scale
         else:
             self.subtitle_item.set_segments(segments, scale)
+        self.subtitle_item.setOpacity(motion[0])
+        self.subtitle_item.anim_offset = motion[1:]
         self.subtitle_item.setVisible(bool(text))
         self._place_subtitle()
 
@@ -3642,6 +3653,23 @@ def ass_font(family, size_px):
     return font
 
 
+def typed_count(text):
+    """E-13d1：打字機算幾個字（換行不算，跟 cueanim.count_chars 一樣）。"""
+    return len((text or "").replace("\n", ""))
+
+
+def typed_prefix(text, shown):
+    """E-13d1：打字機打出前 shown 個字（換行照留、不算字）。"""
+    out, count = [], 0
+    for ch in text or "":
+        if ch != "\n":
+            if count >= shown:
+                break
+            count += 1
+        out.append(ch)
+    return "".join(out).rstrip("\n")
+
+
 def place_subtitle(item, rect, style):
     """
     依字幕樣式把 item 擺到影片矩形 rect 裡燒錄時會出現的位置、套上燒錄時的
@@ -3661,7 +3689,8 @@ def place_subtitle(item, rect, style):
         y = anchor_y - box.top()
     else:
         y = anchor_y - box.height() / 2 - box.top()
-    item.setPos(x, y)
+    dx, dy = getattr(item, "anim_offset", (0.0, 0.0))  # E-13d1：入場出場動畫的位移（畫面寬、高的幾成）
+    item.setPos(x + dx * rect.width(), y + dy * rect.height())
     # word 模式的彈出縮放：以對齊點為中心（置底縮向底邊中央、置頂縮向頂邊中央），
     # 跟 libass 排版時先縮放字形、再依對齊點擺放的結果一樣。
     scale = getattr(item, "pop_scale", 1.0)
