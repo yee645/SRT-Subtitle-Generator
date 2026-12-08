@@ -114,6 +114,11 @@ else:
     p.redo()
     win.sync_inspector()
     check("重做：又回來", p.cues[1].get("anim_in") == "rise" and cin.currentData() == "rise")
+    cin.setCurrentIndex(0)
+    check("下拉選回跟著整份：拿掉那一句的設定", "anim_in" not in p.cues[1] and at(4.15) == 1.0, str(p.cues[1]))
+    p.undo()
+    win.sync_inspector()
+    check("再復原：浮出又回來", p.cues[1].get("anim_in") == "rise")
 
     # ----- 4 -----
     dlg = win.cue_panel.open_style()
