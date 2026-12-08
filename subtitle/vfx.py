@@ -24,6 +24,8 @@ KINDS = {
     "blur": "模糊",
     "vignette": "暈影",
     "sharpen": "銳利",
+    "zoom": "鏡頭推近",
+    "shake": "晃動",
 }
 TIPS = {
     "mono": "把顏色拿掉；強度越低留越多原本的顏色",
@@ -34,11 +36,13 @@ TIPS = {
     "blur": "整個畫面模糊（當背景或遮掉細節）",
     "vignette": "四個角落變暗，視線集中在中間",
     "sharpen": "邊緣更清楚（預覽看不出來，輸出才有）",
+    "zoom": "從頭到尾慢慢放大（Ken Burns），讓靜態畫面有動感（預覽看不出來，輸出才有）",
+    "shake": "畫面輕微晃動，像手持鏡頭（預覽看不出來，輸出才有）",
 }
 DEFAULT_AMOUNT = {"mono": 100, "sepia": 80, "cool": 50, "warm": 50, "punch": 50,
-                  "blur": 30, "vignette": 50, "sharpen": 50}
+                  "blur": 30, "vignette": 50, "sharpen": 50, "zoom": 50, "shake": 30}
 AMOUNT_RANGE = (1, 100)
-NOT_PREVIEWED = ("sharpen",)  # 播放器預覽沒有這一種（太細，要逐點算）
+NOT_PREVIEWED = ("sharpen", "zoom", "shake")  # 播放器預覽沒有（銳利要逐點算；推近、晃動要照時間動）
 # 懷舊：常見的 sepia 色彩矩陣（強度 100 就是整個換成它）
 SEPIA = ((0.393, 0.769, 0.189), (0.349, 0.686, 0.168), (0.272, 0.534, 0.131))
 SHIFT = 0.2           # 冷色／暖色強度 100：紅、藍各加減兩成
@@ -46,6 +50,9 @@ PUNCH = (0.6, 0.5)    # 高對比強度 100：對比 ×1.6、飽和度 ×1.5
 BLUR = 0.03           # 模糊強度 100：半徑＝畫面高的 3%
 VIGNETTE = 1.0472     # 暈影強度 100：ffmpeg vignette 的角度 π/3
 SHARPEN = 2.0         # 銳利強度 100：unsharp 的 2.0
+ZOOM = 0.3            # 鏡頭推近強度 100：最後放大到 1.3 倍（E-13e3）
+SHAKE = 0.03          # 晃動強度 100：最多偏離畫面寬高的 3%（E-13e3）
+SHAKE_HZ = (1.7, 2.3)  # 晃動的左右、上下頻率（不一樣，看起來不像繞圈）
 
 
 class VfxError(ValueError):
@@ -135,13 +142,17 @@ def _f(value) -> str:
     return f"{value:.4f}".rstrip("0").rstrip(".")
 
 
-def filters(effects, height: int = 1080) -> list:
+def filters(effects, height: int = 1080, duration: float | None = None, start: float = 0.0) -> list:
     """
     ffmpeg 濾鏡鏈（只套開著的；什麼都沒開就是空清單）。a＝強度／100：
 
     * 黑白：hue 的飽和度 1−a。懷舊：colorchannelmixer，原色與 sepia 矩陣照 a 混。
     * 冷色／暖色：colorchannelmixer 紅、藍各 ±0.2a。高對比：eq 對比 1＋0.6a、飽和度 1＋0.5a。
     * 模糊：gblur 半徑 a×畫面高×3%。暈影：vignette 角度 a×π/3。銳利：unsharp 5×5、亮度 2a。
+    * 鏡頭推近（E-13e3）：每一格照時間放大（scale 的 eval=frame），從 1 倍到 1＋0.3a 倍，再從中間裁回原本大小
+      （crop 的寬高在第一格決定，那時還是原本大小；crop 的 in_w 不會跟著變大，置中的位置照同一個倍數從 out_w 算）。duration 是這一段多長、start 是這一段在時間上從哪裡開始
+      （疊加素材的時間有位移）；沒給 duration 就不套推近。
+    * 晃動（E-13e3）：先放大 1＋2×0.03a 倍，裁回原本大小，裁的位置照兩個不同頻率的正弦左右上下移動。
     """
     height = max(int(height or 0), 2)
     out = []
@@ -169,4 +180,17 @@ def filters(effects, height: int = 1080) -> list:
             out.append(f"vignette=angle={_f(a * VIGNETTE)}")
         elif kind == "sharpen":
             out.append(f"unsharp=5:5:{_f(a * SHARPEN)}:5:5:0")
+        elif kind == "zoom":
+            if not duration or duration <= 0:
+                continue
+            z = f"(1+{_f(ZOOM * a)}*clip((t-{_f(start)})/{_f(duration)},0,1))"
+            out.append(f"scale=w='trunc(iw*{z}/2)*2':h='trunc(ih*{z}/2)*2':eval=frame")
+            # crop 的 in_w 停在第一格的大小（不跟著放大），中間的位置照同一個倍數從 out_w 算
+            out.append(f"crop=w=iw:h=ih:x='(trunc(out_w*{z}/2)*2-out_w)/2':y='(trunc(out_h*{z}/2)*2-out_h)/2'")
+        elif kind == "shake":
+            m = 1.0 + 2.0 * SHAKE * a
+            out.append(f"scale=w='trunc(iw*{_f(m)}/2)*2':h='trunc(ih*{_f(m)}/2)*2'")
+            out.append(f"crop=w='trunc(iw/{_f(m)}/2)*2':h='trunc(ih/{_f(m)}/2)*2'"
+                       f":x='(in_w-out_w)/2*(1+sin(2*PI*{_f(SHAKE_HZ[0])}*t))'"
+                       f":y='(in_h-out_h)/2*(1+cos(2*PI*{_f(SHAKE_HZ[1])}*t))'")
     return out
