@@ -13,6 +13,9 @@
 7. 圖片：縮圖照網站給的縮圖網址讀；試聽：先下載到暫存資料夾再播。
 8. 視窗開著時打開「只限本機」：搜尋與下載都停、寫原因，什麼都沒送。
 9. 連線失敗寫原因、按鈕回復。
+10. E-13a3b：Openverse 不顯示金鑰那排；選 Freesound、Pixabay 才顯示（遮起來、有申請連結）；沒金鑰不送也不問；
+    〔存金鑰〕存進設定；Freesound 的金鑰放標頭、不在網址；Pixabay 影片有縮圖、下載到全域放「影片」、授權寫 Pixabay；
+    401 寫金鑰可能不對。
 """
 import copy
 import json
@@ -91,10 +94,12 @@ else:
         return json.dumps({"result_count": len(results), "page_count": 1, "results": results}).encode()
 
     calls = []
+    sent_headers = []
     state = {"fail": None}
 
     def fake_fetch(url, headers):
         calls.append(url)
+        sent_headers.append(dict(headers))
         if state["fail"]:
             exc = OSError("連不上")
             exc.code = state["fail"]
@@ -109,6 +114,20 @@ else:
             return page([item])
         if "/thumb/" in url or url.endswith(".png"):
             return PNG
+        if url.startswith("https://freesound.org/apiv2/search/text/"):
+            return json.dumps({"count": 1, "results": [
+                {"id": 11, "name": "Door knock", "username": "fsuser", "duration": 1.5, "tags": ["door"],
+                 "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+                 "url": "https://freesound.org/people/fsuser/sounds/11/",
+                 "previews": {"preview-hq-mp3": "https://cdn.freesound.org/previews/0/11-hq.mp3"}}]}).encode()
+        if url.startswith("https://pixabay.com/api/videos/"):
+            return json.dumps({"totalHits": 1, "hits": [
+                {"id": 21, "pageURL": "https://pixabay.com/videos/21/", "tags": "ocean, waves", "user": "pxuser",
+                 "duration": 8, "videos": {"medium": {"url": "https://cdn.pixabay.com/video/21_m.mp4",
+                                                      "width": 1280, "height": 720,
+                                                      "thumbnail": "https://cdn.pixabay.com/video/21.png"}}}]}).encode()
+        if url.startswith("https://cdn.pixabay.com/video/21_m.mp4"):
+            return b"\0\0\0\x18ftypmp42" + b"\0" * 64
         if url.startswith("https://cdn.freesound.org/"):
             return b"ID3" + url.encode() + b"\0" * 64
         raise OSError(f"沒有這個網址 {url}")
@@ -239,6 +258,64 @@ else:
     check("連線失敗寫原因、按鈕回復", "503" in dlg.status_label.text() and dlg.search_btn.isEnabled(),
           dlg.status_label.text())
     state["fail"] = None
+
+    # ----- 10 -----
+    dlg.provider_box.setCurrentIndex(dlg.provider_box.findData("openverse"))
+    check("Openverse：不顯示金鑰那排", not dlg.key_edit.isVisible() and not dlg.key_save_btn.isVisible())
+    dlg.provider_box.setCurrentIndex(dlg.provider_box.findData("freesound"))
+    check("Freesound：顯示金鑰（遮起來）與申請連結", dlg.key_edit.isVisible() and dlg.key_save_btn.isVisible()
+          and dlg.key_edit.echoMode() == dlg.key_edit.EchoMode.Password
+          and "freesound.org/apiv2/apply" in dlg.key_link.text())
+    check("Freesound：種類是音效、音樂", [dlg.kind_box.itemData(i) for i in range(dlg.kind_box.count())]
+          == ["sfx", "music"])
+    check("Freesound：隱私寫金鑰放標頭", "標頭" in dlg.privacy_label.text() and "freesound.org" in dlg.privacy_label.text())
+    n, asked_before = len(calls), len(asked)
+    dlg.query_box.setText("door")
+    check("沒金鑰：不送也不問", dlg.start_search() is False and len(calls) == n and len(asked) == asked_before
+          and "金鑰" in dlg.status_label.text())
+    dlg.key_edit.setText("  fs-key-1  ")
+    check("〔存金鑰〕存進設定", dlg.save_key() == "fs-key-1"
+          and cfg[freeassets.CONFIG_KEY]["keys"] == {"freesound": "fs-key-1"})
+    check("第一次用 Freesound 先問", dlg.start_search() is True and asked[-1] == "freesound")
+    wait_until(lambda: dlg.list.count() == 1 and dlg.results and dlg.results[0]["provider"] == "freesound")
+    check("Freesound：金鑰放標頭、不在網址", sent_headers[n].get("Authorization") == "Token fs-key-1"
+          and "fs-key-1" not in calls[n], str(sent_headers[n]))
+    dlg.list.item(0).setSelected(True)
+    check("Freesound：說明寫 CC0", "CC0" in dlg.detail.text() and "fsuser" in dlg.detail.text())
+    n = len(calls)
+    dlg.download_selected("global")
+    wait_until(lambda: len(bin_.library) == 2)
+    check("下載試聽檔時不帶金鑰", all("fs-key" not in str(h) for h in sent_headers[n:]) and len(calls) > n)
+    dlg.provider_box.setCurrentIndex(dlg.provider_box.findData("pixabay"))
+    check("換來源：清掉上一家的結果、金鑰欄換成那一家的", dlg.list.count() == 0 and dlg.key_edit.text() == "")
+    check("Pixabay：CC 授權勾選停用（只有 Pixabay 授權）", not any(b.isEnabled() for b in dlg.option_checks.values()))
+    dlg.key_edit.setText("px-key")
+    dlg.save_key()
+    dlg.kind_box.setCurrentIndex(dlg.kind_box.findData("video"))
+    dlg.query_box.setText("ocean")
+    dlg.start_search()
+    wait_until(lambda: "21" in dlg.thumbs)
+    px = [i for i, c in enumerate(calls) if c.startswith("https://pixabay.com/api/videos/?")]
+    pq = urllib.parse.parse_qs(urllib.parse.urlparse(calls[px[-1]]).query) if px else {}
+    check("Pixabay：送到 videos、金鑰只在網址、不帶標頭", px and pq.get("key") == ["px-key"] and pq.get("q") == ["ocean"]
+          and "Authorization" not in sent_headers[px[-1]], str(pq))
+    check("Pixabay：影片有縮圖", not dlg.list.item(0).icon().isNull())
+    dlg.list.item(0).setSelected(True)
+    check("Pixabay：說明寫 Pixabay 授權、影片沒有試聽", "Pixabay 授權" in dlg.detail.text()
+          and not dlg.preview_btn.isEnabled())
+    dlg.download_selected("global")
+    wait_until(lambda: len(bin_.library) == 3)
+    vid = [i for i in bin_.library if i["license"] == "Pixabay 授權"]
+    check("Pixabay 影片下載到全域：放影片、作者、出處", vid and vid[0]["category"] == "video"
+          and vid[0]["author"] == "pxuser" and vid[0]["url"] == "https://pixabay.com/videos/21/", str(vid))
+    state["fail"] = 401
+    dlg.start_search()
+    wait_until(lambda: "搜尋失敗" in dlg.status_label.text(), 5000)
+    check("401：寫金鑰可能不對", "金鑰" in dlg.status_label.text(), dlg.status_label.text())
+    state["fail"] = None
+    dlg.key_edit.setText("")
+    dlg.save_key()
+    check("清空再存＝拿掉金鑰", "pixabay" not in cfg[freeassets.CONFIG_KEY]["keys"])
 
     dlg.close()
     win.close()
