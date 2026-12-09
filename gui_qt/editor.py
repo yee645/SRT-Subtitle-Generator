@@ -1621,13 +1621,12 @@ class EditorWindow(MainWindow):
             index = target[1]
             if not 0 <= index < len(p.tracks["overlays"]):
                 return False
-            if "overlays" in p.tracks_locked:
-                self.statusBar().showMessage("疊加軌鎖住了，先在軌道標頭解鎖", 5000)
-                return False
+            # 鎖住的軌：set_overlay_effects 不改、狀態列講怎麼打開（E-12j 現有的）
             current = p.tracks["overlays"][index].get("effects") or []
             got = p.set_overlay_effects(index, vfx.with_effect(current, code, on=True))
             who = f"第 {index + 1} 段疊加"
-            p.timeline.select_track_item("overlays", index, seek=False)
+            if got != current or any(i["kind"] == code for i in got):
+                p.timeline.select_track_item("overlays", index, seek=False)
         ok = any(i["kind"] == code and i.get("on", True) for i in got)
         if ok:
             self.statusBar().showMessage(f"{who}加上{name}，強度在屬性面板「畫面特效」調", 5000)
