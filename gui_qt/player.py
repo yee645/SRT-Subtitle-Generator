@@ -1136,6 +1136,7 @@ class PlayerPanel(QWidget):
             self.history.record_tracks(self._tracks_shadow, self.tracks, merge=self._merge_key)
             self._tracks_shadow = copy.deepcopy(self.tracks)
         self.timeline.set_tracks(self.tracks["overlays"], self.tracks["music"])
+        self.timeline.set_main_effects_note(vfx.describe(self.main_effects) if self.media_path else "")  # E-13e2b
         self.refresh_overlays()
         if not self.track_exporter.busy:  # 輸出中這一行寫進度，別蓋掉
             self.track_label.setText(note if note is not None else self._track_summary())

@@ -49,7 +49,7 @@ from subtitle import cueanim
 from subtitle import assetlib as assetlib_mod
 from subtitle import collect as collect_mod
 from subtitle import aiassist, designtokens, editorguide, freeassets, netpolicy, plainterms
-from subtitle import effectdrop, projtemplates
+from subtitle import effectdrop, projtemplates, vfx
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -715,10 +715,13 @@ class EditorWindow(MainWindow):
         f.setContentsMargins(12, 12, 12, 12)
         f.setSpacing(6)
         f.addWidget(_title("效果"))
-        f.addWidget(_title("轉場", "sectionTitle"))
+        f.addWidget(_title("轉場", "sectionTitle"))  # 畫面特效那一段（E-13e2b）在 EffectsPanel 裡
         self.effects_panel = EffectsPanel()
         self.effects_panel.applyHere.connect(self.apply_transition_here)
         self.effects_panel.applyAll.connect(self.apply_transition_all)
+        self.effects_panel.vfxToMain.connect(self.add_vfx_to_main)
+        self.effects_panel.vfxToOverlay.connect(self.add_vfx_to_selected)
+        p.timeline.trackItemSelected.connect(lambda *_a: self._sync_effects_panel())
         f.addWidget(self.effects_panel, 1)
         self._add_page("effects", fx_page)
         p.timeline.effectDropped.connect(self._on_effect_dropped)
@@ -1578,7 +1581,9 @@ class EditorWindow(MainWindow):
         """效果區按鈕能不能按：沒開影片整區不能用；播放頭不在接縫後的片段裡不能〔套到播放頭這一段〕。"""
         p = self.player_panel
         here = bool(p.media_path) and p.seam_at(p.player.position() / 1000.0) is not None
-        self.effects_panel.set_state(bool(p.media_path), here)
+        sel = p.timeline.track_selected
+        overlay = bool(sel and sel[0] == "overlays") and "overlays" not in p.tracks_locked
+        self.effects_panel.set_state(bool(p.media_path), here, overlay)
         return here
 
     def apply_transition_here(self, code):
@@ -1600,8 +1605,56 @@ class EditorWindow(MainWindow):
         self.statusBar().showMessage(f"整支的接縫都用{effectdrop.TRANSITION_NAMES[code]}（個別改過的接縫照留）", 5000)
         return True
 
-    def _on_effect_dropped(self, kind, code, seconds):
+    def add_vfx(self, code, target):
+        """
+        E-13e2b：把畫面特效 code 加到 target（("main", -1) 主片、("overlays", i) 那一段疊加）；已經有就不變。
+        回傳有沒有加上（已經有也算）。
+        """
+        p = self.player_panel
+        name = vfx.KINDS[code]
+        if target[0] == "main":
+            if not p.media_path:
+                return False
+            got = p.set_main_effects(vfx.with_effect(p.main_effects, code, on=True))
+            who = "主片"
+        else:
+            index = target[1]
+            if not 0 <= index < len(p.tracks["overlays"]):
+                return False
+            if "overlays" in p.tracks_locked:
+                self.statusBar().showMessage("疊加軌鎖住了，先在軌道標頭解鎖", 5000)
+                return False
+            current = p.tracks["overlays"][index].get("effects") or []
+            got = p.set_overlay_effects(index, vfx.with_effect(current, code, on=True))
+            who = f"第 {index + 1} 段疊加"
+            p.timeline.select_track_item("overlays", index, seek=False)
+        ok = any(i["kind"] == code and i.get("on", True) for i in got)
+        if ok:
+            self.statusBar().showMessage(f"{who}加上{name}，強度在屬性面板「畫面特效」調", 5000)
+        self._fill_pictures()
+        return ok
+
+    def add_vfx_to_main(self, code):
+        """效果區〔加到主片〕。"""
+        return self.add_vfx(code, ("main", -1))
+
+    def add_vfx_to_selected(self, code):
+        """效果區〔加到選取的疊加〕。"""
+        sel = self.player_panel.timeline.track_selected
+        if not sel or sel[0] != "overlays":
+            self.statusBar().showMessage("先在疊加軌點一段，再按〔加到選取的疊加〕", 5000)
+            return False
+        return self.add_vfx(code, ("overlays", sel[1]))
+
+    def _on_effect_dropped(self, kind, code, row, seconds):
         """時間軸收到效果區拖來的東西。回傳有沒有套上。"""
+        if kind == "vfx":
+            p = self.player_panel
+            target = effectdrop.vfx_target(row, seconds, p.tracks["overlays"], p.media_duration())
+            if target is None:
+                self.statusBar().showMessage("畫面特效要放在畫面軌（主片）或疊加軌的某一段上", 5000)
+                return False
+            return self.add_vfx(code, target)
         if kind != "transition":
             return False
         hit = self.player_panel.seam_near(seconds, self.player_panel.timeline.SEAM_SNAP_PX

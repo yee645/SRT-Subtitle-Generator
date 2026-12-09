@@ -424,7 +424,7 @@ class TimelineView(QGraphicsView):
     trackLockRequested = Signal(str)              # 軌道標頭按了鎖頭（E-12j）：哪一軌
     trackToggleRequested = Signal(str)            # 軌道標頭按了眼睛／喇叭（E-12h）：哪一軌
     contextMenuRequested = Signal(object, str, str)  # 右鍵（E-12o）：螢幕座標、按在哪一列、選到什麼（"cue"／"track"／"main"／""）
-    effectDropped = Signal(str, str, float)       # E-13c3a：效果區拖進來的（種類、代號、第幾秒）
+    effectDropped = Signal(str, str, str, float)  # E-13c3a：效果區拖進來的（種類、代號、落在哪一列、第幾秒）
     fadeDragHint = Signal(str)                    # 拖淡入淡出把手（E-12e）：一句話寫現在幾秒（放開或放棄是 ""）
 
     def __init__(self, parent=None, heights=None, inline_notes=True):
@@ -690,6 +690,41 @@ class TimelineView(QGraphicsView):
             box.setData(0, selected)
             self.scene_.addItem(box)
             self.main_items.append(box)
+        note = getattr(self, "main_effects_note", "")
+        if note and self.main_segments:  # E-13e2b：主片有畫面特效時，畫面軌左上角一個小標籤
+            font = QFont(self.font())
+            font.setPixelSize(designtokens.FONT_PX["small"])
+            text = elide(f"特效 {note}", font, 260)
+            fm = QFontMetrics(font)
+            w, lh = fm.horizontalAdvance(text) + 10, fm.height() + 4
+            x0 = self.main_segments[0][0] * pps + 4
+            chip = QGraphicsRectItem(x0, y + 4, w, lh)
+            tokens = designtokens.TOKENS[palette_theme(self)]
+            chip.setBrush(QBrush(QColor(tokens["accent"])))
+            chip.setPen(QPen(Qt.NoPen))
+            chip.setZValue(7.5)
+            chip.setAcceptedMouseButtons(Qt.NoButton)
+            chip.setToolTip(f"主片的畫面特效：{note}（屬性面板「畫面特效」可以調）")
+            chip.setData(0, "main_effects")
+            label = QGraphicsSimpleTextItem(text, chip)
+            label.setFont(font)
+            label.setBrush(QBrush(QColor(tokens["accent.text"])))
+            label.setPos(x0 + 5, y + 6)
+            self.scene_.addItem(chip)
+            self.main_items.append(chip)
+
+    def set_main_effects_note(self, note):
+        """E-13e2b：主片畫面特效的一句話（vfx.describe）；空字串＝不畫標籤。"""
+        if note != getattr(self, "main_effects_note", ""):
+            self.main_effects_note = note
+            self._build_main()
+
+    def main_effects_chip(self):
+        """畫著的主片特效標籤的字（測試用）；沒有回傳 ""。"""
+        for item in self.main_items:
+            if item.data(0) == "main_effects":
+                return item.childItems()[0].text()
+        return ""
 
     def set_markers(self, markers):
         """換審片標記（E-10c）：尺規上畫小旗子＋往下一條虛線，滑鼠停著看備註。不接滑鼠（點尺規照樣移播放頭）。"""
@@ -915,9 +950,9 @@ class TimelineView(QGraphicsView):
         self.clear_drop_preview()
         effect = self._effect(event)
         if effect and self.duration > 0:
-            _row, seconds = self.drop_target(event.position().toPoint())
+            row, seconds = self.drop_target(event.position().toPoint())
             event.acceptProposedAction()
-            self.effectDropped.emit(effect[0], effect[1], seconds)
+            self.effectDropped.emit(effect[0], effect[1], row, seconds)
             return
         paths = self._local_files(event)
         if self.duration <= 0 or not paths:
@@ -980,6 +1015,8 @@ class TimelineView(QGraphicsView):
         拖轉場時：落在接縫上就把那一塊接縫框起來、寫「轉場改成 XX（第 k 段）」；不在接縫上在剪點列寫一句原因。
         回傳對到的接縫（effectdrop.seam_hit）或 None。同一個落點不重畫。
         """
+        if effect[0] == "vfx":
+            return self.show_vfx_preview(effect[1], view_pos)
         _row, seconds = self.drop_target(view_pos)
         hit = self.effect_seam(seconds)
         key = ("effect", effect, hit["at"] if hit else None, None if hit else round(seconds, 1), self.px_per_sec)
@@ -1008,6 +1045,42 @@ class TimelineView(QGraphicsView):
             self._drop_chip("cuts", seconds * pps, "放在接縫上", t["track.cut"], t["track.text"], "refuse")
         self.dropPreviewChanged.emit(self.drop_hint)
         return hit
+
+    def show_vfx_preview(self, code, view_pos):
+        """
+        E-13e2b：拖畫面特效時，落在主片（畫面軌）或疊加的某一段上就框起來、寫「加上 黑白」；
+        其他地方寫原因。回傳 effectdrop.vfx_target 的結果。
+        """
+        row, seconds = self.drop_target(view_pos)
+        target = effectdrop.vfx_target(row, seconds, self.tracks["overlays"], self.duration)
+        key = ("vfx", code, target, None if target else (row, round(seconds, 1)), self.px_per_sec)
+        if key == self._drop_key:
+            return target
+        self.clear_drop_preview(notify=False)
+        self._drop_key = key
+        t = {k: QColor(v) for k, v in designtokens.TOKENS[palette_theme(self)].items()}
+        name = vfx.KINDS[code]
+        pps = self.px_per_sec
+        if target:
+            kind, index = target
+            start, end = (0.0, self.duration) if kind == "main" else self.track_span("overlays", index)
+            row_name = "thumbs" if kind == "main" else "overlays"
+            box = QGraphicsRectItem(QRectF(start * pps, self.row_y[row_name], max((end - start) * pps, 2.0),
+                                           self.row_h[row_name]))
+            box.setPen(QPen(t["accent"], 2))
+            box.setBrush(QBrush(Qt.NoBrush))
+            box.setZValue(8)
+            self.scene_.addItem(box)
+            self.drop_items.append(box)
+            who = "主片（整支）" if kind == "main" else f"第 {index + 1} 段疊加"
+            self.drop_hint = f"放開：{who}加上{name}（已經有就不變；強度在屬性面板調）"
+            self._drop_chip(row_name, seconds * pps, f"加上{name}", t["accent"], t["accent.text"], "accept")
+        else:
+            self.drop_hint = "畫面特效要放在畫面軌（主片）或疊加軌的某一段上"
+            chip_row = row if row in self.row_y and row != "ruler" else "thumbs"
+            self._drop_chip(chip_row, seconds * pps, "放在主片或疊加上", t["track.cut"], t["track.text"], "refuse")
+        self.dropPreviewChanged.emit(self.drop_hint)
+        return target
 
     def _drop_chip(self, row, x, text, bg, fg, kind):
         font = QFont(self.font())
