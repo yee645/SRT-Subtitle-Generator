@@ -673,6 +673,8 @@ class MainWindow(QMainWindow):
             return
         if self.lookup_dialog is not None:
             self.lookup_dialog.shutdown()  # 停朗讀（收面板不會停）、停監聽剪貼簿
+        if getattr(self, "game_clip_dialog", None) is not None:
+            self.game_clip_dialog.shutdown()  # E-15a2：停遊戲錄影（等著存的照存）、取消熱鍵
         if self.player_panel is not None:
             self.player_panel.shutdown()
         self.save_settings()
