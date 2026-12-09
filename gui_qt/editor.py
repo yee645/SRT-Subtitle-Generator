@@ -26,11 +26,11 @@ from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QDialog,
     QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QTextEdit,
-    QAbstractButton, QListWidgetItem, QMenu, QPushButton,
+    QAbstractButton, QListWidgetItem, QMenu, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
-from gui_qt import icons, theme
+from gui_qt import ai_dialog, icons, theme
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
 from gui_qt.cut_strip import CutStrip
@@ -40,10 +40,13 @@ from gui_qt.basket_list import BasketList
 from gui_qt.marker_list import MarkerList
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
+from gui_qt.vfx_panel import EffectControls
 from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
 from subtitle import assemble as assemble_mod
-from subtitle import designtokens, editorguide, netpolicy, plainterms
+from subtitle import cueanim
+from subtitle import collect as collect_mod
+from subtitle import aiassist, designtokens, editorguide, netpolicy, plainterms
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -82,6 +85,8 @@ MENUS = (
     ("檔案", (("開啟影片…", "player_panel.open_btn", ""), ("載入字幕…", "player_panel.subs_btn", ""),
               ("匯入素材…", "media_bin.import_btn", ""), ("找免費素材…", "media_bin.free_btn", ""), None,
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
+              ("把素材收進專案資料夾…", "@collect_assets", ""),
+              ("AI 助手設定…", "@open_ai_settings", ""),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
               ("匯出…", "export_button", "Ctrl+E"), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
               ("審片標記匯出 EDL…", "marker_list.edl_btn", ""), ("審片標記複製成 YouTube 章節", "marker_list.chapters_btn", ""),
@@ -173,6 +178,8 @@ FEATURE_MAP = (
     ("接到主片後面（E-11d1，新功能：多支影片整支接在主片後面，輸出成新的主片）", "media_bin.append_btn", "left:media"),
     ("全域素材庫（E-13a1a，新功能：素材庫上面〔全域〕＝每個專案都看得到的素材，匯入時複製一份；用了自動記進專案）",
      "media_bin.global_btn", "left:media"),
+    ("內建素材（E-13a2，新功能：素材庫上面〔內建〕＝程式自己產生的純色底、漸層底、3-2-1 倒數、箭頭與框等圖形）",
+     "media_bin.builtin_btn", "left:media"),
     ("素材搜尋與分類（E-13a1a，新功能：專案找檔名、全域找名稱與標籤；分類下拉）", "media_bin.search_box", "left:media"),
     ("找免費素材（E-13a3a，新功能：Openverse 官方 API，預設只列 CC0、公眾領域、CC BY；下載到全域或這個專案；"
      "只限本機時停用）", "media_bin.free_btn", "left:media"),
@@ -208,6 +215,8 @@ FEATURE_MAP = (
     ("剪點種類", "player_panel.cut_combo", "inspector"),
     ("預覽剪後", "player_panel.preview_cut_box", "inspector"),
     ("接縫轉場", "player_panel.seam_combo", "inspector"),
+    ("更多轉場（E-13c1 新增：白場、擦除、左推、右推、圓形展開、柔和擦除，選了加在接縫下拉最後一項）",
+     "player_panel.seam_more_btn", "inspector"),
     ("轉場長度", "player_panel.seam_spin", "inspector"),
     ("還原剪點", "player_panel.cut_reset_btn", "inspector"),
     ("素材屬性：音量、循環、講話時壓低、配樂設定", "player_panel.volume_spin", "inspector"),
@@ -228,6 +237,11 @@ FEATURE_MAP = (
     ("字幕的開始／結束時間（E-3a；原本只能在時間軸上拖）", "cue_start_spin", "inspector"),
     ("字幕的開始／結束時間（結束）", "cue_end_spin", "inspector"),
     ("字幕樣式（屬性面板的捷徑，同逐句校對那顆）", "cue_style_btn", "inspector"),
+    ("這一句的入場動畫（E-13d2 新增：整份的在字幕樣式視窗〔動畫〕）", "cue_anim_in_combo", "inspector"),
+    ("這一句的出場動畫（E-13d2 新增）", "cue_anim_out_combo", "inspector"),
+    ("主片的畫面特效（E-13e1 新增：黑白、懷舊、冷暖色、高對比、模糊、暈影、銳利）", "main_effects", "inspector"),
+    ("疊加素材的畫面特效（E-13e2 新增：選一段疊加，屬性面板「畫面特效」）", "overlay_effects", "inspector"),
+    ("字幕樣式模板（E-13b1 新增：字幕樣式視窗最上面一排縮圖，一鍵套用、套完能微調、可存成習慣設定）", "cue_style_btn", "inspector"),
     ("復原", "player_panel.undo_btn", "timeline"),
     ("重做", "player_panel.redo_btn", "timeline"),
     ("存字幕（E-11b2：從時間軸工具列移進匯出「字幕檔」；存專案就含字幕，Ctrl+S 改存專案）", "player_panel.save_btn", "export"),
@@ -249,6 +263,12 @@ FEATURE_MAP = (
      "player_panel.timeline", "timeline"),
     ("時間軸右鍵選單（E-12o 新增：分割、刪除、這一列的鎖定與隱藏／靜音，接工具列與軌道標頭現有的動作）",
      "player_panel.timeline", "timeline"),
+    ("AI 找素材（E-14b1 新增：素材庫搜尋框旁〔AI 找〕；開了 AI 助手才出現，只送那句話，在本機照標籤與名稱排序）",
+     "media_bin.ai_btn", "left:media"),
+    ("AI 助手設定（E-14a 新增：檔案選單；不使用／本機開源模型／雲端 Claude、Gemini、OpenAI、自訂，各家金鑰分開記，可測試連線）",
+     "player_panel.save_project_btn", "top"),
+    ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
+     "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
@@ -641,7 +661,6 @@ class EditorWindow(MainWindow):
         p.timeline.durationChanged.connect(lambda _d: self.media_bin._update_buttons())
         self.source_monitor = None  # E-10f：第一次〔看素材〕才建
         self.media_bin.previewRequested.connect(self.open_source_monitor)
-        self.media_bin.config_getter = lambda: self.config_data  # E-13a3a：只限本機、線上素材的設定
         m.addWidget(self.media_bin, 1)
         m.addWidget(_title("匯入", "sectionTitle"))
         for btn, icon_name in ((p.open_btn, "film"), (p.subs_btn, "subtitles"),
@@ -890,6 +909,12 @@ class EditorWindow(MainWindow):
         self.main_picture.setObjectName("mainPicture")
         self._main_picture_mirror = _EnabledMirror(p.picture_btn, self.main_picture)
         col.addWidget(self.main_picture)
+        # E-13e1：畫面特效（黑白、懷舊、模糊、暈影…）；能不能改跟畫面調整一樣照那顆按鈕
+        col.addWidget(_title("畫面特效", "sectionTitle"))
+        self.main_effects = EffectControls(p.set_main_effects)
+        self.main_effects.setObjectName("mainEffects")
+        self._main_effects_mirror = _EnabledMirror(p.picture_btn, self.main_effects)
+        col.addWidget(self.main_effects)
         col.addWidget(p.proxy_box)
         col.addWidget(_title("剪點", "sectionTitle"))
         col.addWidget(p.talk_btn)
@@ -907,6 +932,9 @@ class EditorWindow(MainWindow):
         seam.addWidget(p.seam_combo, 1)
         seam.addWidget(p.seam_spin)
         col.addLayout(seam)
+        p.seam_more_btn.setText("更多轉場…")
+        p.seam_more_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # 自己一列：面板窄，跟下拉擠會截字
+        col.addWidget(p.seam_more_btn)
         col.addWidget(p.cut_reset_btn)
         # E-10c：審片標記（M 加、Shift+M／Ctrl+Shift+M 跳下一個／上一個、寫備註）
         col.addWidget(_title("審片標記", "sectionTitle"))
@@ -950,6 +978,27 @@ class EditorWindow(MainWindow):
         self.cue_panel.hint = CUE_EDIT_HINT
         self.cue_panel.editor.setToolTip(CUE_APPLY_TIP)
         self.cue_panel._load_editor(self.cue_panel.selected_index())
+        # E-13d2：這一句自己的入場、出場動畫（第一項「跟著整份」＝字幕樣式視窗〔動畫〕的設定）
+        col.addWidget(_title("動畫", "sectionTitle"))
+        anim = QGridLayout()
+        anim.setHorizontalSpacing(8)
+        anim.setVerticalSpacing(6)
+        self.cue_anim_in_combo = QComboBox()
+        self.cue_anim_out_combo = QComboBox()
+        for row, (name, combo, kinds, tips) in enumerate((
+                ("入場", self.cue_anim_in_combo, cueanim.IN_KINDS, cueanim.IN_TIPS),
+                ("出場", self.cue_anim_out_combo, cueanim.OUT_KINDS, cueanim.OUT_TIPS))):
+            combo.addItem("跟著整份", None)
+            for key, label in kinds.items():
+                combo.addItem(label, key)
+                combo.setItemData(combo.count() - 1, tips[key], Qt.ToolTipRole)
+            combo.setToolTip(f"只改這一句的{name}動畫；「跟著整份」用字幕樣式視窗〔動畫〕的設定（長度也照那裡）")
+            combo.currentIndexChanged.connect(lambda _i: self._set_cue_anim())
+            anim.addWidget(_secondary(QLabel(name)), row, 0)
+            anim.addWidget(combo, row, 1)
+        anim.setColumnStretch(1, 1)
+        col.addLayout(anim)
+        p.styleChanged.connect(self._refresh_cue_anim)
         col.addWidget(_title("全部字幕", "sectionTitle"))
         self.cue_style_btn = QPushButton("字幕樣式…")
         self.cue_style_btn.setToolTip(self.cue_panel.style_btn.toolTip() or "字型、大小、顏色、位置（套用到全部字幕）")
@@ -969,8 +1018,15 @@ class EditorWindow(MainWindow):
         self.overlay_picture = PictureControls(self._apply_overlay_picture, compact=True)
         self.overlay_picture.setObjectName("overlayPicture")
         col.addWidget(self.overlay_picture)
+        # E-13e2：疊加素材自己的畫面特效（跟主片同一個控件；選疊加時才顯示）
+        self.overlay_effects_title = _title("畫面特效", "sectionTitle")
+        col.addWidget(self.overlay_effects_title)
+        self.overlay_effects = EffectControls(self._apply_overlay_effects)
+        self.overlay_effects.setObjectName("overlayEffects")
+        col.addWidget(self.overlay_effects)
         p._prop_widgets["overlays"] = tuple(w for w in p._prop_widgets["overlays"]
-                                           if w is not p.overlay_picture_btn) + (self.overlay_picture,)
+                                           if w is not p.overlay_picture_btn) + (
+            self.overlay_picture, self.overlay_effects_title, self.overlay_effects)
         p.overlay_picture_btn.setVisible(False)
         col.addStretch(1)
         # 一串連續調整只記一筆復原（E-8b 的做法）：放開滑桿、裁切數字框按 Enter 或離開才算一筆；
@@ -1007,16 +1063,29 @@ class EditorWindow(MainWindow):
             return {}
         return p.set_overlay_adjust(sel[1], adjust, merge=("adjust", "overlays", sel[1]))
 
+    def _apply_overlay_effects(self, effects):
+        """E-13e2：屬性面板的疊加畫面特效——改選取的那段疊加（每改一次一筆復原）。回傳收下的清單。"""
+        p = self.player_panel
+        sel = p.timeline.track_selected
+        if not sel or sel[0] != "overlays" or not 0 <= sel[1] < len(p.tracks["overlays"]):
+            return []
+        return p.set_overlay_effects(sel[1], effects)
+
     def _fill_pictures(self):
         """屬性面板的兩組畫面調整照現在的值填（復原、開專案、四頁籤的小視窗改了都會跟著變）。"""
         p = self.player_panel
         if self.main_picture.current() != p.main_adjust:
             self.main_picture.fill(p.main_adjust)
+        if self.main_effects.current() != p.main_effects:
+            self.main_effects.fill(p.main_effects)
         sel = p.timeline.track_selected
         if sel and sel[0] == "overlays" and 0 <= sel[1] < len(p.tracks["overlays"]):
             adjust = p.tracks["overlays"][sel[1]].get("adjust") or {}
             if self.overlay_picture.target != sel or self.overlay_picture.current() != adjust:
                 self.overlay_picture.set_target(sel, self._apply_overlay_picture, adjust)
+            effects = p.tracks["overlays"][sel[1]].get("effects") or []
+            if self.overlay_effects.current() != effects:
+                self.overlay_effects.fill(effects)
 
     def _time_spin(self, tip):
         spin = QDoubleSpinBox()
@@ -1070,6 +1139,37 @@ class EditorWindow(MainWindow):
             spin.setEnabled(adding is None)
             spin.blockSignals(False)
         self.cue_length_label.setText("" if adding is not None else f"{end - start:.3f} 秒")
+        self._fill_cue_anim(None if adding is not None else p.cues[index])
+
+    def _fill_cue_anim(self, cue):
+        """E-13d2：屬性面板的動畫照這一句擺（「跟著整份」寫出整份現在是什麼；新增中不能改）。"""
+        whole = cueanim.settings(self.player_panel._style)
+        dynamic = str(self.player_panel._style.get("dynamic_mode") or "off") != "off"
+        for combo, key, kinds in ((self.cue_anim_in_combo, "anim_in", cueanim.IN_KINDS),
+                                  (self.cue_anim_out_combo, "anim_out", cueanim.OUT_KINDS)):
+            combo.blockSignals(True)
+            combo.setItemText(0, f"跟著整份（{kinds[whole[key[5:]]]}）")
+            own = (cue or {}).get(key)
+            combo.setCurrentIndex(combo.findData(own) if own in kinds else 0)
+            combo.setEnabled(cue is not None and not dynamic)
+            combo.blockSignals(False)
+
+    def _refresh_cue_anim(self):
+        """字幕樣式換了：選著一句的話，「跟著整份（…）」照新的寫。"""
+        p = self.player_panel
+        index = p.timeline.selected
+        if self.cue_panel._adding is None and 0 <= index < len(p.cues):
+            self._fill_cue_anim(p.cues[index])
+
+    def _set_cue_anim(self):
+        """屬性面板改了這一句的動畫：記進字幕（可以復原），狀態列講一聲。"""
+        p = self.player_panel
+        index = p.timeline.selected
+        if self.cue_panel._adding is not None or not 0 <= index < len(p.cues):
+            return
+        cue = p.set_cue_anim(index, self.cue_anim_in_combo.currentData(), self.cue_anim_out_combo.currentData())
+        text = cueanim.describe(dict(p._style, **{k: v for k, v in cue.items() if k in ("anim_in", "anim_out")}))
+        self.statusBar().showMessage(f"第 {index + 1} 句：{text}（可以復原）", 5000)
 
     def _set_cue_time(self, start=None, end=None):
         """屬性面板改了開始或結束：照拖邊的規則夾好、記進復原，夾過的值填回去。"""
@@ -1373,6 +1473,8 @@ class EditorWindow(MainWindow):
             error = p.paste_error()  # E-12p：貼在播放頭；貼不上就停用、寫原因
             add("paste", "貼上到播放頭" + (f"（{error}）" if error and p.track_clipboard is not None else "")
                 + "\tCtrl+V", self.paste_at_playhead, not error)
+        if row not in timeline_mod.TRACK_NAMES:
+            self._add_seam_menu(menu)
         if row in timeline_mod.TRACK_NAMES:
             if not menu.isEmpty():
                 menu.addSeparator()
@@ -1389,6 +1491,53 @@ class EditorWindow(MainWindow):
             return None
         return menu
 
+    SEAM_MENU = "這一段怎麼接進來"
+
+    def _add_seam_menu(self, menu):
+        """
+        E-13c2：播放頭在第二段以後的保留片段裡，右鍵多一個子選單，只改這一段進場的接縫：
+        跟著整支（屬性面板的接縫設定）、硬切、或任一種轉場。回傳子選單；播放頭不在接縫後的片段裡是 None。
+        """
+        p = self.player_panel
+        found = p.seam_at(p.player.position() / 1000.0)
+        if found is None:
+            return None
+        k, at = found
+        kind, own = p.seam_kind_at(at)
+        if not menu.isEmpty():
+            menu.addSeparator()
+        sub = menu.addMenu(f"{self.SEAM_MENU}（第 {k + 1} 段）")
+        sub.setObjectName("seamMenu")
+        sub.setToolTipsVisible(True)
+        base = p.seam_combo.currentData() or ""
+        base_name = assemble_mod.TRANSITIONS[base][0] if base else "硬切"
+
+        def add(text, value, checked, tip=""):
+            action = sub.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(checked)
+            if tip:
+                action.setToolTip(tip)
+            action.triggered.connect(lambda _c=False: self.set_seam_here(at, value))
+            return action
+
+        add(f"跟著整支（{base_name}）", None, not own, "用屬性面板接縫那一列的設定")
+        sub.addSeparator()
+        add("硬切", "", own and kind == "", "直接接上")
+        for key, (label, _ffmpeg) in assemble_mod.TRANSITIONS.items():
+            add(label, key, own and kind == key, assemble_mod.TRANSITION_TIPS[key])
+        return sub
+
+    def set_seam_here(self, at, kind):
+        """改一個接縫的轉場（None＝跟著整支），狀態列講一聲。"""
+        p = self.player_panel
+        p.set_seam_override(at, kind)
+        if kind is None:
+            text = "這個接縫改回跟著整支的設定"
+        else:
+            text = f"這個接縫改用{assemble_mod.TRANSITIONS[kind][0] if kind else '硬切'}（其他接縫不變）"
+        self.statusBar().showMessage(text, 5000)
+
     def _show_timeline_menu(self, global_pos, row, picked):
         """時間軸按了右鍵：照按的地方跳選單（選取已經在時間軸那邊換好）。回傳跳出的選單（測試用）。"""
         self._update_timeline_tools()
@@ -1400,6 +1549,79 @@ class EditorWindow(MainWindow):
 
     def _exec_menu(self, menu, global_pos):
         menu.exec(global_pos)
+
+    # ---- AI 助手設定（E-14a）----
+    def _exec_ai_dialog(self, dlg):
+        """開對話框（測試換掉）。"""
+        dlg.exec()
+
+    def open_ai_settings(self):
+        """檔案 →〔AI 助手設定…〕。按〔儲存〕才寫回設定（存到 config.json 是關程式時）。回傳對話框。"""
+        dlg = ai_dialog.AIDialog(self.config_data, self)
+        dlg.saved.connect(self._save_ai_settings)
+        self._exec_ai_dialog(dlg)
+        return dlg
+
+    def _save_ai_settings(self, section):
+        self.config_data[aiassist.CONFIG_KEY] = section
+        self.media_bin.refresh_ai()  # E-14b1：〔AI 找〕跟著設定出現或藏起來
+        self.statusBar().showMessage(aiassist.status_text(section), 8000)
+
+    # ---- 把素材收進專案資料夾（E-13a1c）----
+    def _confirm_collect(self, text):
+        """問一聲（測試換掉）。"""
+        box = QMessageBox(QMessageBox.Question, "把素材收進專案資料夾", text, parent=self)
+        go = box.addButton("複製並存專案", QMessageBox.AcceptRole)
+        box.addButton("取消", QMessageBox.RejectRole)
+        box.setDefaultButton(go)
+        box.exec()
+        return box.clickedButton() is go
+
+    def collect_assets(self):
+        """
+        檔案 →〔把素材收進專案資料夾…〕：專案用到的檔案複製到專案檔旁邊的「素材」資料夾、專案改指那一份並存檔。
+        先列出要複製幾個、多大。回傳 {"copied", "failed", "missing"}；沒做（沒專案、不要、沒東西要搬）回傳 None。
+        """
+        p = self.player_panel
+        if not p.media_path:
+            self.statusBar().showMessage("先開影片、存成專案，才能把素材收進專案資料夾", 5000)
+            return None
+        if not p.project_path:
+            self.statusBar().showMessage("先存專案（Ctrl+S）：素材會收進專案檔旁邊的「素材」資料夾", 5000)
+            return None
+        if p.exporter.busy or p.track_exporter.busy:
+            self.statusBar().showMessage("正在輸出，先不搬素材", 5000)
+            return None
+        state = p.project_state()
+        planned = collect_mod.plan(state, p.project_path)
+        lost = "".join(f"\n・{where}：{os.path.basename(path)}" for where, path in planned["missing"][:5])
+        lost_note = f"\n\n找不到、不會搬的：{lost}" if lost else ""
+        if not planned["copy"]:
+            self.statusBar().showMessage("素材都已經在專案資料夾裡了" + ("（有幾個找不到）" if lost else ""), 5000)
+            return None
+        folder = os.path.join(os.path.dirname(p.project_path), collect_mod.FOLDER)
+        names = "、".join(os.path.basename(i["src"]) for i in planned["copy"][:4])
+        more = f" 等 {len(planned['copy'])} 個" if len(planned["copy"]) > 4 else ""
+        text = (f"要把 {len(planned['copy'])} 個檔案（共 {collect_mod.size_label(collect_mod.total_size(planned))}）"
+                f"複製到\n{folder}\n\n{names}{more}\n\n原本的檔案不動；專案改用複製過去的那一份並存檔，"
+                f"整個專案資料夾搬到別台電腦也打得開。{lost_note}")
+        if not self._confirm_collect(text):
+            return None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            mapping, failed = collect_mod.copy_files(planned)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if mapping:
+            path = p.project_path
+            p.apply_project(collect_mod.retarget(state, mapping))
+            p.project_path = path
+            p.save_project(path)
+        note = f"收好了：複製 {len(mapping)} 個檔案到「{collect_mod.FOLDER}」資料夾，專案已存"
+        if failed:
+            note += f"；{len(failed)} 個沒複製成功（{os.path.basename(failed[0][0])}：{failed[0][1]}），照舊用原檔"
+        self.statusBar().showMessage(note, 8000)
+        return {"copied": len(mapping), "failed": failed, "missing": planned["missing"]}
 
     def copy_selection(self):
         """Ctrl+C（E-12p）：複製選取的疊加或音樂。回傳哪一軌；不能複製回傳 ""，狀態列講原因。"""
@@ -2140,6 +2362,7 @@ class EditorWindow(MainWindow):
         data[key] = bool(on)
         self.config_data[netpolicy.CONFIG_KEY] = data
         self._sync_privacy_actions()
+        self.media_bin.refresh_ai()  # 只限本機開著時雲端 AI 不能用
         self.media_bin._update_buttons()  # E-13a3a：〔找免費素材…〕跟著只限本機停用
         self.statusBar().showMessage(netpolicy.status_text(self.config_data))
         return data

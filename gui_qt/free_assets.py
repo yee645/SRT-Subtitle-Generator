@@ -85,7 +85,7 @@ def _why(exc):
 
 
 class FreeAssetsDialog(QDialog):
-    """找免費素材的視窗（非強制回應）。media_bin 提供：config_getter、全域與專案的收進方法。"""
+    """找免費素材的視窗（非強制回應）。media_bin 提供：_config()（設定）、全域與專案的收進方法。"""
 
     def __init__(self, media_bin, parent=None):
         super().__init__(parent)
@@ -202,7 +202,7 @@ class FreeAssetsDialog(QDialog):
 
     # ----- 設定與隱私 -----
     def config(self):
-        return self.media_bin.config_getter() or {}
+        return self.media_bin._config()
 
     def provider(self):
         return self.provider_box.currentData()

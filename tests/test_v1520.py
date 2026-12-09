@@ -453,6 +453,43 @@ if old_app_src is not None:
         # 自動標籤、搜尋與篩選、排序、刪除複本；資料與純計算＋檔案複製，零 GUI 依賴、不 import config
         # （全新檔案，素材庫資料夾的位置由外面傳進來）。介面在 gui_qt/media_bin.py，test_assetlib.py 驗規則。
         "subtitle/assetlib.py",
+        # 剪輯器 E-13a1c：把素材收進專案資料夾——列出專案用到的檔案、複製計畫（已在專案資料夾裡的不複製、
+        # 同名加編號、不覆蓋）、複製、專案路徑換成新的那一份；零 GUI 依賴、不 import config（全新檔案，
+        # 專案檔的位置由外面傳進來）。介面在 gui_qt/editor.py 的〔檔案〕選單，test_collect.py 驗規則。
+        "subtitle/collect.py",
+        # 剪輯器 E-13a2：內建素材——清單（純色底、漸層底、倒數、圖形）、圖形的幾何、倒數片的 ffmpeg 參數、
+        # 產生過的記號與登記進索引；零 GUI 依賴、不 import config（全新檔案，畫圖在 gui_qt/builtin_assets.py）。
+        # test_builtinassets.py 驗規則。
+        "subtitle/builtinassets.py",
+        # 剪輯器 E-14a：AI 助手設定與連線規則——不使用／本機開源模型／雲端（Claude、Gemini、OpenAI、自訂）、
+        # 金鑰只送給自己那家、官方網址固定、只限本機時擋雲端、送出前寫明送什麼送去哪、組請求與讀回覆；
+        # 零 GUI 依賴、不 import config（全新檔案，設定由外面傳進來；SDK 延遲 import、連線物件可換成假的）。
+        # 介面在 gui_qt/ai_dialog.py，test_aiassist.py 驗規則。
+        "subtitle/aiassist.py",
+        # 剪輯器 E-13b1：字幕樣式模板——幾組現成的字幕外觀、套用時哪些欄位換成模板的（字型、重點字詞、
+        # 水平位置照使用者的）、認得現在正好是哪一個模板；零 GUI 依賴、不 import config（全新檔案，
+        # 套完照 exporter.clean_style 整理）。縮圖在 gui_qt/style_templates.py，test_styletemplates.py 驗規則。
+        "subtitle/styletemplates.py",
+        # 剪輯器 E-14b1：AI 找素材——一句話送給 AI（只送那句話，標籤也不送：自動標籤是從檔名與資料夾名稱拆的）、
+        # 讀回搜尋詞、在本機照標籤與名稱打分數排序；零 GUI 依賴、不 import config（全新檔案，連線在 aiassist）。
+        # 介面在 gui_qt/media_bin.py 的〔AI 找〕，test_aifind.py 驗規則。
+        "subtitle/aifind.py",
+        # 剪輯器 E-14b2：AI 建議標籤——只送名稱、種類、長度（不送路徑、資料夾、作者、現有標籤）、讀回建議、
+        # 拿掉已經有的、只加勾選的；零 GUI 依賴、不 import config（全新檔案，連線在 aiassist）。
+        # 介面在 gui_qt/media_bin.py 的右鍵〔AI 建議標籤…〕，test_aitags.py 驗規則。
+        "subtitle/aitags.py",
+        # 剪輯器 E-13d1：字幕入場出場動畫——拿 exporter.cues_to_ass 寫好的 ASS 每一行加 \\fad、\\move、\\t、\\ko，
+        # 位置照 ASS 標頭算；預覽用的 frame 跟燒錄同一套時間。零 GUI 依賴、不 import config（全新檔案，
+        # exporter 一行都不改）。test_cueanim.py 驗規則並真的用 libass 燒。
+        "subtitle/cueanim.py",
+        # 剪輯器 E-13d1：短影音輸出燒字幕時也套入場出場動畫（只多包一層 cueanim.animate_ass，公開介面不變）。
+        "subtitle/shorts.py",
+        # 剪輯器 E-13b2：字幕底條——把 ASS 的 Default 樣式改成 BorderStyle 3（底色＋透明度、留邊），沒開原樣；
+        # 零 GUI 依賴、不 import config（全新檔案，exporter 一行都不改）。test_subbox.py 驗規則並真的用 libass 燒。
+        "subtitle/subbox.py",
+        # 剪輯器 E-13e1：畫面特效（黑白、懷舊、冷暖色、高對比、模糊、暈影、銳利）——清單的檢查與整理、ffmpeg 濾鏡鏈；
+        # 零 GUI 依賴、不 import config（全新檔案）。assemble 每段素材照它加濾鏡、project 存主片的特效。test_vfx.py 真的用 ffmpeg 輸出量畫面。
+        "subtitle/vfx.py",
         # 剪輯器 E-13a3a：線上免費素材——授權代號與篩選（預設只列 CC0、公眾領域、CC BY）、組官方 API 的查詢
         # （只送關鍵字與篩選）、整理回應（再篩一次授權）、安全下載（只收 https、限大小、先寫暫存檔）、收進全域
         # 素材庫（沿用 assetlib.import_files）、出處文字；零 GUI 依賴、不 import config（全新檔案，連線由外面傳

@@ -86,7 +86,7 @@ from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGraphicsItem, QGraphicsRectItem, QGraphicsScene,
     QGraphicsView,
-    QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
+    QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
     QWidget,
 )
 
@@ -100,12 +100,13 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
-from subtitle import clipbasket, concatcopy, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
+from subtitle import subbox, vfx
+from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
 from subtitle import proxy as proxy_mod
 from subtitle.cuetime import CueIndex
-from subtitle.exporter import burn_layout, clean_style, dynamic_frame, split_emphasis_segments
+from subtitle.exporter import BURN_PLAY_RES, burn_layout, clean_style, dynamic_frame, split_emphasis_segments
 from subtitle.importer import load_subtitle_file
 
 
@@ -138,6 +139,8 @@ class OutlinedText(QGraphicsItem):
         self._segments = None    # 逐字動態字幕：[(片段, 是否亮起)]；None＝一般整句
         self.pop_scale = 1.0     # word 模式剛出現的字的縮放（place_subtitle 依對齊點套用）
         self._runs = []          # [(QPainterPath, QColor)]
+        self._box = None         # E-13b2：底條 (QColor 含透明度, 留邊像素)；None＝沒有底條
+        self._line_rects = []    # 每一行字的範圍（底條一行一塊，跟 libass 一樣）
         self._path = QPainterPath()
         self._rect = QRectF()
 
@@ -179,15 +182,33 @@ class OutlinedText(QGraphicsItem):
         self._emphasis_color = QColor(emphasis_color)
         self._rebuild()
 
+    def set_box(self, color=None, padding_px=0.0):
+        """E-13b2：底條（color 是含透明度的 QColor；None＝不畫）。開了底條就不畫字的邊框（跟燒錄一樣）。"""
+        self._box = (QColor(color), max(0.0, float(padding_px))) if color is not None else None
+        self._rebuild()
+
+    def box(self):
+        """現在的底條 (QColor, 留邊像素) 或 None（給測試用）。"""
+        return self._box
+
+    def line_boxes(self):
+        """每一行底條在項目座標裡的矩形（沒有底條是空的；給測試用）。"""
+        if self._box is None:
+            return []
+        pad = self._box[1]
+        return [r.adjusted(-pad, -pad, pad, pad) for r in self._line_rects]
+
     def _rebuild(self):
         self.prepareGeometryChange()
         metrics = QFontMetricsF(self._font)
         lines = self._text.split("\n") if self._text else []
         widest = max((metrics.horizontalAdvance(ln) for ln in lines), default=0.0)
-        runs, whole = [], QPainterPath()
+        runs, whole, line_rects = [], QPainterPath(), []
         for i, line in enumerate(lines):
             x = (widest - metrics.horizontalAdvance(line)) / 2
             baseline = metrics.ascent() + i * metrics.lineSpacing()
+            line_rects.append(QRectF(x, i * metrics.lineSpacing(), metrics.horizontalAdvance(line),
+                                     metrics.lineSpacing()))
             if self._segments is not None:
                 # 燒錄時逐字動態字幕不套重點字，只有「目前的字」換色
                 pieces = self._segments
@@ -201,15 +222,15 @@ class OutlinedText(QGraphicsItem):
                 runs.append((path, self._emphasis_color if emphasized else self._text_color))
                 whole.addPath(path)
                 x += metrics.horizontalAdvance(piece)
-        self._runs, self._path = runs, whole
+        self._runs, self._path, self._line_rects = runs, whole, line_rects
         height = metrics.lineSpacing() * len(lines) if lines else 0.0
-        pad = self._outline
+        pad = self._box[1] if self._box is not None else self._outline
         self._rect = QRectF(-pad, -pad, widest + 2 * pad, height + 2 * pad)
         self.update()
 
     def text_rect(self):
         """字本身（不含邊框留白）在項目座標裡的範圍：對齊用。"""
-        pad = self._outline
+        pad = self._box[1] if self._box is not None else self._outline
         return self._rect.adjusted(pad, pad, -pad, -pad)
 
     def boundingRect(self):  # noqa: N802
@@ -219,7 +240,10 @@ class OutlinedText(QGraphicsItem):
         if not self._text:
             return
         painter.setRenderHint(QPainter.Antialiasing)
-        if self._outline > 0:
+        if self._box is not None:
+            for rect in self.line_boxes():
+                painter.fillRect(rect, self._box[0])
+        elif self._outline > 0:
             pen = QPen(self._stroke_color, self._outline * 2)
             pen.setJoinStyle(Qt.RoundJoin)
             painter.strokePath(self._path, pen)
@@ -247,6 +271,7 @@ class PlayerPanel(QWidget):
     markersChanged = Signal()  # 審片標記變了（E-10c；剪輯器的標記清單跟著重排）
     basketChanged = Signal()  # 切片籃變了、或輸出進度／結果那一行變了（E-11e1）
     styleApplied = Signal()  # 開專案換了字幕樣式（樣式的小視窗開著就跟著換）
+    styleChanged = Signal()  # 字幕樣式換了（E-13d2：屬性面板「跟著整份（…）」跟著改）
     cuesGenerated = Signal(str)  # 「生成字幕」套用完：一句話說生成了什麼（逐句校對寫在下面）
     # 資訊列裡「專案」「影片」「字幕」之間的分隔：四頁籤放在底下一整行，用全形空白；剪輯器放在窄的屬性面板，
     # 換成換行，一項一行，不會在「字幕：demo.srt，」後面折斷（E-9i）
@@ -278,7 +303,7 @@ class PlayerPanel(QWidget):
         self.last_basket_export = None
         self._index = CueIndex([])
         self._subtitle_path = ""
-        self._shown = ("", None, 1.0)  # 疊加層目前畫的是什麼：(文字, 片段, 縮放)
+        self._shown = ("", None, 1.0, (1.0, 0.0, 0.0))  # 畫著什麼：(文字, 片段, 縮放, (透明度, 位移))
         self.cues = []          # 目前的字幕（複本）；時間軸上拖曳改的時間回寫到這裡
         self.history = cueedit.EditHistory()
         self._saved_cues = []   # 上次存檔（或載入）時的樣子：拿來算「改過幾處」
@@ -385,6 +410,7 @@ class PlayerPanel(QWidget):
         self.proxy_maker = ProxyMaker(self)
         # 畫面調整（3.0 第 9 項第二階段）：主片的亮度、對比、飽和度、旋轉、翻轉，播放器即時預覽
         self.main_adjust = {}
+        self.main_effects = []  # E-13e1：主片的畫面特效（subtitle/vfx.py 的清單）
         self.picture_effect = None
         self.picture_dialog = None
         self.picture_btn = QPushButton("畫面調整…")
@@ -426,14 +452,30 @@ class PlayerPanel(QWidget):
                                         "轉場要輸出才看得到，時間軸上用斜線標出接縫重疊的地方")
         self.preview_cut_box.setEnabled(False)
         self._preview_keep = []  # 預覽剪後要播的保留片段（cutmarks.kept_segments）
+        self.seam_overrides = {}  # E-13c2：個別改過的接縫 {下一段在原片從哪一秒開始: 轉場或 ""＝硬切}
         # 接縫轉場（第 8 項第二階段）：剪點剪掉之後，前後兩段怎麼接
         self.seam_combo = QComboBox()
         self.seam_combo.addItem("接縫硬切", "")
-        for key, (label, _ffmpeg) in assemble_mod.TRANSITIONS.items():
-            self.seam_combo.addItem(f"接縫{label}", key)
+        for key in SEAM_QUICK:  # 常用的放下拉；其他的在〔更多轉場〕（選了就加在下拉最後一項）
+            self.seam_combo.addItem(f"接縫{assemble_mod.TRANSITIONS[key][0]}", key)
         self.seam_combo.setToolTip("剪掉一段之後前後怎麼接：硬切（直接接上）、溶接（兩段畫面交疊淡換）、"
-                                   "黑場（淡到黑再淡出）。照剪點輸出、輸出多軌都照這個；"
-                                   "有轉場時片子會再短一點（兩段重疊那幾秒）")
+                                   "黑場（淡到黑再淡出）；白場、擦除、推入、圓形展開等在旁邊的〔更多轉場〕。"
+                                   "照剪點輸出、輸出多軌都照這個；有轉場時片子會再短一點（兩段重疊那幾秒）")
+        # E-13c1：全部轉場的選單（每一種寫它長什麼樣）
+        self.seam_more_btn = QToolButton()
+        self.seam_more_btn.setText("")  # 舊版面跟剪點擠同一列（四頁籤視窗寬度不能變）：只留下拉箭頭，說明在提示裡；剪輯器裡自成一列，改寫全名
+        self.seam_more_btn.setToolTip("更多轉場：溶接、黑場、白場、擦除、左推、右推、圓形展開、柔和擦除")
+        self.seam_more_btn.setPopupMode(QToolButton.InstantPopup)
+        self.seam_menu = QMenu(self.seam_more_btn)
+        self.seam_menu.setToolTipsVisible(True)
+        self.seam_actions = {}
+        for key, (label, _ffmpeg) in assemble_mod.TRANSITIONS.items():
+            action = self.seam_menu.addAction(label)
+            action.setToolTip(assemble_mod.TRANSITION_TIPS[key])
+            action.setCheckable(True)
+            action.triggered.connect(lambda _c=False, k=key: self.set_seam_type(k))
+            self.seam_actions[key] = action
+        self.seam_more_btn.setMenu(self.seam_menu)
         self.seam_spin = QDoubleSpinBox()
         self.seam_spin.setRange(assemble_mod.MIN_TRANSITION, 2.0)
         self.seam_spin.setSingleStep(0.1)
@@ -611,7 +653,11 @@ class PlayerPanel(QWidget):
         cut_row.addWidget(self.talk_btn)
         cut_row.addWidget(self.gap_spin)
         cut_row.addWidget(self.preview_cut_box)
-        cut_row.addWidget(self.seam_combo)
+        seam_pair = QHBoxLayout()  # 下拉跟〔更多〕貼在一起：看得出是同一件事，也省一格間距（四頁籤視窗寬度不能變）
+        seam_pair.setSpacing(0)
+        seam_pair.addWidget(self.seam_combo)
+        seam_pair.addWidget(self.seam_more_btn)
+        cut_row.addLayout(seam_pair)
         cut_row.addWidget(self.seam_spin)
         cut_row.addWidget(self.cut_reset_btn)
         cut_row.addWidget(self.export_btn)
@@ -751,6 +797,7 @@ class PlayerPanel(QWidget):
         self.timeline.set_tracks_locked(self.tracks_locked)
         # 畫面調整是這一支的，換片子就還原
         self.main_adjust = {}
+        self.main_effects = []  # 畫面特效也是（E-13e1）
         self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
         self.set_main_muted(False, force=True)  # 靜音也是（E-12l）
         if self.picture_dialog is not None:  # 疊加素材都清掉了：小視窗回到調主片
@@ -762,6 +809,7 @@ class PlayerPanel(QWidget):
         self.manual_cuts = []
         self.main_splits = []
         self.segment_order = []
+        self.seam_overrides = {}  # E-13c2：個別接縫也是上一支的秒數
         self.history.forget("cuts")
         self.clear_in_out()
         self._set_markers([])  # 標記是上一支的時間
@@ -811,6 +859,7 @@ class PlayerPanel(QWidget):
         self._show_at(self.player.position())  # 動態模式可能換了：照新模式重算這一刻
         self._place_subtitle()
         self._refresh_info()
+        self.styleChanged.emit()
 
     def show_cut_marks(self, source):
         """選要畫哪一種剪點（cutmarks.SOURCES 之一；空字串＝不顯示）。"""
@@ -873,15 +922,16 @@ class PlayerPanel(QWidget):
     def _refresh_seams(self):
         """時間軸剪點列上標出接縫轉場吃掉的地方（硬切或沒有剪點就不標：沒有保留片段就沒有接縫）。"""
         transition = self.seam_transition()
-        spans = []
+        spans, label = [], ""
         if transition:
             keep = assemble_mod.usable_keep(self._preview_keep)
             main = {"main": [{"path": self.media_path or "x", "in": 0.0, "out": self.media_duration()}]}
             try:
-                spans = assemble_mod.seam_overlaps(keep, assemble_mod.seam_durations(main, keep, transition))
+                seams = assemble_mod.seam_durations(main, keep, transition)
+                spans = assemble_mod.seam_overlaps(keep, seams)
+                label = seam_label(assemble_mod.seam_plan(keep, transition), seams)
             except ValueError:
                 spans = []
-        label = assemble_mod.TRANSITIONS[transition["type"]][0] if transition else ""
         self.timeline.set_seam_overlaps(spans, label)
 
     def _preview_cuts(self, ms):
@@ -902,13 +952,77 @@ class PlayerPanel(QWidget):
         self.player.setPosition(int(round(seconds * 1000)))
         return True
 
+    def set_seam_type(self, kind):
+        """
+        E-13c1：接縫用哪一種轉場（"" 是硬切）。不在下拉裡的（〔更多轉場〕選的）加在下拉最後一項，
+        換別的進階轉場就換掉那一項。回傳有沒有認得。
+        """
+        kind = kind or ""
+        if kind and kind not in assemble_mod.TRANSITIONS:
+            return False
+        if self.seam_combo.findData(kind) < 0:
+            while self.seam_combo.count() > 1 + len(SEAM_QUICK):
+                self.seam_combo.removeItem(self.seam_combo.count() - 1)
+            self.seam_combo.addItem(f"接縫{assemble_mod.TRANSITIONS[kind][0]}", kind)
+        self.seam_combo.setCurrentIndex(self.seam_combo.findData(kind))
+        return True
+
     def seam_transition(self):
-        """剪點接縫的轉場 {"type", "duration"}；硬切回傳 None。"""
-        kind = self.seam_combo.currentData()
-        return {"type": kind, "duration": round(self.seam_spin.value(), 3)} if kind else None
+        """
+        剪點接縫的轉場 {"type", "duration"}（E-13c2：個別改過的接縫在 "seams"，見 assemble.seam_plan）；
+        全部都是硬切回傳 None。
+        """
+        kind = self.seam_combo.currentData() or ""
+        if not kind and not any(self.seam_overrides.values()):
+            return None
+        out = {"type": kind, "duration": round(self.seam_spin.value(), 3)}
+        if self.seam_overrides:
+            out["seams"] = [{"at": at, "type": self.seam_overrides[at]} for at in sorted(self.seam_overrides)]
+        return out
+
+    def _planned_seam_label(self):
+        """E-13c2：照現在的剪點，接縫用了什麼（seam_label；個別改成硬切的不算）。算不出來回傳空的。"""
+        keep = assemble_mod.usable_keep(self._preview_keep) if self._preview_keep else []
+        try:
+            plan = assemble_mod.seam_plan(keep, self.seam_transition())
+        except ValueError:
+            return ""
+        return seam_label(plan, [1 if step else 0 for step in plan])
+
+    def seam_at(self, seconds):
+        """
+        E-13c2：seconds（原片秒數）落在第幾段保留片段，回傳那一段進場的接縫 (k, at)；
+        第一段、剪掉的地方、還沒有剪點都回傳 None。
+        """
+        keep = assemble_mod.usable_keep(self._preview_keep) if self._preview_keep else []
+        for k, (start, end) in enumerate(keep):
+            if k and start - 1e-6 <= seconds <= end + 1e-6:
+                return k, assemble_mod.seam_key(start)
+        return None
+
+    def seam_kind_at(self, at):
+        """這個接縫現在用哪一種（"" 是硬切）、是不是個別改過的。"""
+        at = assemble_mod.seam_key(at)
+        if at in self.seam_overrides:
+            return self.seam_overrides[at], True
+        return self.seam_combo.currentData() or "", False
+
+    def set_seam_override(self, at, kind):
+        """E-13c2：這個接縫改用 kind（"" 是硬切；None＝跟著整支的設定）。回傳有沒有認得。"""
+        if kind not in (None, "") and kind not in assemble_mod.TRANSITIONS:
+            return False
+        at = assemble_mod.seam_key(at)
+        if kind is None:
+            self.seam_overrides.pop(at, None)
+        else:
+            self.seam_overrides[at] = kind
+        self._on_seam_changed()
+        return True
 
     def _on_seam_changed(self):
-        self.seam_spin.setEnabled(bool(self.seam_combo.currentData()))
+        self.seam_spin.setEnabled(bool(self.seam_combo.currentData()) or any(self.seam_overrides.values()))
+        for key, action in self.seam_actions.items():
+            action.setChecked(key == self.seam_combo.currentData())
         self._update_export_button()
         self._refresh_info()
 
@@ -959,7 +1073,9 @@ class PlayerPanel(QWidget):
                 assemble_mod.normalize(timeline)
                 cues, dropped = assemble_mod.cut_cues(self.cues, keep, seams)
                 plan = dict(plan, timeline=timeline, cues=cues, dropped=dropped,
-                            seam=dict(transition, count=sum(1 for d in seams if d)) if transition else None)
+                            seam=dict(transition, count=sum(1 for d in seams if d),
+                                      label=seam_label(assemble_mod.seam_plan(keep, transition), seams))
+                            if transition else None)
         except ValueError as exc:  # AssembleError 也是 ValueError
             self._show_export_error(str(exc))
             return False
@@ -990,7 +1106,7 @@ class PlayerPanel(QWidget):
         if result.get("reordered"):
             note += "，照重排的片段順序"
         if result.get("seam") and result["seam"]["count"]:
-            note += f"，{result['seam']['count']} 個接縫用{assemble_mod.TRANSITIONS[result['seam']['type']][0]}"
+            note += f"，{result['seam']['count']} 個接縫用{result['seam']['label']}"
         if result.get("timeline") and result["timeline"]["main"][0].get("adjust"):
             note += "，畫面照調整輸出"
         note += "）"
@@ -1041,7 +1157,8 @@ class PlayerPanel(QWidget):
         cuts = self._track_cut_count()
         # 寫在段數後面：這一行太長時尾巴會被截掉，要剪的事不能被截掉
         transition = self.seam_transition() if cuts else None
-        seam = f"、接縫用{assemble_mod.TRANSITIONS[transition['type']][0]}" if transition else ""
+        label = self._planned_seam_label() if transition else ""
+        seam = f"、接縫用{label}" if label else ""
         cut_note = f"（會照剪點一起剪掉 {cuts} 處{seam}）" if cuts else ""
         if self.is_reordered():  # E-10e2：多軌也照重排的順序接
             cut_note = (cut_note[:-1] + "、照重排的順序）") if cut_note else "（照重排的片段順序）"
@@ -1458,12 +1575,17 @@ class PlayerPanel(QWidget):
         clip = {"path": self.media_path, "in": 0.0, "out": self.media_duration()}
         if self.main_adjust:
             clip["adjust"] = dict(self.main_adjust)
+        if self.main_effects:
+            clip["effects"] = [dict(i) for i in self.main_effects]  # E-13e1
         if self.effective_main_volume() != 1.0:
             clip["volume"] = self.effective_main_volume()  # E-12g；靜音時是 0（E-12l）
         return clip
 
     def _with_main_volume(self, timeline):
-        """切片籃一段的時間軸帶上主片音量（E-12g；跟畫面調整一樣套）。"""
+        """切片籃一段的時間軸帶上主片音量（E-12g；跟畫面調整一樣套）與畫面特效（E-13e1）。"""
+        if self.main_effects:
+            for clip in timeline["main"]:
+                clip["effects"] = [dict(i) for i in self.main_effects]
         if self.effective_main_volume() != 1.0:
             for clip in timeline["main"]:
                 clip["volume"] = self.effective_main_volume()  # 靜音時是 0（E-12l）
@@ -1471,7 +1593,7 @@ class PlayerPanel(QWidget):
 
     def main_changed(self):
         """主片調過畫面或音量（E-12g）：這樣輸出要走多軌（濾鏡、volume），不能直接複製。"""
-        return bool(self.main_adjust) or self.effective_main_volume() != 1.0
+        return bool(self.main_adjust or self.main_effects) or self.effective_main_volume() != 1.0
 
     def effective_main_volume(self):
         """輸出與預覽實際用的主片音量（E-12l）：靜音時是 0，不然是主片音量。"""
@@ -2165,6 +2287,7 @@ class PlayerPanel(QWidget):
         return {
             "media": self.media_path,
             "adjust": dict(self.main_adjust),
+            **({"effects": [dict(i) for i in self.main_effects]} if self.main_effects else {}),
             **({"volume": self.main_volume} if self.main_volume != 1.0 else {}),
             **({"muted": True} if self.main_muted else {}),
             "subtitles": self._subtitle_path,
@@ -2177,7 +2300,9 @@ class PlayerPanel(QWidget):
                          **({"manual": [list(c) for c in self.manual_cuts]} if self.manual_cuts else {}),
                          **({"splits": list(self.main_splits)} if self.main_splits else {}),
                          **({"order": list(self.segment_order)} if self.segment_order else {})),
-            "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3)},
+            "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3),
+                     **({"seams": [{"at": at, "type": self.seam_overrides[at]} for at in sorted(self.seam_overrides)]}
+                        if self.seam_overrides else {})},
             "style": clean_style(self._style),
             "bin": list(self.bin_paths),
             **({"markers": [dict(m) for m in self.markers]} if self.markers else {}),
@@ -2287,6 +2412,7 @@ class PlayerPanel(QWidget):
                 pass
         self.tracks = copy.deepcopy(state["tracks"])
         self.set_main_adjust(state["adjust"])
+        self.set_main_effects(state.get("effects") or [])
         self.set_main_volume(state.get("volume", 1.0), force=True)
         self.set_main_muted(state.get("muted", False), force=True)
         self.set_tracks_off(state.get("tracks_off") or [])
@@ -2301,7 +2427,9 @@ class PlayerPanel(QWidget):
         # 專案的轉場可以比選單給的長（最多 assemble.MAX_TRANSITION）：放得下才不會悄悄被改短
         self.seam_spin.setMaximum(max(self.seam_spin.maximum(), seam["duration"]))
         self.seam_spin.setValue(seam["duration"])
-        self.seam_combo.setCurrentIndex(self.seam_combo.findData(seam["type"]))
+        self.seam_overrides = {assemble_mod.seam_key(s["at"]): s["type"] for s in seam.get("seams") or []}
+        self.set_seam_type(seam["type"])
+        self._on_seam_changed()  # 種類沒變時下拉不會通知：個別接縫與長度欄照樣要跟上
         self.show_cut_marks(state["cuts"]["source"])
         if state["style"]:
             self._config["subtitle_style"] = dict(state["style"])
@@ -2479,6 +2607,29 @@ class PlayerPanel(QWidget):
         if after != before:
             self.history.record_text(index, before, after)
             self.cues = cues
+            self.timeline.set_cues(self.cues, keep_selection=True)
+            self._after_edit()
+        return after
+
+    def set_cue_anim(self, index, kind_in=None, kind_out=None):
+        """
+        E-13d2：第 index 句自己的入場、出場動畫（None＝跟著整份；"none"＝這句不要）。可以復原。
+        回傳改完的那一句；不認得的種類拋 ValueError。
+        """
+        if not 0 <= index < len(self.cues):
+            raise IndexError(index)
+        if kind_in not in (None, *cueanim.IN_KINDS) or kind_out not in (None, *cueanim.OUT_KINDS):
+            raise ValueError(f"不認得的動畫：{kind_in!r}、{kind_out!r}")
+        before = dict(self.cues[index])
+        after = {k: v for k, v in before.items() if k not in ("anim_in", "anim_out")}
+        if kind_in is not None:
+            after["anim_in"] = kind_in
+        if kind_out is not None:
+            after["anim_out"] = kind_out
+        if after != before:
+            self.history.record_cues([index], [before], [after])
+            self.cues = [dict(c) for c in self.cues]
+            self.cues[index] = after
             self.timeline.set_cues(self.cues, keep_selection=True)
             self._after_edit()
         return after
@@ -2966,21 +3117,33 @@ class PlayerPanel(QWidget):
         cue = self._index.at(seconds)
         mode = str(self._style.get("dynamic_mode") or "off")
         frame = dynamic_frame(cue, mode, seconds) if cue else None
+        motion = (1.0, 0.0, 0.0)
         if frame is None:
-            state = (cue["text"] if cue else "", None, 1.0)
+            text, scale = (cue["text"] if cue else ""), 1.0
+            if cue and cueanim.is_on(self._style, cue):
+                # E-13d1：入場出場動畫，照燒錄同一套時間算這一刻（透明度、位移、縮放、打字機打出幾個字）；
+                # E-13d2：這一句有自己的設定就照它的
+                look = cueanim.frame(self._style, cue["start"], cue["end"], seconds, typed_count(text), cue)
+                text = typed_prefix(text, look["shown"])
+                scale = round(look["scale"], 3)
+                motion = (round(look["opacity"], 3), round(look["dx"], 4), round(look["dy"], 4))
+            state = (text, None, scale, motion)
         else:
             # 逐字動態字幕（karaoke／word）：照燒錄的規則算這一刻顯示什麼
             state = ("".join(p for p, _lit in frame["segments"]),
-                     tuple(frame["segments"]), round(frame["scale"], 3))
+                     tuple(frame["segments"]), round(frame["scale"], 3), motion)
         if state == self._shown:
             return
         self._shown = state
-        text, segments, scale = state
+        text, segments, scale, motion = state
         if segments is None:
             self.subtitle_item.clear_segments()
             self.subtitle_item.setText(text)
+            self.subtitle_item.pop_scale = scale
         else:
             self.subtitle_item.set_segments(segments, scale)
+        self.subtitle_item.setOpacity(motion[0])
+        self.subtitle_item.anim_offset = motion[1:]
         self.subtitle_item.setVisible(bool(text))
         self._place_subtitle()
 
@@ -3168,6 +3331,30 @@ class PlayerPanel(QWidget):
                 self._merge_key = None
         return wanted
 
+    def set_overlay_effects(self, index, effects):
+        """
+        E-13e2：改第 index 段疊加素材的畫面特效（`subtitle/vfx.py` 的清單），預覽與時間軸跟著變、可以復原。
+        回傳之後實際的清單（整理過）；沒這一段、鎖住、輸出中、或不合理就不改，回傳原本的。
+        """
+        if not 0 <= index < len(self.tracks["overlays"]):
+            return []
+        item = self.tracks["overlays"][index]
+        current = vfx.changes(item.get("effects") or [])
+        if self._locked("overlays") or self.track_exporter.busy:
+            return current
+        try:
+            wanted = vfx.changes(effects)
+        except vfx.VfxError as exc:
+            self._show_track_error(str(exc))
+            return current
+        if wanted != (item.get("effects") or []):
+            item = dict(item, effects=wanted)
+            if not wanted:
+                del item["effects"]
+            self.tracks["overlays"][index] = item
+            self.refresh_tracks()
+        return wanted
+
     def set_main_adjust(self, adjust):
         """
         改主片的畫面調整，播放器立刻照著畫。回傳之後實際的調整（只留改過的項目）：沒開影片、
@@ -3187,14 +3374,36 @@ class PlayerPanel(QWidget):
             self._update_export_button()
         return dict(self.main_adjust)
 
+    def set_main_effects(self, effects):
+        """
+        E-13e1：改主片的畫面特效（`subtitle/vfx.py` 的清單），播放器立刻照著畫。回傳之後實際的清單（整理過）：
+        沒開影片、輸出中、或不合理就不改，回傳原本的。跟畫面調整一樣不進復原。
+        """
+        if not self.media_path or self.exporter.busy or self.track_exporter.busy:
+            return [dict(i) for i in self.main_effects]
+        try:
+            wanted = vfx.changes(effects)
+        except vfx.VfxError as exc:
+            self._show_track_error(str(exc))
+            return [dict(i) for i in self.main_effects]
+        if wanted != self.main_effects:
+            self.main_effects = wanted
+            self._apply_picture_preview()
+            self.refresh_tracks()
+            self._update_export_button()
+        return [dict(i) for i in self.main_effects]
+
     def _apply_picture_preview(self):
-        """顏色：有調才掛效果（每一格都要多算）；轉、翻：影片那一項的變換（_layout 裡設）。"""
-        if picture_preview.has_color(self.main_adjust):
+        """
+        顏色與畫面特效：有才掛效果（每一格都要多算）；轉、翻：影片那一項的變換（_layout 裡設）。
+        """
+        if picture_preview.has_color(self.main_adjust) or picture_preview.has_effects(self.main_effects):
             if self.picture_effect is None:
-                self.picture_effect = picture_preview.PictureEffect(self.main_adjust)
+                self.picture_effect = picture_preview.PictureEffect(self.main_adjust, effects=self.main_effects)
                 self.video_item.setGraphicsEffect(self.picture_effect)
             else:
                 self.picture_effect.set_adjust(self.main_adjust)
+                self.picture_effect.set_effects(self.main_effects)
         elif self.picture_effect is not None:
             self.video_item.setGraphicsEffect(None)  # Qt 會把效果刪掉
             self.picture_effect = None
@@ -3218,6 +3427,9 @@ class PlayerPanel(QWidget):
             parts.append("左右翻")
         if adj["flip_v"]:
             parts.append("上下翻")
+        fx = vfx.describe(self.main_effects)
+        if fx:
+            parts.append(f"特效 {fx}")  # E-13e1
         return "、".join(parts)
 
     def _place_subtitle(self):
@@ -3406,6 +3618,15 @@ SPEC_TIPS = {  # E-11f：輸出規格四個選單的提示
     "audio": "聲音的位元率（AAC）：192k 照以前；256k 音樂多的片子比較好，128k 檔案小",
 }
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
+def seam_label(plan, seams):
+    """E-13c2：真的有轉場的接縫用了什麼：都一樣就是那一種的名字，不一樣就是「轉場」，沒有就是空的。"""
+    kinds = {plan[k]["type"] for k, d in enumerate(seams) if d and plan[k]}
+    if len(kinds) == 1:
+        return assemble_mod.TRANSITIONS[kinds.pop()][0]
+    return "轉場" if kinds else ""
+
+
+SEAM_QUICK = ("dissolve", "fadeblack")  # 接縫下拉裡固定的幾種（E-13c1：其他的在〔更多轉場〕）
 
 
 class BasketExporter(QObject):
@@ -3540,12 +3761,36 @@ def ass_font(family, size_px):
     return font
 
 
+def typed_count(text):
+    """E-13d1：打字機算幾個字（換行不算，跟 cueanim.count_chars 一樣）。"""
+    return len((text or "").replace("\n", ""))
+
+
+def typed_prefix(text, shown):
+    """E-13d1：打字機打出前 shown 個字（換行照留、不算字）。"""
+    out, count = [], 0
+    for ch in text or "":
+        if ch != "\n":
+            if count >= shown:
+                break
+            count += 1
+        out.append(ch)
+    return "".join(out).rstrip("\n")
+
+
 def place_subtitle(item, rect, style):
     """
     依字幕樣式把 item 擺到影片矩形 rect 裡燒錄時會出現的位置、套上燒錄時的
     大小與顏色。抽成獨立函式，測試才能拿同一套擺法畫在圖上跟真的燒錄比對。
     """
     look = burn_layout(style, rect.width(), rect.height())
+    box = subbox.settings(style)  # E-13b2：底條（留邊跟邊框寬一樣照 1080 高等比縮放）
+    if box["enabled"]:
+        color = QColor(box["color"])
+        color.setAlphaF(box["opacity"] / 100.0)
+        item.set_box(color, box["padding"] * rect.height() / BURN_PLAY_RES[1])
+    else:
+        item.set_box(None)
     item.setFont(ass_font(look["font_family"], look["font_px"]))
     item.set_look(look["text_color"], look["stroke_color"], look["outline_px"],
                   look["emphasis_words"], look["emphasis_color"])
@@ -3559,7 +3804,8 @@ def place_subtitle(item, rect, style):
         y = anchor_y - box.top()
     else:
         y = anchor_y - box.height() / 2 - box.top()
-    item.setPos(x, y)
+    dx, dy = getattr(item, "anim_offset", (0.0, 0.0))  # E-13d1：入場出場動畫的位移（畫面寬、高的幾成）
+    item.setPos(x + dx * rect.width(), y + dy * rect.height())
     # word 模式的彈出縮放：以對齊點為中心（置底縮向底邊中央、置頂縮向頂邊中央），
     # 跟 libass 排版時先縮放字形、再依對齊點擺放的結果一樣。
     scale = getattr(item, "pop_scale", 1.0)

@@ -44,7 +44,7 @@ import math
 import os
 import tempfile
 
-from . import assemble, clipbasket, cutmarks, exporter, mediabin, picture, playhead
+from . import assemble, clipbasket, cutmarks, exporter, mediabin, picture, playhead, vfx
 
 FORMAT = "srt-subtitle-generator-project"
 VERSION = 2
@@ -248,7 +248,25 @@ def _seam(seam):
     duration = round(_finite(seam.get("duration", DEFAULT_SEAM["duration"]), "接縫轉場的長度"), 3)
     if not assemble.MIN_TRANSITION <= duration <= assemble.MAX_TRANSITION:
         raise ProjectError(f"接縫轉場的長度要在 {assemble.MIN_TRANSITION:g}～{assemble.MAX_TRANSITION:g} 秒之間")
-    return {"type": kind, "duration": duration}
+    out = {"type": kind, "duration": duration}
+    # E-13c2：個別改過的接縫 [{"at": 下一段在原片從哪一秒開始, "type"}]，照 at 排、同一個接縫只留最後一筆；沒有就不寫
+    own = {}
+    seams = seam.get("seams") or []
+    if not isinstance(seams, list):
+        raise ProjectError("個別接縫的轉場要是清單")
+    for item in seams:
+        if not isinstance(item, dict):
+            raise ProjectError("個別接縫的轉場每一項要是 dict")
+        at = round(_finite(item.get("at"), "接縫的位置"), 3)
+        if at < 0:
+            raise ProjectError("接縫的位置不能是負的")
+        kind = item.get("type") or ""
+        if kind not in SEAM_TYPES:
+            raise ProjectError(f"不認得的接縫轉場：{kind!r}")
+        own[at] = kind
+    if own:
+        out["seams"] = [{"at": at, "type": own[at]} for at in sorted(own)]
+    return out
 
 
 def _style(style):
@@ -282,7 +300,8 @@ def _bin(paths):
 # 選填的項目（new_state 不帶，有內容才寫）：E-10c 審片標記、E-11e1 切片籃、E-12g 主片音量（原本的大小不寫）、
 # E-12h 關掉的軌（都開著不寫）
 OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off", "tracks_locked",  # E-12j 鎖住的軌（都沒鎖不寫）
-                 "muted"}  # E-12l 主片靜音（沒靜音不寫）
+                 "muted",  # E-12l 主片靜音（沒靜音不寫）
+                 "effects"}  # E-13e1 主片的畫面特效（沒有不寫）
 
 
 def _tracks_off(value) -> list:
@@ -331,6 +350,12 @@ def normalize_state(state) -> dict:
         out["adjust"] = picture.changes(picture.normalize(state.get("adjust") or {}, "主片的畫面調整"))
     except picture.PictureError as exc:
         raise ProjectError(str(exc)) from None
+    try:
+        effects = vfx.changes(vfx.normalize(state.get("effects") or [], "主片的畫面特效"))
+    except vfx.VfxError as exc:
+        raise ProjectError(str(exc)) from None
+    if effects:  # 選填（E-13e1）：沒有特效就不寫，舊專案與舊程式都照舊
+        out["effects"] = effects
     off = _tracks_off(state.get("tracks_off") or [])
     if off:
         out["tracks_off"] = off
@@ -360,7 +385,8 @@ def normalize_state(state) -> dict:
         raise ProjectError(str(exc)) from None
     if basket:  # 選填（E-11e1）：切片籃空的就不寫，舊專案與舊程式都照舊
         out["basket"] = basket
-    if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"] or "volume" in out or "muted" in out) and not out["media"]:
+    if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"] or "volume" in out or "muted" in out
+         or "effects" in out) and not out["media"]:
         raise ProjectError("有素材軌或畫面調整，卻沒有主片")
     return out
 
@@ -409,7 +435,8 @@ def to_document(state, project_path) -> dict:
         "version": VERSION,
         "media": {"file": _portable(state["media"], base) if state["media"] else None,
                   "adjust": state["adjust"], **({"volume": state["volume"]} if "volume" in state else {}),
-                  **({"muted": True} if state.get("muted") else {})},
+                  **({"muted": True} if state.get("muted") else {}),
+                  **({"effects": state["effects"]} if state.get("effects") else {})},
         "subtitles": {"file": _portable(state["subtitles"], base) if state["subtitles"] else None,
                       "cues": state["cues"]},
         "tracks": tracks,
@@ -474,6 +501,7 @@ def from_document(doc, project_path):
         "adjust": media.get("adjust") or {},
         "volume": media.get("volume", 1.0),
         "muted": media.get("muted", False),
+        "effects": media.get("effects") or [],
         "subtitles": _resolve(subtitles["file"], base, "字幕檔", missing) if subtitles.get("file") else "",
         "cues": subtitles.get("cues") or [],
         "tracks": resolved,

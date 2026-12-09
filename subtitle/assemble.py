@@ -31,22 +31,27 @@
 **轉場**（第 8 項）：主軌某一段可以帶 `"transition": {"type", "duration"}`，表示「從前一段
 轉進這一段」。`dissolve` 溶接（兩段畫面交疊淡換）、`fadeblack` 黑場（前一段淡到黑、再從黑淡
 出這一段）；兩種都讓前後兩段重疊 duration 秒，片長跟著少 duration 秒（ffmpeg `xfade`，聲音
-`acrossfade`）。整支片頭尾的淡入淡出是時間軸的 `fade_in`／`fade_out`（秒，從黑淡入／淡到黑，
+`acrossfade`）。剪輯器 E-13c1 再加六種（都是 ffmpeg 4.3 起就有的 xfade 種類）：白場、擦除、左推、右推、
+圓形展開、柔和擦除；重疊與片長的算法跟溶接一樣。整支片頭尾的淡入淡出是時間軸的 `fade_in`／`fade_out`（秒，從黑淡入／淡到黑，
 聲音一起），不改片長。
 
 **畫面調整**（第 9 項）：主軌與畫面素材的每一段都可以帶 `"adjust"`（亮度、對比、飽和度、
 裁切、旋轉、翻轉，格式見 `picture.py`），在縮放置中之前套上去。
 
+**畫面特效**（剪輯器 E-13e1）：主軌與畫面素材的每一段也可以帶 `"effects"`（黑白、懷舊、模糊、暈影…，
+格式見 `vfx.py`），在縮放之後、補黑邊之前套上去（模糊與暈影不會把黑邊算進去）。
+
 零 GUI 依賴。
 """
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import subprocess
 from typing import Callable, Optional
 
-from . import burner, outputspec, picture
+from . import burner, outputspec, picture, vfx
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff")
 SAMPLE_RATE = 48000
@@ -59,7 +64,18 @@ DEFAULT_MUSIC_VOLUME = 0.35   # 與 audio.DEFAULT_DUCKING["music_volume"] 一致
 MAX_MAIN_VOLUME = 2.0         # 主軌一段的聲音最大放大到 200%（E-12g；跟音樂軌的 volume 同一個上限）
 DEFAULT_DUCK = {"threshold": 0.06, "ratio": 8.0}  # 與 audio.DEFAULT_DUCKING 的手動預設值一致
 # 轉場：名稱 → (說明, ffmpeg xfade 的 transition)
-TRANSITIONS = {"dissolve": ("溶接", "fade"), "fadeblack": ("黑場", "fadeblack")}
+TRANSITIONS = {"dissolve": ("溶接", "fade"), "fadeblack": ("黑場", "fadeblack"),
+               # E-13c1：再加六種（xfade 4.3 起就有）
+               "fadewhite": ("白場", "fadewhite"), "wipeleft": ("擦除", "wipeleft"),
+               "slideleft": ("左推", "slideleft"), "slideright": ("右推", "slideright"),
+               "circleopen": ("圓形展開", "circleopen"), "smoothleft": ("柔和擦除", "smoothleft")}
+# 每一種長什麼樣（介面的提示）
+TRANSITION_TIPS = {
+    "dissolve": "兩段畫面交疊淡換", "fadeblack": "前一段淡到黑、再從黑淡出下一段",
+    "fadewhite": "前一段淡到白、再從白淡出下一段（閃白）", "wipeleft": "下一段從右往左把畫面擦過來",
+    "slideleft": "前一段往左推出去、下一段從右邊跟著進來", "slideright": "前一段往右推出去、下一段從左邊跟著進來",
+    "circleopen": "下一段從畫面中間開一個圓、越開越大", "smoothleft": "像擦除，但邊緣是柔和的漸層",
+}
 MIN_TRANSITION = 0.1
 MAX_TRANSITION = 5.0
 MAX_FADE = 10.0          # 片頭淡入、片尾淡出最長幾秒
@@ -249,6 +265,13 @@ def _put_adjust(entry: dict, item: dict, where: str) -> None:
             raise AssembleError(str(exc)) from None
         if adjust:
             entry["adjust"] = adjust
+    if item.get("effects"):
+        try:
+            effects = vfx.changes(vfx.normalize(item["effects"], where + "的畫面特效"))
+        except vfx.VfxError as exc:
+            raise AssembleError(str(exc)) from None
+        if effects:
+            entry["effects"] = effects
 
 
 def _transition(value, where, index):
@@ -358,12 +381,13 @@ def build_command(timeline: dict, output_path: str, media: dict,
         mono = "pan=stereo|c0=c0|c1=c0," if meta.get("mono") else ""
         return f"{mono}aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo"
 
-    def fit(label_in, label_out, w, h, pts_offset=0.0, adjust=None):
+    def fit(label_in, label_out, w, h, pts_offset=0.0, adjust=None, effects=None):
         chain = [f"[{label_in}]"]
         parts = []
         parts.append("setpts=PTS-STARTPTS" + (f"+{_fmt(pts_offset)}/TB" if pts_offset else ""))
         parts.extend(picture.filters(adjust) if adjust else [])  # 畫面調整：縮放置中之前
         parts.append(f"scale={w}:{h}:force_original_aspect_ratio=decrease")
+        parts.extend(vfx.filters(effects, h) if effects else [])  # 畫面特效：縮好之後、補黑邊之前
         parts.append(f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black")
         parts.append("setsar=1")
         parts.append(f"fps={_fmt(fps)}")
@@ -375,13 +399,13 @@ def build_command(timeline: dict, output_path: str, media: dict,
         length = clip["out"] - clip["in"]
         if is_image(clip["path"]):
             idx = add_input(clip["path"], image_seconds=length)
-            fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"))
+            fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"), effects=clip.get("effects"))
         else:
             idx = add_input(clip["path"], seek=(clip["in"], length))
             if not meta["video"]:
                 raise AssembleError(f"主軌第 {n + 1} 段沒有畫面：{os.path.basename(clip['path'])}"
                                     "（只有聲音的請放音樂軌）")
-            fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"))
+            fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"), effects=clip.get("effects"))
         if meta["audio"]:
             filters.append(f"[{idx}:a]asetpts=PTS-STARTPTS,{stereo(meta)},apad,atrim=duration={_fmt(length)}"
                            + (f",volume={_fmt(clip['volume'])}" if clip.get("volume", 1.0) != 1.0 else "")
@@ -403,12 +427,12 @@ def build_command(timeline: dict, output_path: str, media: dict,
         ox, oy, ow, oh = overlay_box(item["rect"], width, height)
         if is_image(item["path"]):
             idx = add_input(item["path"], image_seconds=length)
-            fit(f"{idx}:v", f"ov{n}", ow, oh, pts_offset=item["at"], adjust=item.get("adjust"))
+            fit(f"{idx}:v", f"ov{n}", ow, oh, pts_offset=item["at"], adjust=item.get("adjust"), effects=item.get("effects"))
         else:
             if not meta["video"]:
                 raise AssembleError(f"疊加軌第 {n + 1} 段沒有畫面：{os.path.basename(item['path'])}")
             idx = add_input(item["path"], seek=(item["in"], length))
-            fit(f"{idx}:v", f"ov{n}", ow, oh, pts_offset=item["at"], adjust=item.get("adjust"))
+            fit(f"{idx}:v", f"ov{n}", ow, oh, pts_offset=item["at"], adjust=item.get("adjust"), effects=item.get("effects"))
         end = round(item["at"] + length, 3)
         layer = f"ov{n}"
         alpha = []
@@ -934,26 +958,64 @@ def _piece_length(piece: dict) -> float:
     return float(piece["duration"]) if "duration" in piece else float(piece["out"]) - float(piece["in"])
 
 
+def seam_key(at) -> float:
+    """E-13c2：接縫怎麼認：下一段保留片段在原片從哪一秒開始（keep[k][0]，取到毫秒）。"""
+    return round(float(at), 3)
+
+
+def seam_plan(keep, transition=None) -> list:
+    """
+    E-13c2：每個接縫用哪一種轉場：[每段保留片段一個，None＝第一段或硬切，否則 {"type", "duration"}]。
+    transition：{"type", "duration", "seams"}——type 是整支的預設（"" 或省略＝硬切），
+    seams 是個別改過的接縫 [{"at": 下一段在原片從哪一秒開始（`seam_key`）, "type": 轉場或 ""＝這個接縫硬切}]；
+    對不上的（那段已經剪掉或改了範圍）不管。長度大家一樣。整個省略＝全部硬切。
+    """
+    plan = [None] * len(keep)
+    if not transition:
+        return plan
+    if not isinstance(transition, dict):
+        raise AssembleError("剪點接縫的 transition 要是 {\"type\", \"duration\"}")
+    base = transition.get("type") or ""
+    duration = transition.get("duration", 1.0)
+    own = {}
+    seams = transition.get("seams") or []
+    if not isinstance(seams, (list, tuple)):
+        raise AssembleError("剪點接縫的 seams 要是清單")
+    for item in seams:
+        if not isinstance(item, dict) or isinstance(item.get("at"), bool) \
+                or not isinstance(item.get("at"), (int, float)) or not math.isfinite(item["at"]):
+            raise AssembleError("剪點接縫的 seams 每一項要是 {\"at\": 秒, \"type\"}")
+        own[seam_key(item["at"])] = item.get("type") or ""
+    # 先檢查一遍（片子只有一段、用不到也一樣）：寫錯的種類或長度不要等到有接縫才發現
+    for kind in {base, *own.values()} - {""}:
+        _transition({"type": kind, "duration": duration}, "剪點接縫", 2)
+    for k in range(1, len(keep)):
+        kind = own.get(seam_key(keep[k][0]), base)
+        if kind:
+            plan[k] = _transition({"type": kind, "duration": duration}, "剪點接縫", 2)
+    return plan
+
+
 def seam_durations(timeline: dict, keep, transition=None) -> list:
     """
     剪點接縫的轉場各吃掉幾秒：[每段保留片段一個數字]，第一段與硬切是 0。每個接縫最多吃掉
     前後兩段各 (長度 − MIN_CLIP) 的一半（一段頭尾都有轉場也放得下），不到 MIN_TRANSITION 就
-    改硬切。keep 要先過 `usable_keep`。
+    改硬切。keep 要先過 `usable_keep`。transition 照 `seam_plan`（E-13c2：每個接縫可以不一樣）。
     """
     seams = [0.0] * len(keep)
-    if not transition:
+    plan = seam_plan(keep, transition)
+    if not any(plan):
         return seams
-    wanted = _transition(transition, "剪點接縫", 2)["duration"]
     pieces, _total = _cut_main(timeline, keep)
     first, last = {}, {}
     for k, piece in pieces:
         first.setdefault(k, piece)
         last[k] = piece
     for k in range(1, len(keep)):
-        if k not in first or k - 1 not in last:
+        if not plan[k] or k not in first or k - 1 not in last:
             continue
         room = min(_piece_length(last[k - 1]), _piece_length(first[k])) - MIN_CLIP
-        d = int(min(wanted, room / 2.0) * 1000) / 1000.0
+        d = int(min(plan[k]["duration"], room / 2.0) * 1000) / 1000.0
         seams[k] = d if d >= MIN_TRANSITION - 1e-9 else 0.0
     return seams
 
@@ -977,7 +1039,8 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     把剪點套到多軌時間軸上，回傳新的時間軸（不改原本的）。keep：要保留的 (開始, 結束)，
     是**原本**輸出時間軸上的秒數（`cutmarks.kept_segments`），不重疊；照輸出的順序排（一般照時間，
     E-10e 重排過就照重排的順序：主軌照這個順序接、疊加跟著它蓋到的那段走、音樂從開頭對到的位置起播）；
-    先過 `usable_keep`。transition：接縫的轉場 `{"type", "duration"}`（第 8 項第二階段），
+    先過 `usable_keep`。transition：接縫的轉場 `{"type", "duration"}`（第 8 項第二階段；E-13c2 起可以帶
+    "seams" 個別改接縫，見 `seam_plan`），
     省略＝硬切。規則：
 
     * **主軌**：只留 keep 那幾段（跨過主軌接縫的切成兩段），一段接一段。有接縫轉場時，
@@ -1000,12 +1063,12 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     if not keep:
         raise AssembleError("剪完什麼都不剩：請停用幾段剪點")
     seams = seam_durations(timeline, keep, transition)
-    kind = transition["type"] if transition else None
+    plan = seam_plan(keep, transition)
     pieces, total = _cut_main(timeline, keep)
     main, seen = [], set()
     for k, piece in pieces:
         if k not in seen and seams[k]:
-            piece = dict(piece, transition={"type": kind, "duration": seams[k]})
+            piece = dict(piece, transition={"type": plan[k]["type"], "duration": seams[k]})
         seen.add(k)
         main.append(piece)
     if not main:

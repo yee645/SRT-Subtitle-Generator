@@ -68,20 +68,23 @@ import shutil
 import threading
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPalette, QPen, QPixmap,
+                           QPolygonF)
 from PySide6.QtWidgets import (QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsPathItem,
-                               QGraphicsPixmapItem, QGraphicsRectItem,
+                               QGraphicsPixmapItem, QGraphicsPolygonItem, QGraphicsRectItem,
                                QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QToolTip, QWidget)
 
 from gui_qt import icons
 from subtitle import assemble as assemble_mod
 from subtitle import cliptiles
+from subtitle import cueanim
 from subtitle import clipwave
 from subtitle import cueedit
 from subtitle import cutmarks as cutmarks_mod
 from subtitle import designtokens
 from subtitle import filmstrip as filmstrip_mod
 from subtitle import mediabin
+from subtitle import vfx
 from subtitle import waveform as waveform_mod
 
 # 列高（像素）
@@ -249,6 +252,7 @@ def _palette_colors(view):
         "cue_sel": t["track.subtitle"].lighter(122),
         "cue_sel_pen": t["text.primary"],
         "cue_text": t["track.text"],
+        "cue_anim": t["track.text"],  # E-13d3：這句有自己的入場／出場動畫，塊的頭尾上角畫小三角
         "playhead": t["accent"],
         "snap_line": t["text.primary"],  # E-12m：吸附線（虛線，跟強調色實線的播放頭分得開）
         # 剪點：半透明（深色底要濃一點才看得到），邊線與剪點列的方塊不透明
@@ -1976,6 +1980,9 @@ class TimelineView(QGraphicsView):
             opacity = assemble_mod.overlay_opacity(data)
             if opacity < 1.0:
                 marks.append(f"不透明度 {opacity * 100:.0f}%")
+            effects = vfx.describe(data.get("effects")) if data.get("effects") else ""
+            if effects:  # E-13e2：塊上的字與提示寫出特效
+                marks.append(f"特效 {effects}")
             fades = assemble_mod.overlay_fades(data, end - start)
             for key, word in (("fade_in", "淡入"), ("fade_out", "淡出")):
                 if fades.get(key):
@@ -2065,6 +2072,34 @@ class TimelineView(QGraphicsView):
                 self.cue_items[k] = self._make_cue_item(index, cue)
                 return
 
+    def cue_anim_sides(self):
+        """E-13d3：每一句字幕塊上標了哪幾邊有自己的動畫（("in",)、("out",)、("in", "out") 或 ()；順序同 self.cues）。"""
+        return [tuple(item.data(1) or ()) for item, _label in self.cue_items]
+
+    def _cue_anim_marks(self, cue, rect, item):
+        """
+        E-13d3：這句有自己的入場（左上角）／出場（右上角）動畫就畫一個小三角，回傳寫進提示的文字。
+        塊太窄（不到 14 像素）只寫提示、不畫三角，免得蓋住整塊。
+        """
+        words = []
+        size = 6.0
+        draw = rect.width() >= 14
+        for side, kinds, name in (("in", cueanim.IN_KINDS, "入場"), ("out", cueanim.OUT_KINDS, "出場")):
+            kind = cue.get(f"anim_{side}")
+            if kind not in kinds:
+                continue
+            words.append(f"這句自己的{name}：{kinds[kind]}")
+            if not draw:
+                continue
+            x = rect.left() + 1 if side == "in" else rect.right() - 1
+            dx = size if side == "in" else -size
+            tri = QGraphicsPolygonItem(QPolygonF([QPointF(x, rect.top() + 1), QPointF(x + dx, rect.top() + 1),
+                                                  QPointF(x, rect.top() + 1 + size)]), item)
+            tri.setBrush(QBrush(self.colors["cue_anim"]))
+            tri.setPen(QPen(Qt.NoPen))
+            tri.setData(0, f"anim_{side}")
+        return words
+
     def _make_cue_item(self, index, cue):
         pps = self.px_per_sec
         font = QFont(self.font())
@@ -2084,7 +2119,13 @@ class TimelineView(QGraphicsView):
             item.setBrush(QBrush(self.colors["cue"]))
             item.setPen(QPen(self.colors["cue"].darker(140), 1))
             item.setZValue(1)
-        item.setToolTip(str(cue.get("text", "")))
+        tip = str(cue.get("text", ""))
+        marks = self._cue_anim_marks(cue, rect, item)
+        if marks:
+            tip += "\n" + "；".join(marks)
+        item.setToolTip(tip)
+        item.setData(1, tuple(side for side, kinds in (("in", cueanim.IN_KINDS), ("out", cueanim.OUT_KINDS))
+                              if cue.get(f"anim_{side}") in kinds))
         self.scene_.addItem(item)
         label = None
         text = " ".join(str(cue.get("text", "")).split())

@@ -31,6 +31,7 @@ from typing import Callable, Optional
 
 from .audio import build_loudnorm_filter
 from .burner import _escape_subtitle_path, _stream_progress, ffmpeg_available
+from . import cueanim, subbox
 from .exporter import cues_to_ass
 from .media import probe_dimensions
 
@@ -215,9 +216,9 @@ def cut_vertical_clip(
             margin_lr = (round(out_w * safe_zone_side)
                         if safe_zone_enabled and safe_zone_side > 0 else None)
             with open(temp_subtitle, "w", encoding="utf-8") as fp:
-                fp.write(cues_to_ass(clip_cues, effective_style,
-                                     resolution=(out_w, out_h),
-                                     margin_lr=margin_lr))
+                ass = cueanim.animate_ass(cues_to_ass(clip_cues, effective_style, resolution=(out_w, out_h),
+                                                      margin_lr=margin_lr), effective_style, clip_cues)
+                fp.write(subbox.apply_ass(ass, effective_style))  # E-13b2：底條
             subtitle_filter = f",ass='{_escape_subtitle_path(temp_subtitle)}'"
 
         if mode == "blur":

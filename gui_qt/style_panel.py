@@ -23,12 +23,13 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QGroupBox, QSlider, QSpinBox, QVBoxLayout,
+    QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QGroupBox, QSlider, QSpinBox, QVBoxLayout,
 )
 
 from gui_qt.preset_box import PresetBox, SegmentationBox
-from subtitle import exporter
+from gui_qt.style_templates import TemplateStrip, frame_background
+from subtitle import cueanim, exporter, styletemplates, subbox
 
 FONT_CHOICES = (
     "Microsoft JhengHei", "Microsoft JhengHei UI", "微軟正黑體", "Microsoft YaHei", "PMingLiU", "新細明體",
@@ -133,6 +134,7 @@ class StyleDialog(QDialog):
         grid.addWidget(self.emphasis_edit, 8, 0, 1, 3)
         grid.addWidget(QLabel("動態字幕"), 9, 0)
         grid.addWidget(self.dynamic_combo, 9, 1, 1, 2)
+        grid.addLayout(self._build_box_row(), 10, 0, 1, 3)  # E-13b2：底條
         buttons = QHBoxLayout()
         buttons.addWidget(self.reset_btn)
         buttons.addStretch(1)
@@ -141,13 +143,18 @@ class StyleDialog(QDialog):
         self.look_box.setLayout(grid)
         self.segmentation_box = SegmentationBox(player._config)
         self.preset_box = PresetBox(player._config, self.profile, self.apply_profile)
+        self.template_strip = TemplateStrip()  # E-13b1：樣式模板（一鍵套用，套完照樣能微調）
+        self.template_strip.picked.connect(self.apply_template)
+        self.anim_box = self._build_anim_box()  # E-13d1：入場、出場動畫
         columns = QHBoxLayout()
         columns.addWidget(self.look_box, 3)
         side = QVBoxLayout()
+        side.addWidget(self.anim_box)
         side.addWidget(self.segmentation_box)
         side.addStretch(1)
         columns.addLayout(side, 2)
         layout = QVBoxLayout(self)
+        layout.addWidget(self.template_strip)
         layout.addWidget(self.preset_box)
         layout.addLayout(columns)
         layout.addWidget(self.note)
@@ -168,9 +175,17 @@ class StyleDialog(QDialog):
         self.emphasis_box.toggled.connect(self._send)
         self.emphasis_edit.editingFinished.connect(self._send)
         self.dynamic_combo.currentIndexChanged.connect(self._send)
+        self.anim_in_combo.currentIndexChanged.connect(self._send)
+        self.anim_out_combo.currentIndexChanged.connect(self._send)
+        self.anim_spin.valueChanged.connect(self._send)
+        self.box_check.toggled.connect(self._send)
+        self.box_opacity_spin.valueChanged.connect(self._send)
+        self.box_padding_spin.valueChanged.connect(self._send)
+        self.box_color_btn.clicked.connect(self.choose_box_color)
         self.reset_btn.clicked.connect(self.reset)
         self.close_btn.clicked.connect(self.close)
         player.styleApplied.connect(self._on_project_style)
+        self.template_strip.set_thumbnails(None, self.current())  # 灰底；reload 時換成影片畫面
         self.fill(self.current())
         self.preset_box.refresh_state()
 
@@ -193,6 +208,15 @@ class StyleDialog(QDialog):
             self.emphasis_box.setChecked(style["emphasis_enabled"])
             self.emphasis_edit.setText(style["emphasis_words"])
             self.dynamic_combo.setCurrentIndex(self.dynamic_combo.findData(style["dynamic_mode"]))
+            box = subbox.settings(style)
+            self._box_color = box["color"]
+            self.box_check.setChecked(box["enabled"])
+            self.box_opacity_spin.setValue(box["opacity"])
+            self.box_padding_spin.setValue(box["padding"])
+            anim = cueanim.settings(style)
+            self.anim_in_combo.setCurrentIndex(self.anim_in_combo.findData(anim["in"]))
+            self.anim_out_combo.setCurrentIndex(self.anim_out_combo.findData(anim["out"]))
+            self.anim_spin.setValue(anim["seconds"])
         finally:
             self._filling = False
         self._refresh_labels(style)
@@ -209,11 +233,24 @@ class StyleDialog(QDialog):
             "emphasis_words": self.emphasis_edit.text(),
             "dynamic_mode": self.dynamic_combo.currentData(),
         })
+        # E-13b2：有底條才記（沒開的樣式跟以前一模一樣）
+        for key in subbox.KEYS:
+            out.pop(key, None)
+        out.update(subbox.style_fields({"enabled": self.box_check.isChecked(), "color": self._box_color,
+                                        "opacity": self.box_opacity_spin.value(),
+                                        "padding": self.box_padding_spin.value()}))
+        # E-13d1：有動畫才記（沒動畫的樣式跟以前一模一樣：比對「有沒有改」、習慣設定照舊）
+        for key in ("anim_in", "anim_out", "anim_seconds"):
+            out.pop(key, None)
+        if self.anim_in_combo.currentData() != "none" or self.anim_out_combo.currentData() != "none":
+            out.update(anim_in=self.anim_in_combo.currentData(), anim_out=self.anim_out_combo.currentData(),
+                       anim_seconds=round(self.anim_spin.value(), 2))
         out.update(self._colors)
         return exporter.clean_style(out)
 
     def reload(self):
-        """重新打開時：三塊都照這次開啟的設定擺好（不送出）。"""
+        """重新打開時：三塊都照這次開啟的設定擺好（不送出）；模板縮圖換成現在的影片畫面。"""
+        self.refresh_thumbnails()
         self.fill(self.current())
         self.segmentation_box.fill()
         self.preset_box.reload()
@@ -231,6 +268,20 @@ class StyleDialog(QDialog):
         self.player._config["segmentation"] = seg
         self.segmentation_box.fill(seg)
 
+    def apply_template(self, code):
+        """套用樣式模板（E-13b1）：外觀換成模板的，字型與重點字詞照留；播放器上立刻看得到。回傳新樣式。"""
+        style = styletemplates.apply(self.style(), code)
+        self.fill(style)
+        self._send()
+        return style
+
+    def refresh_thumbnails(self):
+        """模板縮圖用播放頭那一格當底（還沒開影片用灰底）。"""
+        player = self.player
+        seconds = player.player.position() / 1000.0 if getattr(player, "player", None) is not None else 0.0
+        background = frame_background(getattr(player, "media_path", ""), seconds)
+        self.template_strip.set_thumbnails(background, self.current())
+
     def choose_color(self, key):
         """選色（文字／邊框／重點字）；取消就不變。回傳選到的顏色或 None。"""
         color = self._ask_color(self._colors[key], dict(COLOR_KEYS)[key])
@@ -240,12 +291,76 @@ class StyleDialog(QDialog):
         self._send()
         return self._colors[key]
 
+    def choose_box_color(self):
+        """E-13b2：選底條的顏色；取消就不變。回傳選到的顏色或 None。"""
+        color = self._ask_color(self._box_color, "底條顏色")
+        if not color:
+            return None
+        self._box_color = color.upper()
+        self._send()
+        return self._box_color
+
     def reset(self):
         """還原成打開預覽版時的樣式。"""
         self.fill(self.opened_with)
         self._send()
 
     # ---- 內部 ----------------------------------------------------------
+
+    def _build_box_row(self):
+        """E-13b2：字幕底條（半透明的底，口播常用）。開了底條字就不畫邊框（燒錄的 ASS 底條就是這樣）。"""
+        self._box_color = subbox.DEFAULTS["color"]
+        self.box_check = QCheckBox("底條")
+        self.box_color_btn = QPushButton()
+        self.box_color_btn.setToolTip("底條的顏色")
+        self.box_opacity_spin = QSpinBox()
+        self.box_opacity_spin.setRange(*subbox.OPACITY_RANGE)
+        self.box_opacity_spin.setSuffix(" %")
+        self.box_opacity_spin.setToolTip("底條有多不透明：0% 全透明、100% 完全蓋住畫面")
+        self.box_padding_spin = QSpinBox()
+        self.box_padding_spin.setRange(*subbox.PADDING_RANGE)
+        self.box_padding_spin.setToolTip("字跟底條邊緣留多少（跟邊框寬同一個單位）")
+        row = QHBoxLayout()
+        row.addWidget(self.box_check)
+        row.addWidget(self.box_color_btn)
+        row.addWidget(QLabel("不透明"))
+        row.addWidget(self.box_opacity_spin)
+        row.addWidget(QLabel("留邊"))
+        row.addWidget(self.box_padding_spin)
+        row.addStretch(1)
+        return row
+
+    def _build_anim_box(self):
+        """E-13d1：整份字幕的入場、出場動畫（燒錄用 ASS 做，播放器上照同樣的時間畫）。"""
+        self.anim_in_combo = QComboBox()
+        for key, label in cueanim.IN_KINDS.items():
+            self.anim_in_combo.addItem(label, key)
+            self.anim_in_combo.setItemData(self.anim_in_combo.count() - 1, cueanim.IN_TIPS[key], Qt.ToolTipRole)
+        self.anim_out_combo = QComboBox()
+        for key, label in cueanim.OUT_KINDS.items():
+            self.anim_out_combo.addItem(label, key)
+            self.anim_out_combo.setItemData(self.anim_out_combo.count() - 1, cueanim.OUT_TIPS[key], Qt.ToolTipRole)
+        self.anim_spin = QDoubleSpinBox()
+        self.anim_spin.setRange(*cueanim.SECONDS_RANGE)
+        self.anim_spin.setSingleStep(0.1)
+        self.anim_spin.setDecimals(1)
+        self.anim_spin.setSuffix(" 秒")
+        self.anim_spin.setToolTip("入場、出場各花幾秒；短句最多占那一句的四成（打字機字多時會打久一點）")
+        self.anim_note = QLabel()
+        self.anim_note.setProperty("secondary", "true")
+        self.anim_note.setWordWrap(True)
+        box = QGroupBox("動畫")
+        box.setToolTip("每一句字幕出現、消失的方式；燒進畫面與播放器預覽都照這個。逐字動態字幕開著時先不套")
+        grid = QGridLayout(box)
+        grid.addWidget(QLabel("入場"), 0, 0)
+        grid.addWidget(self.anim_in_combo, 0, 1)
+        grid.addWidget(QLabel("出場"), 1, 0)
+        grid.addWidget(self.anim_out_combo, 1, 1)
+        grid.addWidget(QLabel("長度"), 2, 0)
+        grid.addWidget(self.anim_spin, 2, 1)
+        grid.addWidget(self.anim_note, 3, 0, 1, 2)
+        grid.setColumnStretch(1, 1)
+        return box
 
     def _ask_color(self, current, title):
         """跳出選色視窗；回傳 "#RRGGBB" 或 None（取消）。測試換掉這一個。"""
@@ -283,3 +398,14 @@ class StyleDialog(QDialog):
             self.font_note.setText(f"這台電腦沒有「{family}」：畫面先用替代字型畫，燒錄時也會是替代字型。")
         self.emphasis_edit.setEnabled(style["emphasis_enabled"])
         self.color_buttons["emphasis_color"].setEnabled(style["emphasis_enabled"])
+        self.template_strip.set_current(style)
+        box = subbox.settings(style)
+        for widget in (self.box_color_btn, self.box_opacity_spin, self.box_padding_spin):
+            widget.setEnabled(box["enabled"])
+        text = "#000000" if QColor(self._box_color).lightness() > 140 else "#FFFFFF"
+        self.box_color_btn.setText(f"底色 {self._box_color}")
+        self.box_color_btn.setStyleSheet(f"background-color: {self._box_color}; color: {text};")
+        self.box_check.setToolTip(subbox.describe(style))
+        anim = cueanim.settings(style)
+        self.anim_spin.setEnabled(anim["in"] != "none" or anim["out"] != "none")
+        self.anim_note.setText(cueanim.describe(style))
