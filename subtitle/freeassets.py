@@ -446,7 +446,12 @@ def load_records(folder):
 def save_record(folder, path, item):
     """記下這個下載的檔案的素材資料（來源、作者、授權、出處）。"""
     records = load_records(folder)
-    records[os.path.basename(path)] = meta_of(item)
+    meta = meta_of(item)
+    try:
+        meta["fingerprint"] = assetlib.fingerprint(path)  # 檔案搬家、改名後（E-13a1c 收素材）還認得出來
+    except OSError:
+        pass
+    records[os.path.basename(path)] = meta
     tmp = os.path.join(folder, RECORD_NAME + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fp:
         json.dump(records, fp, ensure_ascii=False, indent=1)
@@ -476,6 +481,59 @@ def credit_line(meta):
     if meta.get("source"):
         parts.append(f"經由：{meta['source']}")
     return "｜".join(parts)
+
+
+def credits_for(paths, library_root, library_items, record_folders=(), fingerprint=assetlib.fingerprint):
+    """
+    專案用到的檔案裡，哪些有授權資料（E-13a3c）：回傳 [(路徑, 素材資料)]，同一個檔只列一次、照 paths 的順序。
+    先照路徑對：全域素材庫裡的那一份、或同資料夾 credits.json 記的那個檔名；對不到再照內容指紋對（收進專案資料夾、
+    改了名的也認得）。素材資料是 {"name", "author", "license", "url", "source"}；沒有授權資料的不列。
+    """
+    def norm(path):
+        return os.path.normcase(os.path.realpath(path))
+
+    by_path, prints = {}, []
+    for item in library_items or ():
+        meta = {k: item.get(k, "") for k in ("name", "author", "license", "url", "source")}
+        if not meta["license"]:
+            continue
+        full = assetlib.path_of(library_root, item)
+        by_path[norm(full)] = meta
+        prints.append((full, None, meta))
+    folders = {os.path.abspath(f) for f in record_folders if f}
+    folders |= {os.path.dirname(os.path.abspath(p)) for p in paths if p}
+    for folder in sorted(folders):
+        for name, rec in load_records(folder).items():
+            meta = {k: str(rec.get(k, "") or "") for k in ("name", "author", "license", "url", "source")}
+            if not meta["license"]:
+                continue
+            by_path.setdefault(norm(os.path.join(folder, name)), meta)
+            prints.append((os.path.join(folder, name), rec.get("fingerprint") or None, meta))
+    known_prints = None
+    out, seen = [], set()
+    for path in paths:
+        if not path:
+            continue
+        key = norm(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        meta = by_path.get(key)
+        if meta is None and os.path.isfile(path):
+            if known_prints is None:  # 對不到路徑才算指紋（全域素材庫的檔逐一讀頭尾）
+                known_prints = {}
+                for full, mark, m in prints:
+                    try:
+                        known_prints.setdefault(mark or fingerprint(full), m)
+                    except OSError:
+                        continue
+            try:
+                meta = known_prints.get(fingerprint(path))
+            except OSError:
+                meta = None
+        if meta is not None:
+            out.append((path, dict(meta)))
+    return out
 
 
 def credits_text(metas):

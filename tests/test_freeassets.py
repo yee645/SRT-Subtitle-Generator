@@ -11,6 +11,8 @@
 7. 收進全域素材庫：照 assetlib 的規則（同樣內容不重複收），分類照搜尋的種類，作者、授權、出處、來源填好。
 8. 專案下載的紀錄（credits.json）、出處文字：只列要附出處的、同一個只列一次。
 9. 設定：整理過（不認得的來源、選項丟掉、金鑰去空白）；第一次用的說明寫明送什麼給誰、不送什麼。
+10. E-13a3c：專案用到的檔案找授權資料——全域素材庫照路徑、下載紀錄照檔名；收進專案資料夾（換了路徑、改了名）
+    照內容指紋還認得；沒授權資料的不列、同一個檔只列一次；紀錄裡記了指紋。
 """
 import json
 import os
@@ -238,6 +240,44 @@ try:
     check("都不用附回傳空的", fa.credits_text([cc0]) == "")
     check("needs_credit", fa.needs_credit(by) and not fa.needs_credit(cc0)
           and fa.needs_credit({"license": "CC BY-NC 3.0"}))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# ----- 10 -----
+tmp = tempfile.mkdtemp()
+try:
+    net = FakeNet({"https://cdn.freesound.org/": b"ID3" + b"\1" * 200})
+    audio = fa.parse_results("openverse", "sfx", ov_page([ov_item(1)]))[0][0]
+    other = fa.parse_results("openverse", "sfx", ov_page([ov_item(2, license="cc0")]))[0][0]
+    lib = os.path.join(tmp, "lib")
+    got = fa.download(audio, os.path.join(tmp, "dl1"), net)
+    items, new, _w = fa.add_to_library(lib, [], got, audio, "2026-12-09")
+    lib_file = assetlib.path_of(lib, new)
+    proj = os.path.join(tmp, "proj", "素材")
+    net2 = FakeNet({"https://cdn.freesound.org/": b"ID3" + b"\2" * 200})
+    dl = fa.download(other, proj, net2)
+    fa.save_record(proj, dl, other)
+    check("紀錄記了指紋", fa.load_records(proj)[os.path.basename(dl)].get("fingerprint") == assetlib.fingerprint(dl))
+    plain = os.path.join(tmp, "自己的.mp3")
+    with open(plain, "wb") as fp:
+        fp.write(b"ID3" + b"\3" * 200)
+    found = fa.credits_for([lib_file, dl, plain, lib_file, ""], lib, items)
+    check("全域照路徑、下載照紀錄；沒資料的不列、同一個只列一次", [p for p, _m in found] == [lib_file, dl], str(found))
+    check("帶出作者、授權、出處", found[0][1]["license"] == "CC BY 4.0" and found[0][1]["author"] == "user1"
+          and found[1][1]["license"].startswith("CC0"))
+    moved = os.path.join(tmp, "proj2", "素材", "改名.mp3")
+    os.makedirs(os.path.dirname(moved))
+    shutil.copy2(lib_file, moved)
+    moved2 = os.path.join(tmp, "proj2", "素材", "下載的.mp3")
+    shutil.copy2(dl, moved2)
+    found = fa.credits_for([moved, moved2], lib, items, record_folders=[proj])
+    check("收進專案資料夾、改了名：照指紋還認得（全域與下載紀錄都是）",
+          [m["author"] for _p, m in found] == ["user1", "user2"], str(found))
+    calls = []
+    fa.credits_for([lib_file], lib, items, fingerprint=lambda p: calls.append(p) or "x")
+    check("路徑對得到就不算指紋（不逐一讀檔）", calls == [])
+    text = fa.credits_text([m for _p, m in fa.credits_for([lib_file, dl], lib, items)])
+    check("出處文字只有 CC BY 那個", "Glass 1" in text and "Glass 2" not in text, text)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

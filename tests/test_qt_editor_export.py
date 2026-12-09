@@ -79,8 +79,10 @@ else:
     # ----- 1 -----
     nav = [win.export_nav.item(i).text() for i in range(win.export_nav.count())]
     keys = [win.export_nav.item(i).data(Qt.UserRole) for i in range(win.export_nav.count())]
-    check("目錄四項、照常用順序", nav == ["一鍵完成輸出", "剪好的影片", "字幕檔", "品牌套版"]
-          and keys == ["finish", "video", "subtitles", "branding"], str(nav))
+    # E-13a3c 加「素材出處」：原本四項一個不少、順序不變，新的排在字幕檔之後（沒用到要附出處的素材時不帶數字）
+    check("目錄五項、照常用順序（E-13a3c 加素材出處）",
+          nav == ["一鍵完成輸出", "剪好的影片", "字幕檔", "素材出處", "品牌套版"]
+          and keys == ["finish", "video", "subtitles", "credits", "branding"], str(nav))
     sec = win.export_sections
     order = sorted(sec, key=lambda k: sec[k].y())
     check("四段的上下順序跟目錄一樣", order == keys, str(order))
