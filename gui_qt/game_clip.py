@@ -10,6 +10,9 @@
 - 只有 Windows 能錄（gfxcapture／ddagrab 是 Windows 的擷取）；其他系統對話框照開、講原因、〔開始錄影〕不能按。
   **開發環境沒有 Windows 螢幕：真的擷取與顯示卡編碼器沒有實測**；測試把 `COMMAND_FOR` 換成 lavfi 假畫面，
   其餘（QProcess 開關、熱鍵、等一段、接片段、進素材庫）走的是真的那一條。
+- E-15b1：遊戲清單（內建常見的＋錄過的，`subtitle/gamewatch.py`）可以直接選；勾〔遊戲在前景就自動開始錄〕之後
+  每 2 秒看一次前景程式，清單上的遊戲在前景就自動開始錄，自動開始的錄影在遊戲離開前景超過一分鐘後自動停
+  （自己按開始的不自動停）。前景偵測只在 Windows 有；測試換 `FOREGROUND`、`CLOCK`。
 - 熱鍵用 `hotkey_qt.QtHotkey`，Windows 上註冊用另一個編號（`HOTKEY_ID`），不跟框選翻譯的熱鍵打架。
 """
 import os
@@ -22,17 +25,21 @@ import datetime
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
     QVBoxLayout,
 )
 
 from subtitle import gameclip as gc
+from subtitle import gamewatch as gw
 from subtitle import hotkey as hk
 
 CONFIG_KEY = "game_clip"
 HOTKEY_ID = 2                   # 框選翻譯的熱鍵用 1
 FORCE_AVAILABLE = False         # 測試在 Linux 上也讓〔開始錄影〕能按
 COMMAND_FOR = None              # 測試換成 (settings, folder) -> 命令；None＝真的錄（gameclip.record_command）
+FOREGROUND = None               # 測試換成 () -> 執行檔名；None＝gamewatch.foreground_exe
+CLOCK = time.monotonic          # 測試換成假時鐘（自動停要等一分鐘）
+PICK_TEXT = "從清單選…"
 BUFFER_ROOT = ""                # 測試換成暫存資料夾；空的＝系統暫存資料夾底下
 NO_MIC = "不錄聲音"
 UNAVAILABLE_TEXT = "遊戲錄影只能在 Windows 上用（要擷取遊戲畫面）。"
@@ -200,6 +207,10 @@ class GameClipDialog(QDialog):
         self.recorder.clipSaved.connect(self._on_saved)
         self.recorder.failed.connect(self._on_failed)
         self._hotkey = None
+        self.auto = gw.AutoRecord(self.games())
+        self.watch_timer = QTimer(self)
+        self.watch_timer.setInterval(int(gw.POLL_SECONDS * 1000))
+        self.watch_timer.timeout.connect(self.watch_tick)
 
         self.source_combo = QComboBox()
         for code, name in gc.SOURCES:
@@ -208,6 +219,10 @@ class GameClipDialog(QDialog):
         self.exe_edit.setPlaceholderText("例如 game.exe")
         self.exe_edit.setToolTip("遊戲的執行檔名：只錄這個程式的視窗（切到別的視窗也只錄它）")
         self.exe_btn = QPushButton("選執行檔…")
+        self.game_combo = QComboBox()
+        self.game_combo.setToolTip("常見遊戲與錄過的遊戲：選一個就填好執行檔名")
+        self.auto_box = QCheckBox("遊戲在前景就自動開始錄（離開超過 1 分鐘自動停）")
+        self.auto_box.setToolTip("每 2 秒看一次前景是不是清單上的遊戲；只在這台電腦看，不送任何東西出去")
         self.monitor_spin = QSpinBox()
         self.monitor_spin.setRange(1, 16)
         self.monitor_spin.setPrefix("第 ")
@@ -230,11 +245,13 @@ class GameClipDialog(QDialog):
         form.addRow("錄什麼", self.source_combo)
         form.addRow("遊戲", exe_row)
         self._exe_row = exe_row
+        form.addRow("清單", self.game_combo)
         form.addRow("螢幕", self.monitor_spin)
         form.addRow("畫面", self.fps_combo)
         form.addRow("存剛剛", self.keep_spin)
         form.addRow("麥克風", self.mic_combo)
         form.addRow("熱鍵", self.hotkey_edit)
+        form.addRow("", self.auto_box)
         self._form = form
 
         self.start_btn = QPushButton("開始錄影")
@@ -257,11 +274,15 @@ class GameClipDialog(QDialog):
         self._fill()
         self.source_combo.currentIndexChanged.connect(self._on_source)
         self.exe_btn.clicked.connect(self.choose_exe)
+        self.game_combo.activated.connect(self._on_game_picked)
+        self.auto_box.toggled.connect(self._on_auto_toggled)
         self.keep_spin.valueChanged.connect(self._update_buttons)
         self.start_btn.clicked.connect(self.toggle)
         self.save_btn.clicked.connect(self.save_now)
         self._on_source()
         self._update_buttons()
+        if available() and self.auto_box.isChecked():
+            self.watch_timer.start()
         if not available():
             self.status_label.setText(UNAVAILABLE_TEXT)
         else:
@@ -277,6 +298,63 @@ class GameClipDialog(QDialog):
         self.keep_spin.setValue(s["keep"])
         self.set_mics([s["mic"]] if s["mic"] else [])
         self.hotkey_edit.setText(s["hotkey"])
+        self.auto_box.setChecked(s["auto"])
+        self.fill_games()
+
+    # ---- 遊戲清單（E-15b1）----
+    def games(self):
+        return gw.all_games(self.config_data.get(gw.CONFIG_KEY) or [])
+
+    def fill_games(self):
+        games = self.games()
+        self.auto.games = games
+        self.game_combo.clear()
+        self.game_combo.addItem(PICK_TEXT, "")
+        for game in games:
+            self.game_combo.addItem(gw.label(game), game["exe"])
+
+    def _on_game_picked(self, index):
+        exe = self.game_combo.itemData(index)
+        if exe:
+            self.exe_edit.setText(exe)
+        self.game_combo.setCurrentIndex(0)
+
+    def _remember_game(self):
+        if self.settings["source"] != "window":
+            return
+        user, added = gw.remember(self.config_data.get(gw.CONFIG_KEY) or [], self.settings["window_exe"])
+        if added:
+            self.config_data[gw.CONFIG_KEY] = user
+            self.fill_games()
+
+    def _on_auto_toggled(self, on):
+        self.settings["auto"] = bool(on)
+        self._store()
+        if on and available():
+            self.watch_timer.start()
+            if not self.recorder.recording:
+                self.status_label.setText("等遊戲出現在前景就開始錄。")
+        else:
+            self.watch_timer.stop()
+
+    def watch_tick(self):
+        """每 2 秒：前景是清單上的遊戲就開始錄；自動開始的、遊戲離開太久就停。"""
+        fg = (FOREGROUND or gw.foreground_exe)()
+        action = self.auto.step(fg, CLOCK(), self.recorder.recording)
+        if action is None:
+            return None
+        if action[0] == "start":
+            game = action[1]
+            self.source_combo.setCurrentIndex(self.source_combo.findData("window"))
+            self.exe_edit.setText(game["exe"])
+            if not self.start(auto=True):
+                self.auto.stopped()
+                return None
+            self.status_label.setText(f"偵測到 {game['name']}，自動開始錄影。{getattr(self, '_hotkey_text', '')}")
+        else:
+            self.stop()
+            self.status_label.setText(action[1] + "。")
+        return action[0]
 
     def set_mics(self, names):
         """麥克風下拉：第一個是「不錄聲音」，設定裡記的那個就算現在不在清單上也留著（可能只是沒插）。"""
@@ -307,7 +385,8 @@ class GameClipDialog(QDialog):
         raw = dict(self.settings)
         raw.update({"source": self.source_combo.currentData(), "window_exe": self.exe_edit.text(),
                     "monitor": self.monitor_spin.value() - 1, "fps": self.fps_combo.currentData(),
-                    "keep": self.keep_spin.value(), "mic": self.mic_combo.currentData() or "", "hotkey": combo})
+                    "keep": self.keep_spin.value(), "mic": self.mic_combo.currentData() or "", "hotkey": combo,
+                    "auto": self.auto_box.isChecked()})
         return gc.normalize_settings(raw)
 
     def _store(self):
@@ -322,11 +401,12 @@ class GameClipDialog(QDialog):
     def _on_source(self):
         """錄視窗時問遊戲執行檔、錄螢幕時問第幾個螢幕（另一列藏起來）。"""
         window = self.source_combo.currentData() == "window"
-        for field, show in ((self._exe_row, window), (self.monitor_spin, not window)):
+        for field, show in ((self._exe_row, window), (self.game_combo, window), (self.monitor_spin, not window)):
             label = self._form.labelForField(field)
             if label is not None:
                 label.setVisible(show)
-        for widget, show in ((self.exe_edit, window), (self.exe_btn, window), (self.monitor_spin, not window)):
+        for widget, show in ((self.exe_edit, window), (self.exe_btn, window), (self.game_combo, window),
+                             (self.monitor_spin, not window)):
             widget.setVisible(show)
 
     # ---- 開始／停止／存 ----
@@ -344,7 +424,7 @@ class GameClipDialog(QDialog):
         else:
             self.start()
 
-    def start(self):
+    def start(self, auto=False):
         if not available():
             self.status_label.setText(UNAVAILABLE_TEXT)
             return False
@@ -360,11 +440,15 @@ class GameClipDialog(QDialog):
         self._store()
         if not self.recorder.start(self.settings, encoder):
             return False
+        if not auto:
+            self.auto.started_by_user()  # 自己按開始的：遊戲切走也不自動停
+        self._remember_game()
         self.enable_hotkey()
         return True
 
     def stop(self):
         self.recorder.stop()
+        self.auto.stopped()
         self.disable_hotkey()
         self.status_label.setText("停止錄影了。")
 
@@ -405,7 +489,8 @@ class GameClipDialog(QDialog):
             self._hotkey.disable()
 
     def shutdown(self):
-        """關剪輯器：停錄影（等著存的照存）、取消熱鍵。"""
+        """關剪輯器：停自動偵測、停錄影（等著存的照存）、取消熱鍵。"""
+        self.watch_timer.stop()
         self.recorder.stop()
         self.disable_hotkey()
 
@@ -416,7 +501,8 @@ class GameClipDialog(QDialog):
         self.start_btn.setEnabled(available())
         self.save_btn.setText(f"存剛剛 {self.keep_spin.value() if not rec else self.settings['keep']} 秒")
         self.save_btn.setEnabled(rec)
-        for widget in (self.source_combo, self.exe_edit, self.exe_btn, self.monitor_spin, self.fps_combo,
+        self.auto_box.setEnabled(available())
+        for widget in (self.source_combo, self.exe_edit, self.exe_btn, self.game_combo, self.monitor_spin, self.fps_combo,
                        self.keep_spin, self.mic_combo, self.hotkey_edit):
             widget.setEnabled(not rec)
 

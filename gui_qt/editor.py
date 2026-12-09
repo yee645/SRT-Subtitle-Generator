@@ -292,7 +292,7 @@ FEATURE_MAP = (
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
      "player_panel.save_project_btn", "top"),
     ("遊戲錄影（E-15a 新增：檔案選單；背景一直錄最近幾十秒，玩遊戲時按熱鍵（預設 Ctrl+Alt+F10）存剛剛那段成 mp4，"
-     "放進全域素材庫的「遊戲精彩」；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
+     "放進全域素材庫的「遊戲精彩」；E-15b1 遊戲清單、遊戲在前景就自動開始錄；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),

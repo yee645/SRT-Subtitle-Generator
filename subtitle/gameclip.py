@@ -44,7 +44,7 @@ QUALITY = 23                  # 越小越清楚、檔案越大
 D3D11_ENCODERS = ("h264_nvenc", "h264_amf")
 
 SETTINGS_DEFAULTS = {"source": "window", "window_exe": "", "monitor": 0, "fps": DEFAULT_FPS,
-                     "keep": KEEP_SECONDS, "mic": "", "hotkey": DEFAULT_HOTKEY, "encoder": ""}
+                     "keep": KEEP_SECONDS, "mic": "", "hotkey": DEFAULT_HOTKEY, "encoder": "", "auto": False}
 
 
 class GameClipError(Exception):
@@ -74,6 +74,7 @@ def normalize_settings(raw):
     fps = _int(raw.get("fps"), DEFAULT_FPS, 1, 240)
     out["fps"] = fps if fps in FPS_CHOICES else DEFAULT_FPS
     out["keep"] = _int(raw.get("keep"), KEEP_SECONDS, *KEEP_RANGE)
+    out["auto"] = raw.get("auto") is True  # E-15b1：遊戲在前景就自動開始錄
     if raw.get("encoder") in ENCODER_NAMES:
         out["encoder"] = raw["encoder"]
     return out

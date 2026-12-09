@@ -515,6 +515,9 @@ if old_app_src is not None:
         # 剪輯器 E-15a1：遊戲精彩片段核心（設定、編碼器偵測、組 ffmpeg 錄影命令、循環緩衝、無損接片段、進素材庫）。
         # 零 GUI 依賴、不 import config（全新檔案）；跑 ffmpeg 由外面傳 run 進來。test_gameclip.py 驗。
         "subtitle/gameclip.py",
+        # 剪輯器 E-15b1：遊戲對照表（內建常見的＋錄過的）與「遊戲在前景就自動開始錄、離開一分鐘自動停」的狀態；
+        # 前景程式用 ctypes 問 Windows（非 Windows 回空字串）。零 GUI 依賴、不 import config。test_gamewatch.py 驗。
+        "subtitle/gamewatch.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

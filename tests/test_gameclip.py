@@ -59,6 +59,8 @@ check("型別不對的字串欄位回預設", s["mic"] == "" and s["hotkey"] == 
 check("字串去頭尾空白", s["window_exe"] == "game.exe")
 check("布林、NaN 不當數字", gc.normalize_settings({"keep": True, "fps": float("nan")})["keep"] == gc.KEEP_SECONDS
       and gc.normalize_settings({"fps": float("nan")})["fps"] == gc.DEFAULT_FPS)
+check("自動錄：只認 True", gc.normalize_settings({"auto": True})["auto"] is True
+      and gc.normalize_settings({"auto": 1})["auto"] is False and d["auto"] is False)
 check("認得的編碼器留著", gc.normalize_settings({"encoder": "h264_amf"})["encoder"] == "h264_amf")
 check("循環段數涵蓋秒數", gc.wrap_count(30) * gc.SEGMENT_SECONDS >= 30 + 2 * gc.SEGMENT_SECONDS
       and gc.wrap_count(31) == 16 + gc.EXTRA_SEGMENTS)
