@@ -12,6 +12,10 @@
   存到專案檔旁邊的「素材」資料夾（還沒存的專案放設定檔旁邊的「線上素材」），授權記在那裡的 credits.json，
   再加進這個專案的素材庫。
 
+E-13a3b：來源多了 Freesound（音效、音樂）與 Pixabay（圖片、影片），要使用者自己的免費金鑰：選到這兩個時多一排
+「金鑰」（遮起來顯示）＋〔存金鑰〕＋申請網頁的連結；沒填就不送。金鑰存在設定檔（qt_freeassets.keys），
+只送給那一家（Freesound 放標頭、Pixabay 放查詢網址，隱私說明照實寫）。
+
 連線都在背景執行緒，經過模組的 `FETCH`（測試換成假的，不打真網路）。
 """
 import os
@@ -79,6 +83,8 @@ def _why(exc):
     code = getattr(exc, "code", None)
     if code == 429:
         return "網站說查太多次了，等一下再試。"
+    if code in (400, 401, 403):
+        return f"網站拒絕了這次查詢（{code}）：要金鑰的網站請檢查金鑰對不對、有沒有過期。"
     if code:
         return f"網站回應錯誤（{code}），等一下再試。"
     return str(getattr(exc, "reason", "") or exc) or "連不上"
@@ -105,7 +111,18 @@ class FreeAssetsDialog(QDialog):
         self.provider_box = QComboBox()
         for code, name, _k, _h, _t in freeassets.PROVIDERS:
             self.provider_box.addItem(name, code)
-        self.provider_box.setToolTip("Openverse 彙整 Freesound、Jamendo、Wikimedia、ccMixter、Flickr 等開放授權的素材，不用金鑰")
+        self.provider_box.setToolTip("Openverse 彙整 Freesound、Jamendo、Wikimedia、ccMixter、Flickr 等開放授權的素材，不用金鑰；"
+                                     "Freesound、Pixabay 要填你自己的免費金鑰")
+        # E-13a3b：金鑰（只有要金鑰的來源才顯示）
+        self.key_label = QLabel("金鑰")
+        self.key_edit = QLineEdit()
+        self.key_edit.setEchoMode(QLineEdit.Password)
+        self.key_edit.setPlaceholderText("貼上你自己申請的免費金鑰")
+        self.key_save_btn = QPushButton("存金鑰")
+        self.key_save_btn.setToolTip("存進設定檔；搜尋時只送給這一家")
+        self.key_link = QLabel()
+        self.key_link.setOpenExternalLinks(True)
+        self.key_link.setTextInteractionFlags(Qt.TextBrowserInteraction)
         self.kind_box = QComboBox()
         self.query_box = QLineEdit()
         self.query_box.setPlaceholderText("關鍵字，例如 piano、glass break")
@@ -156,6 +173,11 @@ class FreeAssetsDialog(QDialog):
         top.addWidget(self.kind_box)
         top.addWidget(self.query_box, 1)
         top.addWidget(self.search_btn)
+        key_row = QHBoxLayout()
+        key_row.addWidget(self.key_label)
+        key_row.addWidget(self.key_edit, 1)
+        key_row.addWidget(self.key_save_btn)
+        key_row.addWidget(self.key_link)
         opts = QHBoxLayout()
         for box in self.option_checks.values():
             opts.addWidget(box)
@@ -173,6 +195,7 @@ class FreeAssetsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(self.intro)
         layout.addLayout(top)
+        layout.addLayout(key_row)
         layout.addLayout(opts)
         layout.addWidget(self.privacy_label)
         layout.addWidget(self.status_label)
@@ -186,6 +209,8 @@ class FreeAssetsDialog(QDialog):
         self.net.thumbed.connect(self._on_thumb)
         self.net.fetched.connect(self._on_fetched)
         self.provider_box.currentIndexChanged.connect(lambda _i: self._provider_changed())
+        self.key_save_btn.clicked.connect(lambda _c=False: self.save_key())
+        self.key_edit.returnPressed.connect(self.save_key)
         self.search_btn.clicked.connect(lambda _c=False: self.start_search())
         self.query_box.returnPressed.connect(self.start_search)
         self.more_btn.clicked.connect(lambda _c=False: self.start_search(self.page + 1))
@@ -251,7 +276,35 @@ class FreeAssetsDialog(QDialog):
         self.kind_box.setCurrentIndex(max(0, index))
         self.kind_box.blockSignals(False)
         self.privacy_label.setText("隱私：" + freeassets.notice(provider))
+        need = freeassets.NEEDS_KEY[provider]
+        for box in self.option_checks.values():  # Pixabay 只有自己的一種授權：CC 的勾選對它沒作用
+            box.setEnabled(provider != "pixabay")
+        for widget in (self.key_label, self.key_edit, self.key_save_btn, self.key_link):
+            widget.setVisible(need)
+        if need:
+            self.key_edit.setText(freeassets.settings_of(self.config())["keys"].get(provider, ""))
+            page = freeassets.KEY_PAGES[provider]
+            self.key_link.setText(f'<a href="{page}">申請免費金鑰</a>')
+            self.key_link.setToolTip(page)
+        self.results = []
+        self.list.clear()
         self._update()
+
+    def save_key(self):
+        """〔存金鑰〕：存進設定（空的＝拿掉）。回傳存了什麼。"""
+        provider = self.provider()
+        if not freeassets.NEEDS_KEY.get(provider):
+            return ""
+        keys = dict(freeassets.settings_of(self.config())["keys"])
+        key = self.key_edit.text().strip()
+        if key:
+            keys[provider] = key
+        else:
+            keys.pop(provider, None)
+        self._save_settings(keys=keys)
+        name = freeassets.PROVIDER_NAMES[provider]
+        self.status_label.setText(f"{name} 的金鑰存好了。" if key else f"拿掉了 {name} 的金鑰。")
+        return key
 
     def _options_changed(self):
         self._save_settings(options=self.options())
@@ -271,10 +324,14 @@ class FreeAssetsDialog(QDialog):
         if not query:
             self.status_label.setText(EMPTY)
             return False
+        key = freeassets.settings_of(self.config())["keys"].get(provider, "")
+        if freeassets.NEEDS_KEY[provider] and not key:
+            name = freeassets.PROVIDER_NAMES[provider]
+            self.status_label.setText(f"{name} 要你自己的免費金鑰：按〔申請免費金鑰〕申請，貼上後按〔存金鑰〕。")
+            return False
         if not self._agreed(provider):
             self.status_label.setText("沒有搜尋：什麼都沒送出去。")
             return False
-        key = freeassets.settings_of(self.config())["keys"].get(provider, "")
         self._seq += 1
         self.page = max(1, int(page))
         self.status_label.setText(f"正在向 {freeassets.PROVIDER_NAMES[provider]} 搜尋「{query}」…")

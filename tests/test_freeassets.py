@@ -13,6 +13,9 @@
 9. 設定：整理過（不認得的來源、選項丟掉、金鑰去空白）；第一次用的說明寫明送什麼給誰、不送什麼。
 10. E-13a3c：專案用到的檔案找授權資料——全域素材庫照路徑、下載紀錄照檔名；收進專案資料夾（換了路徑、改了名）
     照內容指紋還認得；沒授權資料的不列、同一個檔只列一次；紀錄裡記了指紋。
+11. E-13a3b：Freesound（金鑰放標頭、不放網址；授權篩選照 Freesound 的寫法；30 秒內當音效）與 Pixabay（金鑰只送
+    pixabay.com；圖片、影片各自的網址）——沒金鑰不送；解析照各自的格式、授權再篩一次（Sampling+、NC 預設不列）；
+    Pixabay 授權不用附出處；隱私說明寫金鑰怎麼送。
 """
 import json
 import os
@@ -280,6 +283,89 @@ try:
     check("出處文字只有 CC BY 那個", "Glass 1" in text and "Glass 2" not in text, text)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
+
+# ----- 11 -----
+for prov in ("freesound", "pixabay"):
+    try:
+        fa.search_request(prov, "glass", fa.PROVIDER_KINDS[prov][0])
+        check(f"{prov}：沒金鑰不送", False)
+    except ValueError as exc:
+        check(f"{prov}：沒金鑰不送", "金鑰" in str(exc), str(exc))
+url, headers = fa.search_request("freesound", "glass break", "sfx", key=" k123 ")
+q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+check("Freesound：送到官方 API、金鑰放標頭不放網址", url.startswith("https://freesound.org/apiv2/search/text/?")
+      and headers.get("Authorization") == "Token k123" and "k123" not in url, url)
+check("Freesound：只送關鍵字、頁數、欄位、篩選", set(q) == {"query", "page", "page_size", "fields", "filter"}
+      and q["query"] == ["glass break"], str(q))
+check("Freesound：預設只有 CC0 與 Attribution、30 秒內", q["filter"] == [
+    'license:("Creative Commons 0" OR "Attribution") duration:[0 TO 30]'], str(q["filter"]))
+url, _h = fa.search_request("freesound", "piano", "music", options=["nc"], key="k")
+q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+check("Freesound：音樂 30 秒以上、勾 NC 才多 NonCommercial", "duration:[30 TO *]" in q["filter"][0]
+      and '"Attribution NonCommercial"' in q["filter"][0], str(q["filter"]))
+url, headers = fa.search_request("pixabay", "sunset", "image", key="p9")
+q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+check("Pixabay 圖片：只送到 pixabay.com、金鑰在網址、不帶標頭", url.startswith("https://pixabay.com/api/?")
+      and q["key"] == ["p9"] and q["image_type"] == ["photo"] and q["safesearch"] == ["true"]
+      and "Authorization" not in headers, url)
+url, _h = fa.search_request("pixabay", "sunset", "video", key="p9")
+check("Pixabay 影片：videos 網址", url.startswith("https://pixabay.com/api/videos/?"))
+for prov, kind in (("pixabay", "music"), ("freesound", "image")):
+    try:
+        fa.search_request(prov, "x", kind, key="k")
+        check(f"{prov} 沒有{kind}", False)
+    except ValueError:
+        check(f"{prov} 沒有{kind}", True)
+
+fs = {"count": 45, "results": [
+    {"id": 1, "name": "Glass smash", "username": "u1", "license": "http://creativecommons.org/licenses/by/4.0/",
+     "url": "https://freesound.org/people/u1/sounds/1/", "duration": 2.5, "tags": ["glass", "smash"],
+     "previews": {"preview-hq-mp3": "https://cdn.freesound.org/previews/0/1-hq.mp3"}},
+    {"id": 2, "name": "NC", "username": "u2", "license": "https://creativecommons.org/licenses/by-nc/4.0/",
+     "url": "https://freesound.org/s/2/", "duration": 1, "previews": {"preview-hq-mp3": "https://cdn.freesound.org/2.mp3"}},
+    {"id": 3, "name": "Sampling", "username": "u3", "license": "http://creativecommons.org/licenses/sampling+/1.0/",
+     "url": "https://freesound.org/s/3/", "duration": 1, "previews": {"preview-hq-mp3": "https://cdn.freesound.org/3.mp3"}},
+    {"id": 4, "name": "Zero", "username": "u4", "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+     "url": "https://freesound.org/s/4/", "duration": 3, "previews": {}},
+    {"id": 5, "name": "Zero2", "username": "u5", "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+     "url": "https://freesound.org/s/5/", "duration": 3, "previews": {"preview-hq-mp3": "https://cdn.freesound.org/5.mp3"}},
+]}
+res, total, pages = fa.parse_results("freesound", "sfx", fs)
+check("Freesound：NC、Sampling+、沒有試聽檔的不列", [r["id"] for r in res] == ["1", "5"], str([r["id"] for r in res]))
+r = res[0]
+check("Freesound：名稱、作者、授權版本、出處、試聽檔＝下載檔、長度、標籤", r["title"] == "Glass smash"
+      and r["author"] == "u1" and r["license"] == "by" and r["version"] == "4.0"
+      and r["page"] == "https://freesound.org/people/u1/sounds/1/" and r["download"].endswith("1-hq.mp3")
+      and r["preview"] == r["download"] and r["seconds"] == 2.5 and r["tags"] == ["glass", "smash"], str(r))
+check("Freesound：總數與頁數", total == 45 and pages == 3)
+check("Freesound：勾 NC 才列 NC", "2" in [x["id"] for x in fa.parse_results("freesound", "sfx", fs, ["nc"])[0]])
+px = {"totalHits": 21, "hits": [
+    {"id": 7, "pageURL": "https://pixabay.com/photos/7/", "tags": "sunset, sea, sky, red", "user": "pu",
+     "previewURL": "https://cdn.pixabay.com/7_150.jpg", "largeImageURL": "https://pixabay.com/get/7_1280.jpg",
+     "imageWidth": 4000, "imageHeight": 3000},
+    {"id": 8, "pageURL": "https://pixabay.com/photos/8/", "tags": "x", "largeImageURL": "http://insecure/8.jpg"}]}
+res, total, pages = fa.parse_results("pixabay", "image", px)
+check("Pixabay 圖片：不是 https 的不列", [r["id"] for r in res] == ["7"])
+r = res[0]
+check("Pixabay 圖片：標題取前三個標籤、縮圖、尺寸、授權", r["title"] == "sunset, sea, sky" and r["author"] == "pu"
+      and r["thumb"].endswith("7_150.jpg") and r["width"] == 4000 and r["license"] == "pixabay"
+      and r["preview"] == "" and r["ext"] == "jpg", str(r))
+check("Pixabay：頁數", total == 21 and pages == 2)
+pv = {"totalHits": 1, "hits": [{"id": 9, "pageURL": "https://pixabay.com/videos/9/", "tags": "ocean", "user": "vu",
+                                "duration": 12, "videos": {"large": {"url": "https://cdn.pixabay.com/9_l.mp4"},
+                                                            "medium": {"url": "https://cdn.pixabay.com/9_m.mp4",
+                                                                       "width": 1280, "height": 720,
+                                                                       "thumbnail": "https://cdn.pixabay.com/9.jpg"}}}]}
+res, _t, _p = fa.parse_results("pixabay", "video", pv)
+check("Pixabay 影片：取中等大小、縮圖、長度", len(res) == 1 and res[0]["download"].endswith("9_m.mp4")
+      and res[0]["thumb"].endswith("9.jpg") and res[0]["seconds"] == 12.0 and res[0]["media"] == "video", str(res))
+meta = fa.meta_of(res[0])
+check("Pixabay 授權：寫明、不用附出處", meta["license"] == "Pixabay 授權" and not fa.needs_credit(meta)
+      and "不用附出處" in fa.describe(res[0]))
+check("隱私說明寫金鑰怎麼送", "標頭" in fa.notice("freesound") and "freesound.org" in fa.notice("freesound")
+      and "查詢網址" in fa.notice("pixabay") and "金鑰" not in fa.notice("openverse"))
+check("申請金鑰的網頁", fa.KEY_PAGES["freesound"].startswith("https://freesound.org/")
+      and fa.KEY_PAGES["pixabay"].startswith("https://pixabay.com/"))
 
 # ----- 9 -----
 s = fa.settings_of({fa.CONFIG_KEY: {"seen": ["openverse", "youtube", 3], "options": ["nc", "xx"],
