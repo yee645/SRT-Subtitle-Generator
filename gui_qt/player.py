@@ -100,7 +100,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
-from subtitle import subbox, vfx
+from subtitle import effectdrop, subbox, vfx
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
@@ -757,6 +757,7 @@ class PlayerPanel(QWidget):
         self.timeline.trackLockRequested.connect(self.toggle_lock)
         self.timeline.trackItemDeleteRequested.connect(self.remove_track)
         self.timeline.filesDropped.connect(self.drop_files)
+        self.timeline.seam_finder = self.seam_near  # E-13c3a：效果區拖轉場時找接縫
         self.timeline.cutMarkToggled.connect(self._on_cut_toggled)
         self.timeline.cutMarkChanged.connect(self._on_cut_changed)
         self.timeline.mainSegmentTrimmed.connect(self._on_main_trimmed)
@@ -999,6 +1000,11 @@ class PlayerPanel(QWidget):
             if k and start - 1e-6 <= seconds <= end + 1e-6:
                 return k, assemble_mod.seam_key(start)
         return None
+
+    def seam_near(self, seconds, tolerance=0.0):
+        """E-13c3a：seconds（原片秒數）對到哪一個接縫（effectdrop.seam_hit；放在剪掉的那一塊或旁邊都算）。"""
+        keep = assemble_mod.usable_keep(self._preview_keep) if self._preview_keep else []
+        return effectdrop.seam_hit(keep, seconds, tolerance)
 
     def seam_kind_at(self, at):
         """這個接縫現在用哪一種（"" 是硬切）、是不是個別改過的。"""

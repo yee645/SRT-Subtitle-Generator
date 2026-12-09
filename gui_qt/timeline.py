@@ -82,6 +82,7 @@ from subtitle import clipwave
 from subtitle import cueedit
 from subtitle import cutmarks as cutmarks_mod
 from subtitle import designtokens
+from subtitle import effectdrop
 from subtitle import filmstrip as filmstrip_mod
 from subtitle import mediabin
 from subtitle import vfx
@@ -423,6 +424,7 @@ class TimelineView(QGraphicsView):
     trackLockRequested = Signal(str)              # 軌道標頭按了鎖頭（E-12j）：哪一軌
     trackToggleRequested = Signal(str)            # 軌道標頭按了眼睛／喇叭（E-12h）：哪一軌
     contextMenuRequested = Signal(object, str, str)  # 右鍵（E-12o）：螢幕座標、按在哪一列、選到什麼（"cue"／"track"／"main"／""）
+    effectDropped = Signal(str, str, float)       # E-13c3a：效果區拖進來的（種類、代號、第幾秒）
     fadeDragHint = Signal(str)                    # 拖淡入淡出把手（E-12e）：一句話寫現在幾秒（放開或放棄是 ""）
 
     def __init__(self, parent=None, heights=None, inline_notes=True):
@@ -880,15 +882,23 @@ class TimelineView(QGraphicsView):
             return []
         return [u.toLocalFile() for u in data.urls() if u.isLocalFile()]
 
+    @staticmethod
+    def _effect(event):
+        """效果區拖進來的 (種類, 代號)；不是就 None（E-13c3a）。"""
+        data = event.mimeData()
+        if not data.hasFormat(effectdrop.MIME):
+            return None
+        return effectdrop.decode(bytes(data.data(effectdrop.MIME)))
+
     def dragEnterEvent(self, event):  # noqa: N802
-        paths = self._local_files(event)
-        if self.duration > 0 and paths:
-            event.acceptProposedAction()
-            self.show_drop_preview(paths, event.position().toPoint())
-        else:
-            event.ignore()
+        self.dragMoveEvent(event)
 
     def dragMoveEvent(self, event):  # noqa: N802
+        effect = self._effect(event)
+        if self.duration > 0 and effect:
+            event.acceptProposedAction()  # 落點不對也收著：預覽寫原因，放下才不做
+            self.show_effect_preview(effect, event.position().toPoint())
+            return
         paths = self._local_files(event)
         if self.duration > 0 and paths:
             event.acceptProposedAction()
@@ -903,6 +913,12 @@ class TimelineView(QGraphicsView):
 
     def dropEvent(self, event):  # noqa: N802
         self.clear_drop_preview()
+        effect = self._effect(event)
+        if effect and self.duration > 0:
+            _row, seconds = self.drop_target(event.position().toPoint())
+            event.acceptProposedAction()
+            self.effectDropped.emit(effect[0], effect[1], seconds)
+            return
         paths = self._local_files(event)
         if self.duration <= 0 or not paths:
             event.ignore()
@@ -950,6 +966,48 @@ class TimelineView(QGraphicsView):
         self.drop_hint = mediabin.drop_hint(plan, row)
         self.dropPreviewChanged.emit(self.drop_hint)
         return row, seconds, plan
+
+    # ----- 效果區拖進來的落點預覽（E-13c3a） -----
+    SEAM_SNAP_PX = 10  # 放在接縫左右幾像素內都算放在接縫上
+
+    def effect_seam(self, seconds):
+        """seconds 對到哪一個接縫（effectdrop.seam_hit 的結果）；播放器沒給接縫（還沒剪點）回傳 None。"""
+        finder = getattr(self, "seam_finder", None)
+        return finder(seconds, self.SEAM_SNAP_PX / self.px_per_sec) if finder else None
+
+    def show_effect_preview(self, effect, view_pos):
+        """
+        拖轉場時：落在接縫上就把那一塊接縫框起來、寫「轉場改成 XX（第 k 段）」；不在接縫上在剪點列寫一句原因。
+        回傳對到的接縫（effectdrop.seam_hit）或 None。同一個落點不重畫。
+        """
+        _row, seconds = self.drop_target(view_pos)
+        hit = self.effect_seam(seconds)
+        key = ("effect", effect, hit["at"] if hit else None, None if hit else round(seconds, 1), self.px_per_sec)
+        if key == self._drop_key:
+            return hit
+        self.clear_drop_preview(notify=False)
+        self._drop_key = key
+        t = {k: QColor(v) for k, v in designtokens.TOKENS[palette_theme(self)].items()}
+        name = effectdrop.TRANSITION_NAMES[effect[1]]
+        pps = self.px_per_sec
+        if hit:
+            gap_start, gap_end = hit["gap"]
+            rect = QRectF(gap_start * pps - 2, self.row_y["thumbs"], max((gap_end - gap_start) * pps, 0.0) + 4,
+                          self.row_y["cuts"] + self.row_h["cuts"] - self.row_y["thumbs"])
+            box = QGraphicsRectItem(rect)
+            box.setPen(QPen(t["accent"], 2))
+            box.setBrush(QBrush(Qt.NoBrush))
+            box.setZValue(8)
+            self.scene_.addItem(box)
+            self.drop_items.append(box)
+            self.drop_hint = f"放開：第 {hit['index'] + 1} 段進場的接縫改用{name}（其他接縫不變）"
+            self._drop_chip("cuts", gap_end * pps, f"{name}（第 {hit['index'] + 1} 段）", t["accent"],
+                            t["accent.text"], "accept")
+        else:
+            self.drop_hint = "轉場要放在兩段之間的接縫上（剪點那一列有斜線或缺口的地方）；先要有剪點才有接縫"
+            self._drop_chip("cuts", seconds * pps, "放在接縫上", t["track.cut"], t["track.text"], "refuse")
+        self.dropPreviewChanged.emit(self.drop_hint)
+        return hit
 
     def _drop_chip(self, row, x, text, bg, fg, kind):
         font = QFont(self.font())
