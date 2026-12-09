@@ -78,14 +78,14 @@ import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QFontMetricsF, QKeySequence, QPainter, QPainterPath, QPen,
+    QBrush, QColor, QFont, QFontMetricsF, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap,
     QShortcut, QTransform,
 )
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGraphicsItem, QGraphicsRectItem, QGraphicsScene,
-    QGraphicsView,
+    QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QGraphicsItem, QGraphicsRectItem,
+    QGraphicsScene, QGraphicsView, QPlainTextEdit,
     QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
     QWidget,
 )
@@ -100,7 +100,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
-from subtitle import effectdrop, subbox, vfx
+from subtitle import effectdrop, subbox, texttrack, vfx
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
@@ -140,6 +140,7 @@ class OutlinedText(QGraphicsItem):
         self.pop_scale = 1.0     # word 模式剛出現的字的縮放（place_subtitle 依對齊點套用）
         self._runs = []          # [(QPainterPath, QColor)]
         self._box = None         # E-13b2：底條 (QColor 含透明度, 留邊像素)；None＝沒有底條
+        self.line_align = 1      # E-13f1b：多行怎麼對齊（0 靠左、1 置中、2 靠右；文字軌跟 ASS 的對齊一樣）
         self._line_rects = []    # 每一行字的範圍（底條一行一塊，跟 libass 一樣）
         self._path = QPainterPath()
         self._rect = QRectF()
@@ -205,7 +206,7 @@ class OutlinedText(QGraphicsItem):
         widest = max((metrics.horizontalAdvance(ln) for ln in lines), default=0.0)
         runs, whole, line_rects = [], QPainterPath(), []
         for i, line in enumerate(lines):
-            x = (widest - metrics.horizontalAdvance(line)) / 2
+            x = (widest - metrics.horizontalAdvance(line)) * self.line_align / 2
             baseline = metrics.ascent() + i * metrics.lineSpacing()
             line_rects.append(QRectF(x, i * metrics.lineSpacing(), metrics.horizontalAdvance(line),
                                      metrics.lineSpacing()))
@@ -351,6 +352,8 @@ class PlayerPanel(QWidget):
         self.scene.addItem(self.subtitle_item)
         # 疊加軌的預覽（第 7 項第四階段）：疊在影片上、字幕底下
         self.overlay_preview = OverlayPreview(self.scene, self)
+        self.text_items = []   # E-13f1b：文字軌的預覽（一段一個 OutlinedText，用過的留著重用）
+        self.texts_shown = []  # 此刻畫著哪幾段（給測試用）
         # E-11j1：9:16 直式框（檢視選單打開）：框外調暗、左右拖改直式短片的焦點
         self.vertical_frame = VerticalFrameItem()
         self.vertical_frame_on = False
@@ -536,7 +539,7 @@ class PlayerPanel(QWidget):
         self.last_export = None  # 上一次輸出成功的結果（給測試與提示用）
 
         # 素材軌（3.0 第 7 項第二階段）：疊加的畫面與背景音樂，照 assemble 的時間軸格式
-        self.tracks = {"overlays": [], "music": []}
+        self.tracks = {"overlays": [], "music": [], "texts": []}  # E-13f1b：文字軌也放這裡（同一套復原）
         self.tracks_off = set()  # E-12h：軌道標頭關掉的軌（預覽與輸出都不算）
         self.tracks_locked = set()  # E-12j：軌道標頭鎖住的軌（不能改）
         self.track_clipboard = None  # E-12p：複製的素材 (哪一軌, dict)；只存在程式裡，不碰系統剪貼簿
@@ -611,6 +614,37 @@ class PlayerPanel(QWidget):
             self.music_fade_spins[key] = spin
         self.music_fade_in_spin = self.music_fade_spins["fade_in"]
         self.music_fade_out_spin = self.music_fade_spins["fade_out"]
+        # E-13f1b：文字軌——〔加文字〕與選了文字時的屬性
+        self.add_text_btn = QPushButton("加文字")
+        self.add_text_btn.setToolTip("在播放頭的位置放一段文字（標題、字條、重點標註）：預設 3 秒、畫面正中間，"
+                                     "選了之後在屬性改字、位置、大小、顏色")
+        self.text_edit = QPlainTextEdit()
+        self.text_edit.setPlaceholderText("打字（可以換行；整段刪掉請按 Delete）")
+        self.text_edit.setToolTip("這段文字的內容：打完就改（Ctrl+Z 一次復原整串打字）")
+        self.text_edit.setFixedHeight(64)
+        self.text_place_combo = QComboBox()
+        for code, name, *_rest in texttrack.PLACES:
+            self.text_place_combo.addItem(name, code)
+        self.text_place_combo.addItem(CUSTOM_POSITION_LABEL, "custom")
+        self.text_place_combo.setToolTip(TEXT_PLACE_TIP)
+        self.text_size_spin = QSpinBox()
+        self.text_size_spin.setRange(int(texttrack.SIZE_RANGE[0]), int(texttrack.SIZE_RANGE[1]))
+        self.text_size_spin.setPrefix("字級 ")
+        self.text_size_spin.setSuffix("%")
+        self.text_size_spin.setToolTip("字多大：畫面高的幾 %（8% 是標題、5% 左右是字條）")
+        self.text_color_btn = QPushButton("文字顏色…")
+        self.text_bold_box = QCheckBox("粗體")
+        self.text_box_box = QCheckBox("底板")
+        self.text_box_box.setToolTip("字後面墊一塊半透明的黑底（跟字幕底條同一種畫法；開了底板不畫邊框）")
+        self.text_anim_combos = {}
+        for key, kinds, tips, label in (("anim_in", cueanim.IN_KINDS, cueanim.IN_TIPS, "入場"),
+                                        ("anim_out", cueanim.OUT_KINDS, cueanim.OUT_TIPS, "出場")):
+            combo = QComboBox()
+            for code, name in kinds.items():
+                combo.addItem(f"{label}：{name}", code)
+                combo.setItemData(combo.count() - 1, tips[code], Qt.ToolTipRole)
+            combo.setToolTip(f"這段文字的{label}動畫（跟字幕動畫同一套）")
+            self.text_anim_combos[key] = combo
         self.overlay_picture_btn = QPushButton("調畫面…")
         self.overlay_picture_btn.setToolTip("調這段素材的亮度、對比、飽和度，或轉正、翻轉（跟主片的「畫面調整…」"
                                             "同一個小視窗）")
@@ -618,7 +652,10 @@ class PlayerPanel(QWidget):
                                         self.music_fade_spins["fade_out"], self.loop_box, self.duck_box, self.music_settings_btn),
                               "overlays": (self.position_combo, self.opacity_spin, self.fade_spins["fade_in"],
                                            self.fade_spins["fade_out"], self.overlay_audio_box,
-                                           self.overlay_picture_btn)}
+                                           self.overlay_picture_btn),
+                              "texts": (self.text_edit, self.text_place_combo, self.text_size_spin,
+                                        self.text_color_btn, self.text_bold_box, self.text_box_box,
+                                        self.text_anim_combos["anim_in"], self.text_anim_combos["anim_out"])}
         self.last_assemble = None  # 上一次多軌輸出成功的結果
 
         controls = QHBoxLayout()
@@ -723,6 +760,15 @@ class PlayerPanel(QWidget):
         self.exporter.failed.connect(self._on_export_failed)
         self.add_overlay_btn.clicked.connect(lambda: self.add_track("overlays"))
         self.add_music_btn.clicked.connect(lambda: self.add_track("music"))
+        self.add_text_btn.clicked.connect(lambda: self.add_text())
+        self.text_edit.textChanged.connect(self._on_text_typed)
+        self.text_place_combo.currentIndexChanged.connect(lambda _i: self._on_text_place())
+        self.text_size_spin.valueChanged.connect(lambda v: self._set_track_props_merged("size", size=float(v)))
+        self.text_color_btn.clicked.connect(lambda: self.choose_text_color())
+        self.text_bold_box.toggled.connect(lambda on: self.set_track_props(bold=bool(on)))
+        self.text_box_box.toggled.connect(lambda on: self.set_track_props(box=bool(on)))
+        for key, combo in self.text_anim_combos.items():
+            combo.currentIndexChanged.connect(lambda _i, k=key, c=combo: self.set_track_props(**{k: c.currentData()}))
         self.remove_track_btn.clicked.connect(self.remove_selected_track)
         self.assemble_btn.clicked.connect(lambda: self.export_tracks())
         self.picture_btn.clicked.connect(lambda: self.show_picture_dialog())
@@ -791,7 +837,7 @@ class PlayerPanel(QWidget):
         self.timeline.reset("正在分析波形…", "正在抽縮圖…")
         self.loader.load(os.path.abspath(path))
         # 素材軌的位置是照上一支的片長放的，換片子就清掉
-        self.tracks = {"overlays": [], "music": []}
+        self.tracks = {"overlays": [], "music": [], "texts": []}
         self.tracks_off = set()
         self.timeline.set_tracks_off(self.tracks_off)
         self.tracks_locked = set()
@@ -1135,7 +1181,7 @@ class PlayerPanel(QWidget):
         if self.tracks != self._tracks_shadow:
             self.history.record_tracks(self._tracks_shadow, self.tracks, merge=self._merge_key)
             self._tracks_shadow = copy.deepcopy(self.tracks)
-        self.timeline.set_tracks(self.tracks["overlays"], self.tracks["music"])
+        self.timeline.set_tracks(self.tracks["overlays"], self.tracks["music"], self.tracks["texts"])
         self.timeline.set_main_effects_note(vfx.describe(self.main_effects) if self.media_path else "")  # E-13e2b
         self.refresh_overlays()
         if not self.track_exporter.busy:  # 輸出中這一行寫進度，別蓋掉
@@ -1147,8 +1193,9 @@ class PlayerPanel(QWidget):
 
     def _track_summary(self):
         overlays, music = len(self.tracks["overlays"]), len(self.tracks["music"])
+        texts = len(self.tracks["texts"])
         adjusted = self.picture_summary()
-        if not overlays and not music and not adjusted:
+        if not overlays and not music and not texts and not adjusted:
             return ""
         # 前面只寫「主片調過畫面」：這一行太長時尾巴會被截掉，要剪的事要排在前面；細節放最後
         parts = ["主片調過畫面"] if adjusted else []
@@ -1158,6 +1205,8 @@ class PlayerPanel(QWidget):
         if music:
             parts.append(f"音樂 {music} 段" + ("（靜音中，不輸出）" if "music" in self.tracks_off else "")
                          + ("（鎖住）" if "music" in self.tracks_locked else ""))
+        if texts:  # E-13f1b
+            parts.append(f"文字 {texts} 段")
         note = "　畫面在播放器上預覽（影片每秒換一格）" if overlays and self.preview_box.isChecked() else ""
         if music:
             note += "　音樂還不會跟著播"
@@ -1194,6 +1243,7 @@ class PlayerPanel(QWidget):
         self.overlay_preview.show(overlays, seconds, self.media_duration(), self._video_rect(),
                                   canvas,
                                   enabled=self.preview_box.isChecked())
+        self.refresh_texts(seconds)
         if hasattr(self, "overlay_handles"):
             self._sync_overlay_handles(seconds)
 
@@ -1202,6 +1252,7 @@ class PlayerPanel(QWidget):
         idle = not self.track_exporter.busy
         self.add_overlay_btn.setEnabled(ready and idle)
         self.add_music_btn.setEnabled(ready and idle)
+        self.add_text_btn.setEnabled(ready and idle)
         self.remove_track_btn.setEnabled(idle and self.timeline.track_selected is not None)
         self.assemble_btn.setEnabled(ready and idle and (any(self.tracks.values()) or self.main_changed()))
         self.picture_btn.setEnabled(ready and idle and not self.exporter.busy)
@@ -1219,7 +1270,10 @@ class PlayerPanel(QWidget):
             for w in widgets:
                 w.setVisible(name == kind)
                 w.setEnabled(idle)
-        self.prop_label.setText(os.path.basename(item["path"]) if item else PROP_HINT)
+        if kind == "texts":
+            self.prop_label.setText("文字：" + texttrack.describe(item))
+        else:
+            self.prop_label.setText(os.path.basename(item["path"]) if item else PROP_HINT)
         if hasattr(self, "overlay_handles"):
             self._sync_overlay_handles()
         if (kind == "overlays" and self._picture_dialog_open() and self.picture_dialog.target != "main"
@@ -1233,7 +1287,9 @@ class PlayerPanel(QWidget):
             for w in widgets:
                 w.blockSignals(True)
         try:
-            if kind == "music":
+            if kind == "texts":
+                self._fill_text_props(item)
+            elif kind == "music":
                 self.volume_spin.setValue(int(round(float(item.get("volume", 1.0)) * 100)))
                 self.loop_box.setChecked(bool(item.get("loop")))
                 self.duck_box.setChecked(bool(item.get("duck")))
@@ -1257,6 +1313,106 @@ class PlayerPanel(QWidget):
             for widgets in self._prop_widgets.values():
                 for w in widgets:
                     w.blockSignals(False)
+
+    def _fill_text_props(self, item):
+        """E-13f1b：選了文字，屬性照它填（呼叫端已經擋住訊號）。文字框只在字不一樣時重填（打字中游標不跳）。"""
+        style = texttrack.style_of(item)
+        if texttrack.clean_text(self.text_edit.toPlainText()) != item.get("text", ""):
+            self.text_edit.setPlainText(item.get("text", ""))
+        where = "custom" if item.get("pos") is not None else style["place"]
+        self.text_place_combo.setCurrentIndex(max(self.text_place_combo.findData(where), 0))
+        self.text_size_spin.setValue(int(round(style["size"])))
+        self.text_color_btn.setToolTip(f"文字的顏色（現在 {style['color']}）")
+        swatch = QPixmap(14, 14)
+        swatch.fill(QColor(style["color"]))
+        self.text_color_btn.setIcon(QIcon(swatch))
+        self.text_bold_box.setChecked(style["bold"])
+        self.text_box_box.setChecked(style["box"])
+        for key, combo in self.text_anim_combos.items():
+            combo.setCurrentIndex(max(combo.findData(style[key]), 0))
+
+    def selected_text(self):
+        """選了第幾段文字（沒選、選的不是文字回傳 -1）。"""
+        selected = self.timeline.track_selected
+        if selected and selected[0] == "texts" and 0 <= selected[1] < len(self.tracks["texts"]):
+            return selected[1]
+        return -1
+
+    def _on_text_typed(self):
+        """文字框打字：一串打字併成一筆復原；打成空的不收（整段刪掉要按 Delete）。"""
+        if self.selected_text() < 0:
+            return
+        text = texttrack.clean_text(self.text_edit.toPlainText())
+        if not text:
+            self._status("文字不能是空的：整段不要了請按 Delete", 4000)
+            return
+        self._set_track_props_merged("text", text=text)
+
+    def _on_text_place(self):
+        """位置選了預設：照它擺（拖過的位置拿掉）。「自訂位置」只是顯示，選它不改。"""
+        code = self.text_place_combo.currentData()
+        if code != "custom":
+            self.set_track_props(place=code, pos=None)
+
+    def _ask_color(self, current):
+        """問一個顏色（測試換掉這個）；取消回傳 None。"""
+        color = QColorDialog.getColor(QColor(current), self, "文字顏色")
+        return color.name().upper() if color.isValid() else None
+
+    def choose_text_color(self):
+        """〔文字顏色…〕：選了文字才問；選好就改（一筆復原）。"""
+        index = self.selected_text()
+        if index < 0:
+            return False
+        color = self._ask_color(texttrack.style_of(self.tracks["texts"][index])["color"])
+        return bool(color) and self.set_track_props(color=color)
+
+    def add_text(self, at=None, text="文字", style=None):
+        """
+        E-13f1b：在播放頭的位置（或 at 秒）加一段文字，選起來（屬性面板馬上可以改字）。style：預先帶的樣式欄位
+        （E-13f2 的文字模板用）。回傳是否加成功；還沒開影片、輸出中不加。
+        """
+        total = self.media_duration()
+        if not self.media_path or total <= 0 or self.track_exporter.busy:
+            return False
+        at = self.player.position() / 1000.0 if at is None else float(at)
+        item = dict(texttrack.new_text(at, total, text), **dict(style or {}))
+        try:
+            item = texttrack.normalize_item(item, total)
+        except texttrack.TextError as exc:
+            self._show_track_error(str(exc))
+            return False
+        self.tracks["texts"].append(item)
+        self.refresh_tracks()
+        self.timeline.select_track_item("texts", len(self.tracks["texts"]) - 1, seek=False)
+        return True
+
+    def refresh_texts(self, seconds=None):
+        """E-13f1b：播放器上畫此刻該出現的文字（擺法、大小、動畫跟燒錄同一套）；關掉「預覽畫面素材」也照畫。"""
+        if not hasattr(self, "text_items"):
+            return
+        if seconds is None:
+            seconds = self.player.position() / 1000.0
+        total = self.media_duration()
+        rect = self._video_rect()
+        shown = []
+        for index, item in enumerate(self.tracks["texts"]):
+            start, end = texttrack.span(item, total)
+            if total > 0 and start <= seconds < end:
+                shown.append(index)
+        while len(self.text_items) < len(shown):
+            extra = OutlinedText()
+            extra.setZValue(TEXT_Z)
+            self.scene.addItem(extra)
+            self.text_items.append(extra)
+        for n, widget in enumerate(self.text_items):
+            if n >= len(shown):
+                widget.setVisible(False)
+                continue
+            data = self.tracks["texts"][shown[n]]
+            place_text(widget, rect, data, seconds)
+            widget.setZValue(TEXT_Z + shown[n] * 0.001)  # 後加的疊在上面（跟燒錄的 Layer 一樣）
+        self.texts_shown = shown
 
     def _on_position_choice(self):
         """位置選單選了預設位置：照它擺。「自訂位置」只是顯示（在預覽上拖出來的），選它不改。"""
@@ -1545,7 +1701,7 @@ class PlayerPanel(QWidget):
         if kind in self.tracks_locked:
             name = timeline_mod.TRACK_NAMES[kind]
             return f"{name}軌鎖住了：先在時間軸左邊按{name}那一列的鎖頭打開"
-        if not os.path.isfile(item.get("path", "")):
+        if kind != "texts" and not os.path.isfile(item.get("path", "")):
             return f"找不到 {os.path.basename(item.get('path', ''))}"
         if not trackpaste.can_paste(self.player.position() / 1000.0, self.media_duration()):
             return "播放頭太靠近片尾，貼不下"
@@ -1663,7 +1819,8 @@ class PlayerPanel(QWidget):
         """目前的多軌時間軸（assemble 的格式）：主軌是整支原檔（播的可能是代理檔）。"""
         return assemble_mod.without_tracks({"main": [self._main_clip()],
                                             "overlays": [dict(x) for x in self.tracks["overlays"]],
-                                            "music": [dict(x) for x in self.tracks["music"]]},
+                                            "music": [dict(x) for x in self.tracks["music"]],
+                                            "texts": [dict(x) for x in self.tracks["texts"]]},
                                            self.tracks_off)  # E-12h：關掉的軌不輸出
 
     def toggle_track(self, kind):
@@ -2299,7 +2456,8 @@ class PlayerPanel(QWidget):
             **({"muted": True} if self.main_muted else {}),
             "subtitles": self._subtitle_path,
             "cues": [dict(c) for c in self.cues],
-            "tracks": copy.deepcopy(self.tracks),
+            "tracks": {kind: copy.deepcopy(self.tracks[kind]) for kind in assemble_mod.TRACK_KINDS},
+            **({"texts": copy.deepcopy(self.tracks["texts"])} if self.tracks["texts"] else {}),  # E-13f1b
             **({"tracks_off": sorted(self.tracks_off)} if self.tracks_off else {}),
             **({"tracks_locked": sorted(self.tracks_locked)} if self.tracks_locked else {}),
             "cuts": dict({"source": self.cut_combo.currentData() or "",
@@ -2332,7 +2490,7 @@ class PlayerPanel(QWidget):
             return self._normalized_project() != self._saved_project
         if not self.media_path:
             return False
-        return bool(self.tracks["overlays"] or self.tracks["music"] or self.main_changed()
+        return bool(self.tracks["overlays"] or self.tracks["music"] or self.tracks["texts"] or self.main_changed()
                     or any(self.cut_overrides.values()) or self.manual_cuts
                     or self.main_splits or self.segment_order or self.markers or self.basket)
 
@@ -2417,7 +2575,7 @@ class PlayerPanel(QWidget):
                 self._saved_cues = [dict(c) for c in load_subtitle_file(state["subtitles"])["cues"]]
             except (OSError, ValueError, RuntimeError):
                 pass
-        self.tracks = copy.deepcopy(state["tracks"])
+        self.tracks = dict(copy.deepcopy(state["tracks"]), texts=copy.deepcopy(state.get("texts") or []))
         self.set_main_adjust(state["adjust"])
         self.set_main_effects(state.get("effects") or [])
         self.set_main_volume(state.get("volume", 1.0), force=True)
@@ -3611,6 +3769,8 @@ CUSTOM_POSITION_LABEL = "自訂位置（預覽上拖）"
 POSITION_TIP = ("疊上去的畫面放在哪裡：蓋滿，或四個角落的小畫面。也可以在預覽上直接拖：按住框裡面搬位置、"
                 "拉四個角改大小（播放頭要在這段素材裡面才看得到框）")
 PROP_HINT = "（點時間軸上的素材可改屬性）"
+TEXT_PLACE_TIP = "這段文字放在畫面的哪裡（「左下字條」放人名職稱）"
+TEXT_Z = 0.8  # 文字軌的預覽：疊加（0.5）上面、字幕（1）底下，跟燒錄的順序一樣
 AUTOSAVE_MS = 60000  # 自動存檔的間隔（E-11b）
 TALK_TIP = ("一鍵剪口播：句間停頓、重講的較早那次、口頭禪（呃、嗯…）一次標成剪點，並勾「預覽剪後」——"
             "按播放就聽得到剪完的樣子。剪點不會動到原片，個別可以停用或拖邊調整，滿意了再按〔匯出〕")
@@ -3783,6 +3943,52 @@ def typed_prefix(text, shown):
             count += 1
         out.append(ch)
     return "".join(out).rstrip("\n")
+
+
+def place_text(item, rect, data, seconds):
+    """
+    E-13f1b：文字軌的一段畫在影片矩形 rect 裡燒錄時的位置（`texttrack.layout`，跟 `to_ass` 同一套）：
+    對齊點照 ASS 的數字鍵位置（左中右 × 上中下），多行照同一邊對齊；動畫照 `texttrack.frame`。
+    """
+    look = texttrack.layout(data, rect.width(), rect.height())
+    motion = texttrack.frame(data, seconds)
+    text = texttrack.clean_text(data.get("text"))
+    item.clear_segments()
+    item.line_align = (look["align"] - 1) % 3
+    font = ass_font(look["font"], look["font_px"])
+    font.setBold(look["bold"])
+    item.setFont(font)
+    if look["box"]:
+        color = QColor(look["box_color"])
+        color.setAlphaF(look["box_opacity"] / 100.0)
+        item.set_box(color, look["padding_px"])
+    else:
+        item.set_box(None)
+    item.set_look(look["color"], look["stroke_color"], look["stroke_px"])
+    item.setText(typed_prefix(text, motion["shown"]))
+    full = OutlinedText()  # 打字機打到一半：照整段的大小對齊（字不會一個一個往旁邊跑）
+    full.line_align = item.line_align
+    full.setFont(font)
+    if item.box():
+        full.set_box(*item.box())
+    full.set_look(look["color"], look["stroke_color"], look["stroke_px"])
+    full.setText(text)
+    box = full.text_rect()
+    col, align = item.line_align, look["align"]
+    ax, ay = rect.left() + look["x"], rect.top() + look["y"]
+    x = ax - box.left() - box.width() * col / 2
+    if align <= 3:
+        y = ay - box.height() - box.top()
+    elif align >= 7:
+        y = ay - box.top()
+    else:
+        y = ay - box.height() / 2 - box.top()
+    item.setPos(x + motion["dx"] * rect.width(), y + motion["dy"] * rect.height())
+    origin_y = box.bottom() if align <= 3 else (box.top() if align >= 7 else box.center().y())
+    item.setTransformOriginPoint(QPointF(box.left() + box.width() * col / 2, origin_y))
+    item.setScale(motion["scale"])
+    item.setOpacity(motion["opacity"])
+    item.setVisible(bool(item.text()))
 
 
 def place_subtitle(item, rect, style):

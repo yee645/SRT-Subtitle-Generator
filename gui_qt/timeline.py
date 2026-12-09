@@ -85,6 +85,7 @@ from subtitle import designtokens
 from subtitle import effectdrop
 from subtitle import filmstrip as filmstrip_mod
 from subtitle import mediabin
+from subtitle import texttrack
 from subtitle import vfx
 from subtitle import waveform as waveform_mod
 
@@ -103,30 +104,37 @@ ROW_Y = {
 }
 TRACK_H = 20
 ROW_Y["cuts"] = ROW_Y["cues"] + CUE_H + GAP
-ROW_Y["overlays"] = ROW_Y["cuts"] + CUT_LANE_H + GAP
+ROW_Y["texts"] = ROW_Y["cuts"] + CUT_LANE_H + GAP  # E-13f1b：文字軌；四頁籤不畫（高 0，見 HEIGHTS）
+ROW_Y["overlays"] = ROW_Y["texts"]
 ROW_Y["music"] = ROW_Y["overlays"] + TRACK_H + GAP
 TOTAL_H = ROW_Y["music"] + TRACK_H
-ROW_ORDER = ("ruler", "thumbs", "wave", "cues", "cuts", "overlays", "music")
+ROW_ORDER = ("ruler", "thumbs", "wave", "cues", "cuts", "texts", "overlays", "music")
 # 四頁籤的播放器頁用的列高（上面那幾個常數）；剪輯器版面（E-2）的時間軸佔整條下方，軌道加高到主流剪輯軟體的高度
+# 四頁籤沒有文字列（高 0＝不排、不留縫）：多一列 1280x800 的影片畫面就矮到 300px 以下（test_qt_cutedit），
+# 四頁籤也沒有〔加文字〕；文字軌在剪輯器版面（TALL_HEIGHTS）
 HEIGHTS = {"ruler": RULER_H, "thumbs": THUMB_H, "wave": WAVE_H, "cues": CUE_H, "cuts": CUT_LANE_H,
-           "overlays": TRACK_H, "music": TRACK_H}
-TALL_HEIGHTS = {"ruler": 24, "thumbs": 60, "wave": 56, "cues": 44, "cuts": 24, "overlays": 32, "music": 32}
+           "texts": 0, "overlays": TRACK_H, "music": TRACK_H}
+TALL_HEIGHTS = {"ruler": 24, "thumbs": 60, "wave": 56, "cues": 44, "cuts": 24, "texts": 28, "overlays": 32,
+                "music": 32}
+TRACK_ROWS = assemble_mod.EDIT_KINDS  # 時間軸上放素材方塊的列（E-13f1b 起多了文字）
 
 
 def row_layout(heights=None):
-    """各列的 (上緣 y, 高度, 總高)：照 ROW_ORDER 由上往下排，列與列之間留 GAP。"""
+    """各列的 (上緣 y, 高度, 總高)：照 ROW_ORDER 由上往下排，列與列之間留 GAP；高 0 的列不排（不留縫）。"""
     heights = dict(HEIGHTS if heights is None else heights)
     y, row_y = 0, {}
     for name in ROW_ORDER:
         row_y[name] = y
-        y += heights[name] + GAP
+        if heights[name] > 0:
+            y += heights[name] + GAP
     return row_y, heights, y - GAP
 
 
 # 軌道標頭（剪輯器版面）：(列, 名稱, 色票裡的軌道色)；尺規那一列不寫
 TRACK_HEADERS = (
     ("thumbs", "畫面", "track.video"), ("wave", "聲音", "track.audio"), ("cues", "字幕", "track.subtitle"),
-    ("cuts", "剪點", "track.cut"), ("overlays", "疊加", "track.overlay"), ("music", "音樂", "track.audio"),
+    ("cuts", "剪點", "track.cut"), ("texts", "文字", "track.title"), ("overlays", "疊加", "track.overlay"),
+    ("music", "音樂", "track.audio"),
 )
 HEADER_TIPS = {
     "thumbs": "畫面：影片的縮圖，點一下跳到那裡",
@@ -140,8 +148,9 @@ CUT_LANE_NOTE = "剪點列：選了上面的「剪點」之後，點一下方塊
 TRACK_NOTES = {
     "overlays": "疊加軌：按「加入畫面…」從播放頭的位置放 B-roll 或圖片，拖方塊改位置、拖左右邊修頭尾",
     "music": "音樂軌：按「加入音樂…」從播放頭的位置放配樂，拖方塊改位置、拖左右邊修頭尾",
+    "texts": "文字軌：按「加文字」從播放頭的位置放標題、字條，拖方塊改位置、拖左右邊改長度、雙擊改字",
 }
-TRACK_NAMES = {"overlays": "疊加", "music": "音樂"}
+TRACK_NAMES = {"overlays": "疊加", "music": "音樂", "texts": "文字"}
 HEADER_TIPS.update(TRACK_NOTES, cuts=CUT_LANE_NOTE)
 # E-12h：軌道標頭的開關（疊加＝眼睛隱藏、音樂＝喇叭靜音）：(開著的圖示, 關掉的圖示, 開著時的提示, 關掉時的提示)
 TRACK_TOGGLES = {
@@ -263,6 +272,7 @@ def _palette_colors(view):
         "seam": t["warning"],
         "overlays": t["track.overlay"],
         "music": t["track.audio"],
+        "texts": t["track.title"],  # E-13f1b：文字軌
         "track_text": t["track.text"],
         "lock_hatch": alpha(t["track.text"], 110),  # E-12j：鎖住的軌上的斜線
         "overlay_label_bg": alpha(t["track.overlay"], 215),  # E-12n：疊加塊鋪了縮圖時，檔名底下墊一塊（看得清楚）
@@ -416,6 +426,7 @@ class TimelineView(QGraphicsView):
     trackItemMoved = Signal(str, int, float)      # 哪一軌、第幾段、拖完的開始（秒）
     trackItemDeleteRequested = Signal(str, int)   # 選取後按 Delete
     trackItemChanged = Signal(str, int, object)   # 哪一軌、第幾段、修過頭尾的新 dict
+    textEditRequested = Signal(int)               # E-13f1b：雙擊文字軌的第幾段（改字）
     rowsChanged = Signal()                        # 換了列高（軌道標頭跟著重排）
     durationChanged = Signal(float)               # 換片子（片長 0＝沒有影片）
     zoomChanged = Signal(float)                   # 換了縮放（每秒幾像素）
@@ -487,9 +498,9 @@ class TimelineView(QGraphicsView):
         self.seam_label = ""       # 「溶接」「黑場」（寫在提示裡）
         # 拖曳剪點：(第幾段, "start"/"end"/"body", 原本的開始, 原本的結束, 按下的秒數, 按下的 x)
         self._cut_drag = None
-        self.tracks = {kind: [] for kind in assemble_mod.TRACK_KINDS}       # set_tracks 傳進來的（複本）
-        self.track_items = {kind: [] for kind in assemble_mod.TRACK_KINDS}  # 每段素材的方塊
-        self.track_rows = {kind: TrackRow(self, kind) for kind in assemble_mod.TRACK_KINDS}
+        self.tracks = {kind: [] for kind in TRACK_ROWS}       # set_tracks 傳進來的（複本）
+        self.track_items = {kind: [] for kind in TRACK_ROWS}  # 每段素材的方塊
+        self.track_rows = {kind: TrackRow(self, kind) for kind in TRACK_ROWS}
         for row in self.track_rows.values():
             self.scene_.addItem(row)
         self.track_selected = None  # (哪一軌, 第幾段)
@@ -779,10 +790,11 @@ class TimelineView(QGraphicsView):
         """每一截接縫轉場在剪點列上的矩形（給測試用）。"""
         return [item.rect() for item in self.seam_items]
 
-    def set_tracks(self, overlays, music):
-        """換一份疊加軌與音樂軌（assemble 時間軸的 overlays／music）。同一段還在就保留選取。"""
+    def set_tracks(self, overlays, music, texts=()):
+        """換一份疊加軌、音樂軌與文字軌（assemble 時間軸的 overlays／music／texts）。同一段還在就保留選取。"""
         self.tracks = {"overlays": [dict(x) for x in (overlays or [])],
-                       "music": [dict(x) for x in (music or [])]}
+                       "music": [dict(x) for x in (music or [])],
+                       "texts": [dict(x) for x in (texts or [])]}
         if self.track_selected and self.track_selected[1] >= len(self.tracks[self.track_selected[0]]):
             self.track_selected = None
         self._track_drag = self._track_trim = None
@@ -829,8 +841,8 @@ class TimelineView(QGraphicsView):
         """
         scene = self.mapToScene(int(view_pos.x()), int(view_pos.y()))
         pps = self.px_per_sec
-        for kind in assemble_mod.TRACK_KINDS:
-            if not self.row_y[kind] <= scene.y() <= self.row_y[kind] + self.row_h[kind]:
+        for kind in TRACK_ROWS:
+            if self.row_h[kind] <= 0 or not self.row_y[kind] <= scene.y() <= self.row_y[kind] + self.row_h[kind]:
                 continue
             t = scene.x() / pps
             for index in range(len(self.tracks[kind]) - 1, -1, -1):
@@ -893,7 +905,7 @@ class TimelineView(QGraphicsView):
         targets = [self.position_ms / 1000.0]
         for _i, cue in self.cues:
             targets += [float(cue["start"]), float(cue["end"])]
-        for other in assemble_mod.TRACK_KINDS:
+        for other in TRACK_ROWS:
             for k in range(len(self.tracks[other])):
                 if (other, k) != (kind, index):
                     targets += list(self.track_span(other, k))
@@ -1396,7 +1408,7 @@ class TimelineView(QGraphicsView):
         """視窗座標落在哪一列（ROW_ORDER 的名稱）；列與列的縫、列外是 ""。"""
         y = self.mapToScene(int(view_pos.x()), int(view_pos.y())).y()
         for name in ROW_ORDER:
-            if self.row_y[name] <= y <= self.row_y[name] + self.row_h[name]:
+            if self.row_h[name] > 0 and self.row_y[name] <= y <= self.row_y[name] + self.row_h[name]:
                 return name
         return ""
 
@@ -1530,6 +1542,17 @@ class TimelineView(QGraphicsView):
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802
+        """E-13f1b：雙擊文字軌上的一段＝改字（剪輯器把焦點移到屬性面板的文字框）。其他地方照舊當成按一下。"""
+        if event.button() == Qt.LeftButton and self.duration > 0:
+            hit = self.track_hit(event.position())
+            if hit is not None and hit[0] == "texts":
+                self.select_track_item("texts", hit[1], seek=False)
+                self.textEditRequested.emit(hit[1])
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):  # noqa: N802
         pos = event.position()
@@ -1819,7 +1842,7 @@ class TimelineView(QGraphicsView):
 
     def _in_track_row(self, view_pos):
         y = self.mapToScene(int(view_pos.x()), int(view_pos.y())).y()
-        return any(self.row_y[k] <= y <= self.row_y[k] + self.row_h[k] for k in assemble_mod.TRACK_KINDS)
+        return any(self.row_h[k] > 0 and self.row_y[k] <= y <= self.row_y[k] + self.row_h[k] for k in TRACK_ROWS)
 
     def _in_thumb_row(self, view_pos):
         y = self.mapToScene(int(view_pos.x()), int(view_pos.y())).y()
@@ -1946,13 +1969,17 @@ class TimelineView(QGraphicsView):
     def _build_tracks(self):
         if not hasattr(self, "track_items"):
             return  # 建構中（_relayout 比軌道先跑）
-        for kind in assemble_mod.TRACK_KINDS:
+        for kind in TRACK_ROWS:
             for item in self.track_items[kind]:
                 self.scene_.removeItem(item)
-            self.track_items[kind] = [self._make_track_item(kind, i) for i in range(len(self.tracks[kind]))]
+            # 高 0 的列（四頁籤的文字列）不畫方塊
+            self.track_items[kind] = ([self._make_track_item(kind, i) for i in range(len(self.tracks[kind]))]
+                                      if self.row_h[kind] > 0 else [])
 
     def _refresh_track(self, kind, index):
         """只重畫一段素材（拖曳中每次滑鼠移動都會呼叫）。"""
+        if self.row_h[kind] <= 0:
+            return
         self.scene_.removeItem(self.track_items[kind][index])
         self.track_items[kind][index] = self._make_track_item(kind, index)
 
@@ -2091,7 +2118,16 @@ class TimelineView(QGraphicsView):
             item.setZValue(1 + index * 0.001)  # 後加的疊在上面（跟 track_hit 一致）
         name = os.path.basename(str(data.get("path", "")))
         marks = []
-        if kind == "music":
+        if kind == "texts":  # E-13f1b：塊上寫字本身（第一行）與位置、動畫
+            name = texttrack.describe(data)
+            anim = texttrack.style_of(data)
+            if anim["anim_in"] != "none":
+                marks.append(f"入場{cueanim.IN_KINDS[anim['anim_in']]}")
+            if anim["anim_out"] != "none":
+                marks.append(f"出場{cueanim.OUT_KINDS[anim['anim_out']]}")
+            if anim["box"]:
+                marks.append("底板")
+        elif kind == "music":
             marks.append(f"音量 {int(round(float(data.get('volume', 0)) * 100))}%")
             if data.get("loop"):
                 marks.append("循環")
@@ -2120,17 +2156,19 @@ class TimelineView(QGraphicsView):
                     marks.append(f"{word} {fades[key]:.1f} 秒")
         tip = (f"{TRACK_NAMES[kind]}：{name}\n{tick_label(start, 0.1)} → {tick_label(end, 0.1)}"
                f"（{end - start:.1f} 秒）" + (f"\n{'、'.join(marks)}" if marks else "")
-               + "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除"
-               + "\n選取後拖上緣的小圓點改頭尾的淡化秒數")
+               + ("\n拖方塊改時間、拖左右邊改長度、雙擊改字；選取後按 Delete 刪除" if kind == "texts" else
+                  "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除"
+                  "\n選取後拖上緣的小圓點改頭尾的淡化秒數"))
         item.setToolTip(tip)
         thumbs = False
         if kind == "music":  # E-12k：波形畫在最底下（斜角、斜線、檔名都疊在它上面）
             self._draw_music_wave(item, rect, data, start, end)
-        else:  # E-12n：疊加塊鋪縮圖（也在最底下）
+        elif kind == "overlays":  # E-12n：疊加塊鋪縮圖（也在最底下）
             thumbs = self._draw_overlay_thumbs(item, rect, data, start, end)
-        # 頭尾的斜角：疊加（E-12d）、音樂（E-12f）都畫；鎖住的軌不畫把手（E-12j）
-        self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
-                         handles=self.track_selected == (kind, index) and kind not in self.tracks_locked)
+        # 頭尾的斜角：疊加（E-12d）、音樂（E-12f）都畫；鎖住的軌不畫把手（E-12j）；文字沒有淡入淡出（用入場出場動畫）
+        if kind != "texts":
+            self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
+                             handles=self.track_selected == (kind, index) and kind not in self.tracks_locked)
         if kind in self.tracks_locked:  # E-12j：鎖住的軌畫斜線（照 Premiere）
             hatch = QGraphicsRectItem(rect, item)
             hatch.setBrush(QBrush(self.colors["lock_hatch"], Qt.BDiagPattern))

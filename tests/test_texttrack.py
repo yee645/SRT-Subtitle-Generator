@@ -9,7 +9,7 @@
    被當成指令、超過片尾的剪掉、整段在片尾後的不寫、動畫標籤（淡入淡出、浮出用 \\move 不再寫 \\pos、彈出、打字機）。
 4. assemble：normalize 收 texts、錯誤寫是文字軌第幾段、太多段；item_span／trim_item／split_item 照 at＋duration
    （分割：入場留前段、出場留後段）；apply_cuts 跟圖片疊加一樣剪；cut_preview 有 texts 與 texts_index；
-   without_tracks 收 texts。
+   without_tracks 收 texts；複製貼上（E-13f1b）截在片尾時拿掉出場。
 5. 專案檔：存了讀回來一樣、沒有文字不寫、壞的拒開、有文字沒主片拒存。
 6. 真的輸出（有 ffmpeg 時）：用 libass 燒進畫面——時間內那塊亮起來、時間外沒有；文字先燒、字幕後燒；暫存 ASS 刪掉。
 """
@@ -162,6 +162,12 @@ check("剪後檢視：texts 與 texts_index", preview["texts"] == [(1.0, 4.0, "�
 off = assemble.without_tracks({"main": MAIN, "texts": [BASE], "overlays": []}, ["texts"])
 check("隱藏文字軌", off["texts"] == [])
 check("軌道名單先不放 texts（介面 E-13f1b 再認）", "texts" not in assemble.TRACK_KINDS and "texts" in assemble.EDIT_KINDS)
+from subtitle import trackpaste  # noqa: E402
+pasted = trackpaste.paste_item("texts", dict(BASE, anim_in="fade", anim_out="sink"), 9.0, 10)
+check("貼上（E-13f1b）：截在片尾、截斷的地方不演出場", pasted["at"] == 9.0 and pasted["duration"] == 1.0
+      and "anim_out" not in pasted and pasted["anim_in"] == "fade", pasted)
+pasted = trackpaste.paste_item("texts", dict(BASE, anim_out="sink"), 2.0, 10)
+check("貼上：放得下就整段照抄", pasted == dict(BASE, at=2.0, anim_out="sink"), pasted)
 check("all_paths 不找文字的檔案", assemble.all_paths(assemble.normalize(timeline)) == ["/tmp/a.mp4"])
 
 # ----- 5 -----

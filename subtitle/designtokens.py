@@ -31,6 +31,7 @@ TOKENS = {
         "track.audio": "#3a9a72",
         "track.overlay": "#8a67cc",
         "track.cut": "#d9534f",
+        "track.title": "#d4729a",  # E-13f1b：文字軌（標題、字條）
         "track.text": "#0b0c0f",
         "segment.highlight": "#3fae5a",
         "segment.review": "#d9a441",
@@ -59,6 +60,7 @@ TOKENS = {
         "track.audio": "#4fb08a",
         "track.overlay": "#9f80dd",
         "track.cut": "#e06a66",
+        "track.title": "#e28bb0",  # E-13f1b：文字軌（標題、字條）
         "track.text": "#0b0c0f",
         "segment.highlight": "#2e9e44",
         "segment.review": "#e6a817",
@@ -97,7 +99,7 @@ TEXT_PAIRS = (
     ("warning", "warning.bg"),
     # 時間軸方塊上的字（E-2）：字幕塊、疊加、音樂與波形同色、剪點列的方塊
     ("track.text", "track.subtitle"), ("track.text", "track.overlay"), ("track.text", "track.audio"),
-    ("track.text", "track.cut"),
+    ("track.text", "track.cut"), ("track.text", "track.title"),
 )
 MIN_CONTRAST = 4.5
 

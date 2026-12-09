@@ -97,7 +97,8 @@ MENUS = (
               None, ("關閉視窗", "@close", ""))),
     ("編輯", (("復原", "player_panel.undo_btn", "Ctrl+Z"), ("重做", "player_panel.redo_btn", "Ctrl+Shift+Z"), None,
               ("在播放頭分割", "split_tool", "Ctrl+B"), ("刪除選取", "delete_tool", "Delete"),
-              ("複製素材", "@copy_selection", "Ctrl+C"), ("貼上素材到播放頭", "@paste_at_playhead", "Ctrl+V"), None,
+              ("複製素材", "@copy_selection", "Ctrl+C"), ("貼上素材到播放頭", "@paste_at_playhead", "Ctrl+V"),
+              ("在播放頭加文字", "player_panel.add_text_btn", ""), None,
               ("標入點", "@mark:in", "I"), ("標出點", "@mark:out", "O"), ("剪掉入點到出點", "@mark:cut", "X"),
               ("恢復入點到出點", "@mark:restore", "Shift+X"), ("清掉入出點", "@mark:clear", "Alt+X"),
               ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("一鍵剪口播", "player_panel.talk_btn", ""), ("片段照時間排回", "@reset_order", ""), None,
@@ -158,7 +159,7 @@ EXPORT_NOTES = {
 
 # 屬性面板（E-3a）
 INSPECTOR_HINT = "點時間軸上的字幕或素材，這裡會換成它的屬性。"
-TRACK_TITLES = {"overlays": "疊加的畫面", "music": "音樂"}
+TRACK_TITLES = {"overlays": "疊加的畫面", "music": "音樂", "texts": "文字"}
 # 逐句清單下面那行只講位置（E-9b）；怎麼套用寫在屬性面板編輯框的提示裡，不整段攤在畫面上
 CUE_EDIT_HINT = "文字與時間在右邊的屬性裡改。"
 CUE_APPLY_TIP = "改完按 Ctrl+Enter、點別句或離開編輯框就套用，Esc 放回原本的。"
@@ -195,6 +196,8 @@ FEATURE_MAP = (
     ("載入字幕", "player_panel.subs_btn", "left:media"),
     ("加入畫面", "player_panel.add_overlay_btn", "left:media"),
     ("加入音樂", "player_panel.add_music_btn", "left:media"),
+    ("加文字（E-13f1b，新功能：文字軌——標題、字條，時間軸上拖、雙擊改字，屬性改位置大小顏色動畫）",
+     "player_panel.add_text_btn", "left:media"),
     ("音訊轉影片", "audiovis_btn", "left:media"),
     ("批次一鍵完成", "batch_btn", "left:media"),
     ("生成字幕", "player_panel.generate_btn", "left:subtitles"),
@@ -682,7 +685,7 @@ class EditorWindow(MainWindow):
         m.addWidget(self.media_bin, 1)
         m.addWidget(_title("匯入", "sectionTitle"))
         for btn, icon_name in ((p.open_btn, "film"), (p.subs_btn, "subtitles"),
-                               (p.add_overlay_btn, "image"), (p.add_music_btn, "music")):
+                               (p.add_overlay_btn, "image"), (p.add_music_btn, "music"), (p.add_text_btn, "text")):
             m.addWidget(self._iconify(btn, icon_name, role="list"))
         for btn in (p.add_overlay_btn, p.add_music_btn):
             btn.setToolTip(btn.toolTip() + TRACK_ADD_TIP)
@@ -1082,6 +1085,7 @@ class EditorWindow(MainWindow):
         p.timeline.cueSelected.connect(lambda _i: self.sync_inspector())
         p.timeline.contextMenuRequested.connect(self._show_timeline_menu)  # E-12o
         p.timeline.trackItemSelected.connect(lambda _k, _i: self.sync_inspector())
+        p.timeline.textEditRequested.connect(lambda _i: self.edit_selected_text())  # E-13f1b：雙擊文字塊
         # 拖檔案到時間軸：狀態列講會怎麼放（E-8c；時間軸上同時畫落點與標籤）
         p.timeline.dropPreviewChanged.connect(
             lambda text: self.statusBar().showMessage(text) if text else self.statusBar().clearMessage())
@@ -1092,6 +1096,18 @@ class EditorWindow(MainWindow):
         self.cue_panel.editorChanged.connect(self.sync_inspector)
         self.sync_inspector()
         return panel
+
+    def edit_selected_text(self):
+        """E-13f1b：改選取的那段文字——叫出屬性面板、游標放進文字框、整段選起來（直接打就換掉）。"""
+        p = self.player_panel
+        if p.selected_text() < 0:
+            return False
+        self.sync_inspector()
+        if hasattr(self, "inspector_action") and not self.inspector_action.isChecked():
+            self.inspector_action.setChecked(True)  # 屬性面板收起來了：打開（同〔檢視〕選單）
+        p.text_edit.setFocus(Qt.OtherFocusReason)
+        p.text_edit.selectAll()
+        return True
 
     def _apply_overlay_picture(self, adjust):
         """屬性面板的疊加畫面調整：改選取的那段疊加；拖滑桿的一連串併成一筆復原。回傳收下的調整。"""
@@ -1326,7 +1342,7 @@ class EditorWindow(MainWindow):
         p.timeline.cueSelected.connect(lambda i: self.ripple_view.select("cues", i) if i >= 0
                                        else self._ripple_unselect("cues"))
         p.timeline.trackItemSelected.connect(lambda k, i: self.ripple_view.select(k, i) if i >= 0
-                                             else self._ripple_unselect(("overlays", "music")))
+                                             else self._ripple_unselect(("overlays", "music", "texts")))
         self.timeline_stack.addWidget(self.ripple_view)
         for signal in (p.cutsChanged, p.cuesChanged, p.pictureChanged):
             signal.connect(self._sync_ripple)
@@ -1513,7 +1529,11 @@ class EditorWindow(MainWindow):
                 + "\tCtrl+V", self.paste_at_playhead, not error)
         if row not in timeline_mod.TRACK_NAMES:
             self._add_seam_menu(menu)
-        if row in timeline_mod.TRACK_NAMES:
+        if row == "texts":  # E-13f1b：文字那一列（沒有鎖頭、眼睛）
+            if not menu.isEmpty():
+                menu.addSeparator()
+            add("text", "在播放頭加文字", p.add_text, p.add_text_btn.isEnabled())
+        if row in timeline_mod.TRACK_TOGGLES:
             if not menu.isEmpty():
                 menu.addSeparator()
             name = timeline_mod.TRACK_NAMES[row]

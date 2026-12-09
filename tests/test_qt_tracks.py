@@ -434,8 +434,8 @@ else:
     # 換片子：素材軌清掉
     panel.open_video(silent)
     check("換片子：素材軌清掉、那一行清空、時間軸沒有方塊",
-          panel.tracks == {"overlays": [], "music": []} and panel.track_label.text() == ""
-          and tv.track_rects("overlays") == [] and tv.track_rects("music") == [])
+          panel.tracks == {"overlays": [], "music": [], "texts": []} and panel.track_label.text() == ""
+          and tv.track_rects("overlays") == [] and tv.track_rects("music") == [] and tv.track_rects("texts") == [])
     wait_until(lambda: panel.player.duration() > 0, 20000)
     panel.shutdown()
     win.close()

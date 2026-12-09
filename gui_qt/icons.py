@@ -78,6 +78,7 @@ PATHS = {
     # E-12p：素材複製貼上（兩張疊著的紙、夾板）
     "copy": '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
     "paste": '<rect x="5" y="5" width="14" height="15.5" rx="2"/><path d="M9 5V3.5h6V5M9 3.5h6v3H9z"/><path d="M8.5 11h7M8.5 14.5h5"/>',
+    "text": '<path d="M5.5 7V4.5h13V7"/><path d="M12 4.5v15"/><path d="M9 19.5h6"/>',  # E-13f1b：文字軌
 }
 
 
