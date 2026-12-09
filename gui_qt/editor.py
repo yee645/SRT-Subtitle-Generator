@@ -87,7 +87,8 @@ KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",)
 # 或 "@方法名稱"。快捷鍵只寫在選單上給人看，真正的按鍵在 _install_shortcuts（同一組鍵註冊兩次 Qt 會兩個都不觸發）。
 MENUS = (
     ("檔案", (("開啟影片…", "player_panel.open_btn", ""), ("載入字幕…", "player_panel.subs_btn", ""),
-              ("匯入素材…", "media_bin.import_btn", ""), ("找免費素材…", "media_bin.free_btn", ""), None,
+              ("匯入素材…", "media_bin.import_btn", ""), ("找免費素材…", "media_bin.free_btn", ""),
+              ("遊戲錄影…", "@open_game_clip", ""), None,
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
               ("把素材收進專案資料夾…", "@collect_assets", ""),
               ("專案模板…", "@open_project_templates", ""),
@@ -290,6 +291,8 @@ FEATURE_MAP = (
      "player_panel.save_project_btn", "top"),
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
      "player_panel.save_project_btn", "top"),
+    ("遊戲錄影（E-15a 新增：檔案選單；背景一直錄最近幾十秒，玩遊戲時按熱鍵（預設 Ctrl+Alt+F10）存剛剛那段成 mp4，"
+     "放進全域素材庫的「遊戲精彩」；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
@@ -479,6 +482,8 @@ class EditorWindow(MainWindow):
     """主流剪輯軟體排版的主視窗（E 系列）。"""
 
     LAYOUT = editorguide.EDITOR
+    gameClipAdded = Signal(dict)  # E-15a2：遊戲片段放進全域素材庫了（那一筆）
+    game_clip_dialog = None
 
     def __init__(self, config_data=None, persist=None):
         super().__init__(config_data, persist)
@@ -1829,6 +1834,32 @@ class EditorWindow(MainWindow):
         self.config_data[aiassist.CONFIG_KEY] = section
         self.media_bin.refresh_ai()  # E-14b1：〔AI 找〕跟著設定出現或藏起來
         self.statusBar().showMessage(aiassist.status_text(section), 8000)
+
+    # ---- 遊戲錄影（E-15a2）----
+    def open_game_clip(self):
+        """檔案 →〔遊戲錄影…〕。不擋住剪輯器；關掉對話框錄影照跑，再開是同一個。回傳對話框。"""
+        from gui_qt import game_clip  # noqa: PLC0415 — 用到才載入
+        if self.game_clip_dialog is None:
+            self.game_clip_dialog = game_clip.GameClipDialog(self.config_data, self)
+            self.game_clip_dialog.clipSaved.connect(self._on_game_clip_saved)
+            self.game_clip_dialog.load_mics()
+        self.game_clip_dialog.show()
+        self.game_clip_dialog.raise_()
+        self.game_clip_dialog.activateWindow()
+        return self.game_clip_dialog
+
+    def _on_game_clip_saved(self, path):
+        """片段存好了：複製進全域素材庫的「遊戲精彩」，暫存的那份刪掉，狀態列講。"""
+        item, why = self.media_bin.add_game_clip(path)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        if item is None:
+            self.statusBar().showMessage(f"遊戲片段沒放進素材庫：{why}", 10000)
+            return
+        self.statusBar().showMessage(f"存好了：{item['name']}（全域素材庫「遊戲精彩」）", 10000)
+        self.gameClipAdded.emit(dict(item))
 
     # ---- 專案模板（E-13h1）----
     def _exec_templates_dialog(self, dlg):

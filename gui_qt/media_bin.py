@@ -551,6 +551,24 @@ class MediaBin(QWidget):
             self.changed.emit()
         return added, skipped
 
+    def add_game_clip(self, path):
+        """E-15a2：遊戲片段複製進全域素材庫、分類「遊戲精彩」。回傳 (那一筆或 None, 沒放進去的原因)。"""
+        from subtitle import gameclip  # noqa: PLC0415
+        self._load_library()
+        today = datetime.date.today().isoformat()
+        self.library, item, why = gameclip.add_to_library(self.library_root, self.library, path, today,
+                                                         info_of=probe_info)
+        if item is None:
+            return None, why
+        self._save_library()
+        full = assetlib.path_of(self.library_root, item)
+        self.info[full] = {"thumb": "", "seconds": item.get("seconds")}
+        self._probe.start({"path": full, "kind": item["kind"]})
+        self._fill_categories()
+        self._refresh()
+        self.changed.emit()
+        return item, ""
+
     def note_used(self, paths):
         """
         全域素材用上了（放上時間軸、接到主片）：記進這個專案的素材庫（存專案時一起記）並更新「最後使用」。
