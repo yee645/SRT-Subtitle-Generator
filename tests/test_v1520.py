@@ -490,6 +490,11 @@ if old_app_src is not None:
         # 剪輯器 E-13e1：畫面特效（黑白、懷舊、冷暖色、高對比、模糊、暈影、銳利）——清單的檢查與整理、ffmpeg 濾鏡鏈；
         # 零 GUI 依賴、不 import config（全新檔案）。assemble 每段素材照它加濾鏡、project 存主片的特效。test_vfx.py 真的用 ffmpeg 輸出量畫面。
         "subtitle/vfx.py",
+        # 剪輯器 E-13a3a：線上免費素材——授權代號與篩選（預設只列 CC0、公眾領域、CC BY）、組官方 API 的查詢
+        # （只送關鍵字與篩選）、整理回應（再篩一次授權）、安全下載（只收 https、限大小、先寫暫存檔）、收進全域
+        # 素材庫（沿用 assetlib.import_files）、出處文字；零 GUI 依賴、不 import config（全新檔案，連線由外面傳
+        # fetch 進來）。視窗在 gui_qt/free_assets.py，test_freeassets.py 驗規則。
+        "subtitle/freeassets.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

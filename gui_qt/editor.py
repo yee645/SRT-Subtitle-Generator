@@ -83,7 +83,7 @@ KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",)
 # 或 "@方法名稱"。快捷鍵只寫在選單上給人看，真正的按鍵在 _install_shortcuts（同一組鍵註冊兩次 Qt 會兩個都不觸發）。
 MENUS = (
     ("檔案", (("開啟影片…", "player_panel.open_btn", ""), ("載入字幕…", "player_panel.subs_btn", ""),
-              ("匯入素材…", "media_bin.import_btn", ""), None,
+              ("匯入素材…", "media_bin.import_btn", ""), ("找免費素材…", "media_bin.free_btn", ""), None,
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
               ("把素材收進專案資料夾…", "@collect_assets", ""),
               ("AI 助手設定…", "@open_ai_settings", ""),
@@ -181,6 +181,8 @@ FEATURE_MAP = (
     ("內建素材（E-13a2，新功能：素材庫上面〔內建〕＝程式自己產生的純色底、漸層底、3-2-1 倒數、箭頭與框等圖形）",
      "media_bin.builtin_btn", "left:media"),
     ("素材搜尋與分類（E-13a1a，新功能：專案找檔名、全域找名稱與標籤；分類下拉）", "media_bin.search_box", "left:media"),
+    ("找免費素材（E-13a3a，新功能：Openverse 官方 API，預設只列 CC0、公眾領域、CC BY；下載到全域或這個專案；"
+     "只限本機時停用）", "media_bin.free_btn", "left:media"),
     ("開啟影片", "player_panel.open_btn", "left:media"),
     ("載入字幕", "player_panel.subs_btn", "left:media"),
     ("加入畫面", "player_panel.add_overlay_btn", "left:media"),
@@ -2361,6 +2363,7 @@ class EditorWindow(MainWindow):
         self.config_data[netpolicy.CONFIG_KEY] = data
         self._sync_privacy_actions()
         self.media_bin.refresh_ai()  # 只限本機開著時雲端 AI 不能用
+        self.media_bin._update_buttons()  # E-13a3a：〔找免費素材…〕跟著只限本機停用
         self.statusBar().showMessage(netpolicy.status_text(self.config_data))
         return data
 

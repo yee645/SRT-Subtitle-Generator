@@ -6,7 +6,8 @@ Joyce：公司內部影片不能上雲，現在翻譯只能送 OpenAI、查新�
 
 - 設定存在 "qt_privacy"：{"local_only": bool（預設關）, "update_check": bool（預設開）}。只有 Qt 版看它
   （一般版 Tk 不管，所以名字帶 qt_，說明也照實寫）。
-- 會連外的功能（FEATURES）：查新版、翻譯字幕、即時查譯、OpenAI 轉寫、下載安裝 ffmpeg／OCR 語言包。
+- 會連外的功能（FEATURES）：查新版、翻譯字幕、即時查譯、OpenAI 轉寫、下載安裝 ffmpeg／OCR 語言包、
+  線上免費素材（E-13a3）。
 - `blocked_reason(feature, config)`：不能用就回傳一句白話原因（寫在那個視窗上），能用回傳空字串。
   只限本機開著時全部擋；查新版另外看自己的開關。不認得的功能名稱一律擋（寧可漏翻、不可誤送）。
 
@@ -23,6 +24,7 @@ FEATURES = (
     ("lookup", "即時查譯", "選取的文字送到 OpenAI"),
     ("transcribe_api", "OpenAI 轉寫", "影片的聲音送到 OpenAI"),
     ("download", "下載安裝", "從網路下載 ffmpeg 或 OCR 語言包"),
+    ("freeassets", "線上免費素材", "搜尋的關鍵字送到 Openverse 等素材網站，下載選的素材"),  # E-13a3
 )
 _LABEL = {key: label for key, label, _s in FEATURES}
 
