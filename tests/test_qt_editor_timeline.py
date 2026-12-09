@@ -112,7 +112,8 @@ else:
     check("列上不寫說明", t.inline_notes is False)
     check("時間軸高度跟著列高", t.height() >= t.total_h, f"{t.height()} / {t.total_h}")
     names = [n for n, _label, _c in tl.TRACK_HEADERS]
-    check("軌道標頭列出六軌", names == ["thumbs", "wave", "cues", "cuts", "overlays", "music"], str(names))
+    check("軌道標頭列出七軌（E-13f1b 多了文字，排在疊加上面）",
+          names == ["thumbs", "wave", "cues", "cuts", "texts", "overlays", "music"], str(names))
     misaligned = [n for n in names if (header.row_rect(n).top(), header.row_rect(n).height())
                   != (t.row_y[n], t.row_h[n])]
     check("標頭每一列跟時間軸的列同高同位置", not misaligned, str(misaligned))
