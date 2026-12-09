@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt import ai_dialog, icons, project_templates, theme
+from gui_qt.effects_panel import EffectsPanel
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
 from gui_qt.cut_strip import CutStrip
@@ -48,7 +49,7 @@ from subtitle import cueanim
 from subtitle import assetlib as assetlib_mod
 from subtitle import collect as collect_mod
 from subtitle import aiassist, designtokens, editorguide, freeassets, netpolicy, plainterms
-from subtitle import projtemplates
+from subtitle import effectdrop, projtemplates
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -61,7 +62,7 @@ EDITOR_SIZE = (1440, 900)
 EDITOR_MIN = (1100, 700)
 LEFT_WIDTH = 400
 # 左側面板各區想要的寬度：審片助手、健檢原本是整頁寬，切過去時把左側面板拉寬（從預覽借），切回來還原
-SECTION_WIDTH = {"media": 340, "subtitles": 420, "smart": 660, "health": 660}
+SECTION_WIDTH = {"media": 340, "subtitles": 420, "effects": 340, "smart": 660, "health": 660}
 INSPECTOR_WIDTH = 300
 INSPECTOR_FIRST_WIDTH = 240  # 剛打開時屬性面板的寬（E-1 起實際一直是這個寬；E-12a 寫明，預覽才夠寬）
 RAIL_WIDTH = 64
@@ -105,7 +106,7 @@ MENUS = (
               ("入點到出點加進切片籃", "@add_to_basket", "B"), ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
               ("尋找取代", "@_find", "Ctrl+F"))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
-              ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
+              ("效果", "@show_section:effects", ""), ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
               ("拉近", "player_panel.zoom_in_btn", "Ctrl+="), ("拉遠", "player_panel.zoom_out_btn", "Ctrl+-"),
               ("整支", "player_panel.fit_btn", "Shift+Z"), None,
               ("切換深淺色", "theme_tool", ""), None,
@@ -136,6 +137,7 @@ TIMELINE_EMPTY_TEXT = "開啟影片後，縮圖、波形與字幕會排在這裡
 RAIL = (
     ("media", "media", "媒體", "開啟影片與字幕、加入畫面與音樂、音訊轉影片、批次處理"),
     ("subtitles", "subtitles", "字幕", "生成字幕、逐句校對、尋找取代、翻譯、字幕樣式"),
+    ("effects", "effects", "效果", "轉場：拖到時間軸上兩段之間的接縫，只改那一個接縫"),
     ("smart", "smart", "智慧剪輯", "審片助手：分析、段落清單、粗剪、精彩合輯、章節、封面候選、直式短片"),
     ("health", "health", "健檢", "上架前的 18 項檢查與一鍵修復、發佈文字、封面圖"),
 )
@@ -269,6 +271,9 @@ FEATURE_MAP = (
      "player_panel.timeline", "timeline"),
     ("時間軸右鍵選單（E-12o 新增：分割、刪除、這一列的鎖定與隱藏／靜音，接工具列與軌道標頭現有的動作）",
      "player_panel.timeline", "timeline"),
+    ("效果區（E-13c3a 新增：左側圖示列「效果」；轉場清單拖到時間軸兩段之間的接縫＝只改那一個接縫，"
+     "或〔套到播放頭這一段〕〔整支都用這個〕；同時間軸右鍵〔這一段怎麼接進來〕與屬性面板接縫那一列）",
+     "effects_panel", "left:effects"),
     ("AI 找素材（E-14b1 新增：素材庫搜尋框旁〔AI 找〕；開了 AI 助手才出現，只送那句話，在本機照標籤與名稱排序）",
      "media_bin.ai_btn", "left:media"),
     ("專案模板（E-13h1 新增：檔案選單；直式短片、口播、教學、Vlog、電影感一鍵套好字幕外觀、底條、字幕動畫、轉場、"
@@ -703,6 +708,23 @@ class EditorWindow(MainWindow):
         self.cue_panel.title.hide()  # 「逐句校對」那行標題：上面已經有「字幕」
         s.addWidget(self.cue_panel, 1)
         self._add_page("subtitles", subs)
+
+        # 效果（E-13c3a）：轉場清單，拖到時間軸的接縫上
+        fx_page = QWidget()
+        f = QVBoxLayout(fx_page)
+        f.setContentsMargins(12, 12, 12, 12)
+        f.setSpacing(6)
+        f.addWidget(_title("效果"))
+        f.addWidget(_title("轉場", "sectionTitle"))
+        self.effects_panel = EffectsPanel()
+        self.effects_panel.applyHere.connect(self.apply_transition_here)
+        self.effects_panel.applyAll.connect(self.apply_transition_all)
+        f.addWidget(self.effects_panel, 1)
+        self._add_page("effects", fx_page)
+        p.timeline.effectDropped.connect(self._on_effect_dropped)
+        p.player.positionChanged.connect(lambda _ms: self._sync_effects_panel())
+        p.timeline.durationChanged.connect(lambda _d: self._sync_effects_panel())
+        self._sync_effects_panel()
 
         # 智慧剪輯、健檢：原本整頁寬，放進可以捲的區塊
         # 智慧剪輯：原本整頁寬（偵測設定一列五組數字框、輸出分頁一列四到六顆按鈕，最小 1113px），左側面板放不下——
@@ -1551,6 +1573,45 @@ class EditorWindow(MainWindow):
             text = f"這個接縫改用{assemble_mod.TRANSITIONS[kind][0] if kind else '硬切'}（其他接縫不變）"
         self.statusBar().showMessage(text, 5000)
 
+    # ---- 左側「效果」區（E-13c3a）----
+    def _sync_effects_panel(self):
+        """效果區按鈕能不能按：沒開影片整區不能用；播放頭不在接縫後的片段裡不能〔套到播放頭這一段〕。"""
+        p = self.player_panel
+        here = bool(p.media_path) and p.seam_at(p.player.position() / 1000.0) is not None
+        self.effects_panel.set_state(bool(p.media_path), here)
+        return here
+
+    def apply_transition_here(self, code):
+        """〔套到播放頭這一段〕：播放頭那一段進場的接縫改用 code。回傳有沒有改。"""
+        p = self.player_panel
+        found = p.seam_at(p.player.position() / 1000.0)
+        if found is None:
+            self.statusBar().showMessage("播放頭要停在第二段以後（剪點之後）才有接縫可以改", 5000)
+            return False
+        self.set_seam_here(found[1], code)
+        return True
+
+    def apply_transition_all(self, code):
+        """〔整支都用這個〕：同屬性面板接縫那一列（個別改過的接縫照留）。回傳有沒有改。"""
+        p = self.player_panel
+        if not p.set_seam_type(code):
+            return False
+        p._on_seam_changed()
+        self.statusBar().showMessage(f"整支的接縫都用{effectdrop.TRANSITION_NAMES[code]}（個別改過的接縫照留）", 5000)
+        return True
+
+    def _on_effect_dropped(self, kind, code, seconds):
+        """時間軸收到效果區拖來的東西。回傳有沒有套上。"""
+        if kind != "transition":
+            return False
+        hit = self.player_panel.seam_near(seconds, self.player_panel.timeline.SEAM_SNAP_PX
+                                          / self.player_panel.timeline.px_per_sec)
+        if hit is None:
+            self.statusBar().showMessage("轉場要放在兩段之間的接縫上；先要有剪點才有接縫", 5000)
+            return False
+        self.set_seam_here(hit["at"], code)
+        return True
+
     def _show_timeline_menu(self, global_pos, row, picked):
         """時間軸按了右鍵：照按的地方跳選單（選取已經在時間軸那邊換好）。回傳跳出的選單（測試用）。"""
         self._update_timeline_tools()
@@ -1986,7 +2047,7 @@ class EditorWindow(MainWindow):
 
     # ----- 動作 -----
     def show_section(self, key):
-        """左邊圖示列切到某一區（media／subtitles／smart／health）。"""
+        """左邊圖示列切到某一區（media／subtitles／effects／smart／health）。"""
         self.rail_buttons[key].setChecked(True)
         self.left_stack.setCurrentWidget(self.left_pages[key])
         sizes = self.hsplit.sizes()

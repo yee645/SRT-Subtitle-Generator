@@ -500,6 +500,10 @@ if old_app_src is not None:
         # 比對、存成自己的；零 GUI 依賴、不 import config（全新檔案）。視窗在 gui_qt/project_templates.py，
         # test_projtemplates.py 驗規則。
         "subtitle/projtemplates.py",
+        # 剪輯器 E-13c3a：左側「效果」區——轉場清單（硬切＋assemble 的八種）、拖曳資料的編解碼（自己的 MIME，
+        # 認不得的一律不收）、放下的那一秒對到哪一個接縫；零 GUI 依賴、不 import config（全新檔案）。
+        # 清單在 gui_qt/effects_panel.py，test_effectdrop.py 驗規則。
+        "subtitle/effectdrop.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
