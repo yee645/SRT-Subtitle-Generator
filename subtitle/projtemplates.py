@@ -159,9 +159,7 @@ def apply(template, style=None, seam=None, effects=None) -> dict:
     t = normalize(template)
     current = exporter.clean_style(dict(style or {}))
     merged = {k: v for k, v in current.items() if k not in BOX_KEYS + ANIM_KEYS}
-    merged.update(t["look"])
-    for key in styletemplates.KEEP:
-        merged[key] = current[key]
+    merged.update(t["look"])  # look 本來就不含使用者自己的內容（KEEP），那幾項照留
     new_seam = dict(t["seam"])
     if isinstance(seam, Mapping) and seam.get("seams"):
         new_seam["seams"] = copy.deepcopy(list(seam["seams"]))

@@ -38,6 +38,7 @@ class ProjectTemplatesDialog(QDialog):
         intro.setProperty("secondary", True)
         self.list = QListWidget()
         self.list.setMinimumWidth(180)
+        self.list.setSpacing(3)  # 一列一列分開一點，比較好點
         self.list.currentItemChanged.connect(lambda *_a: self._show_detail())
         self.list.itemDoubleClicked.connect(lambda *_a: self.apply_selected())
         self.title = QLabel()
