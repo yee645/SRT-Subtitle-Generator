@@ -508,6 +508,10 @@ if old_app_src is not None:
         # cueanim、底板沿用 subbox）、燒錄濾鏡（同 burner.burn_filter）；零 GUI 依賴、不 import config（全新檔案）。
         # assemble 認得 texts 軌、project 選填 texts；test_texttrack.py 驗規則並真的用 libass 燒一次。
         "subtitle/texttrack.py",
+        # 剪輯器 E-13f2：文字模板——內建六個（標題卡、下方字條、章節標題、重點標註、片尾感謝、字卡）與自己存的：
+        # 放一段、套用到選取的文字、比對「目前」、存成自己的（設定 qt_text_templates）；樣式沿用 texttrack 的檢查；
+        # 零 GUI 依賴、不 import config（全新檔案）。介面在 gui_qt/text_templates.py，test_texttemplates.py 驗規則。
+        "subtitle/texttemplates.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

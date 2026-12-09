@@ -1029,6 +1029,8 @@ class TimelineView(QGraphicsView):
         """
         if effect[0] == "vfx":
             return self.show_vfx_preview(effect[1], view_pos)
+        if effect[0] == "text":
+            return self.show_text_preview(effect[1], view_pos)
         _row, seconds = self.drop_target(view_pos)
         hit = self.effect_seam(seconds)
         key = ("effect", effect, hit["at"] if hit else None, None if hit else round(seconds, 1), self.px_per_sec)
@@ -1057,6 +1059,35 @@ class TimelineView(QGraphicsView):
             self._drop_chip("cuts", seconds * pps, "放在接縫上", t["track.cut"], t["track.text"], "refuse")
         self.dropPreviewChanged.emit(self.drop_hint)
         return hit
+
+    def show_text_preview(self, code, view_pos):
+        """
+        E-13f2：拖文字模板時，落在文字列上就在那一秒畫一條線、寫「放一段文字」；其他列寫原因（文字列高 0 的四頁籤
+        一律不收）。回傳開始的秒數（effectdrop.text_target）或 None。
+        """
+        row, seconds = self.drop_target(view_pos)
+        at = effectdrop.text_target(row, seconds, self.duration) if self.row_h["texts"] > 0 else None
+        key = ("text", code, at, None if at is not None else (row, round(seconds, 1)), self.px_per_sec)
+        if key == self._drop_key:
+            return at
+        self.clear_drop_preview(notify=False)
+        self._drop_key = key
+        t = {k: QColor(v) for k, v in designtokens.TOKENS[palette_theme(self)].items()}
+        pps = self.px_per_sec
+        if at is not None:
+            line = QGraphicsLineItem(at * pps, self.row_y["texts"], at * pps, self.row_y["texts"] + self.row_h["texts"])
+            line.setPen(QPen(t["accent"], 2))
+            line.setZValue(8)
+            self.scene_.addItem(line)
+            self.drop_items.append(line)
+            self.drop_hint = f"放開：從 {tick_label(at, 0.1)} 放一段文字（放好在右邊的屬性改字）"
+            self._drop_chip("texts", at * pps, "放一段文字", t["accent"], t["accent.text"], "accept")
+        else:
+            self.drop_hint = "文字模板要放在時間軸的「文字」那一列"
+            chip_row = "texts" if self.row_h["texts"] > 0 else "cuts"
+            self._drop_chip(chip_row, seconds * pps, "放在文字列", t["track.cut"], t["track.text"], "refuse")
+        self.dropPreviewChanged.emit(self.drop_hint)
+        return at
 
     def show_vfx_preview(self, code, view_pos):
         """

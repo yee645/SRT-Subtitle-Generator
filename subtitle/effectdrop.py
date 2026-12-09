@@ -12,6 +12,7 @@
 - `VFX_ITEMS`：清單上的畫面特效（`vfx.KINDS` 十種），名稱與說明照現有的。
 - `vfx_target(row, seconds, overlays, duration)`：特效放下的地方對到誰——畫面軌＝主片、疊加軌＝那一秒的那一段
   （重疊時後加的在上面，跟時間軸一樣）、其他列不收。
+- E-13f2：種類 "text"（文字模板，代號是內建的或自己的 `user:N`）：拖到時間軸的文字列＝在那一秒放一段；`text_target`。
 - `seam_hit(keep, seconds, tolerance)`：放下的那一秒對到哪一個接縫。時間軸照原片時間畫，接縫是「前一段的結尾」
   到「下一段的開頭」中間被剪掉的那一塊；放在那一塊上、或離它不到 tolerance 秒都算，好幾個都近取最近的。
 
@@ -19,10 +20,13 @@
 """
 from __future__ import annotations
 
-from subtitle import assemble, vfx
+import re
+
+from subtitle import assemble, texttemplates, vfx
 
 MIME = "application/x-srt-subtitle-generator-effect"
-KINDS = ("transition", "vfx")
+KINDS = ("transition", "vfx", "text")
+_USER_TEXT = re.compile(r"^" + re.escape(texttemplates.USER_PREFIX) + r"[0-9]{1,3}$")
 CUT = ""  # 硬切（直接接上）的代號，跟 project 的接縫種類一樣
 
 TRANSITION_ITEMS = (
@@ -53,7 +57,22 @@ def decode(data):
         return kind, code
     if kind == "vfx" and code in vfx.KINDS:
         return kind, code
+    if kind == "text" and (code in texttemplates.BUILTIN_CODES or _USER_TEXT.match(code)):
+        return kind, code
     return None
+
+
+def text_target(row, seconds, duration=0.0):
+    """E-13f2：文字模板放在 row 的 seconds 秒——文字列上回傳開始的秒數（夾在片內），其他列 None。"""
+    if row != "texts":
+        return None
+    try:
+        t = float(seconds)
+    except (TypeError, ValueError):
+        return None
+    if t != t or float(duration) <= assemble.MIN_CLIP:
+        return None
+    return assemble.clamp_at(t, duration)
 
 
 def vfx_target(row, seconds, overlays=(), duration=0.0):
