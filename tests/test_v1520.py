@@ -504,6 +504,10 @@ if old_app_src is not None:
         # 認不得的一律不收）、放下的那一秒對到哪一個接縫；零 GUI 依賴、不 import config（全新檔案）。
         # 清單在 gui_qt/effects_panel.py，test_effectdrop.py 驗規則。
         "subtitle/effectdrop.py",
+        # 剪輯器 E-13f1a：文字軌——一段文字的資料檢查、位置預設、寫成 ASS（每段一個樣式、\pos 定位、動畫沿用
+        # cueanim、底板沿用 subbox）、燒錄濾鏡（同 burner.burn_filter）；零 GUI 依賴、不 import config（全新檔案）。
+        # assemble 認得 texts 軌、project 選填 texts；test_texttrack.py 驗規則並真的用 libass 燒一次。
+        "subtitle/texttrack.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

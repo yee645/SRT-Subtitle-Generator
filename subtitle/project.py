@@ -23,6 +23,8 @@
 * `markers`：審片標記（E-10c，`[{"t": 秒, "note": 備註}, …]`）。同 `bin`：選填、不升版本；沒有標記就不寫。
 * `basket`：切片籃（E-11e1，`[{"start": 秒, "end": 秒, "name": 名字}, …]`，`subtitle/clipbasket.py`）。
   同 `markers`：選填、不升版本；切片籃空的就不寫。
+* `texts`：文字軌（E-13f1a，標題卡、下方字條…，`subtitle/texttrack.py` 的格式；沒有檔案路徑）。同 `markers`：
+  選填、不升版本；沒有文字就不寫。不放進 `tracks`：舊一點的程式看到 `tracks` 裡不認得的軌會整個拒開。
 
 **路徑**：每個檔案記兩種——相對於專案檔的位置（整個資料夾搬走、換電腦還開得起來）與絕對路徑。
 讀的時候先找相對的、再找絕對的；兩個都找不到的不算錯，列在 `missing` 讓介面說清楚（使用者可能
@@ -139,6 +141,20 @@ def _tracks(tracks, media):
     except assemble.AssembleError as exc:
         raise ProjectError(f"素材軌不合理：{exc}") from None
     return out
+
+
+def _texts(texts):
+    """文字軌（E-13f1a）：照輸出同一套規則（`assemble.normalize`）檢查，主軌放一段夠長的假片。"""
+    if not isinstance(texts, list):
+        raise ProjectError("文字軌要是清單")
+    for i, item in enumerate(texts, 1):
+        if not isinstance(item, dict):
+            raise ProjectError(f"文字軌第 {i} 段要是 dict")
+    plain = [_plain(item, f"文字軌第 {i} 段") for i, item in enumerate(texts, 1)]
+    try:
+        return assemble.normalize({"main": [{"path": "主片", "out": 10.0 ** 6}], "texts": plain})["texts"]
+    except assemble.AssembleError as exc:
+        raise ProjectError(f"文字軌不合理：{exc}") from None
 
 
 def _cuts(cuts):
@@ -301,7 +317,8 @@ def _bin(paths):
 # E-12h 關掉的軌（都開著不寫）
 OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off", "tracks_locked",  # E-12j 鎖住的軌（都沒鎖不寫）
                  "muted",  # E-12l 主片靜音（沒靜音不寫）
-                 "effects"}  # E-13e1 主片的畫面特效（沒有不寫）
+                 "effects",  # E-13e1 主片的畫面特效（沒有不寫）
+                 "texts"}  # E-13f1a 文字軌（沒有不寫）
 
 
 def _tracks_off(value) -> list:
@@ -372,6 +389,9 @@ def normalize_state(state) -> dict:
         out["muted"] = True
     out["cues"] = _cues(state.get("cues") or [])
     out["tracks"] = _tracks(state.get("tracks") or {}, out["media"])
+    texts = _texts(state.get("texts") or [])
+    if texts:  # 選填（E-13f1a）：沒有文字就不寫，舊專案與舊程式都照舊
+        out["texts"] = texts
     out["cuts"] = _cuts(state.get("cuts") or {})
     out["seam"] = _seam(state.get("seam") or DEFAULT_SEAM)
     out["style"] = _style(state.get("style") if state.get("style") is not None else {})
@@ -386,7 +406,7 @@ def normalize_state(state) -> dict:
     if basket:  # 選填（E-11e1）：切片籃空的就不寫，舊專案與舊程式都照舊
         out["basket"] = basket
     if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"] or "volume" in out or "muted" in out
-         or "effects" in out) and not out["media"]:
+         or "effects" in out or "texts" in out) and not out["media"]:
         raise ProjectError("有素材軌或畫面調整，卻沒有主片")
     return out
 
@@ -440,6 +460,7 @@ def to_document(state, project_path) -> dict:
         "subtitles": {"file": _portable(state["subtitles"], base) if state["subtitles"] else None,
                       "cues": state["cues"]},
         "tracks": tracks,
+        **({"texts": state["texts"]} if state.get("texts") else {}),
         **({"tracks_off": state["tracks_off"]} if state.get("tracks_off") else {}),
         **({"tracks_locked": state["tracks_locked"]} if state.get("tracks_locked") else {}),
         "cuts": state["cuts"],
@@ -512,6 +533,7 @@ def from_document(doc, project_path):
         "style": doc.get("style") if doc.get("style") is not None else {},
         "markers": doc.get("markers") or [],
         "basket": doc.get("basket") or [],
+        "texts": doc.get("texts") or [],
     }
     # 素材庫排在最後找：找不到的列在主片、字幕、素材軌後面（素材庫找不到的只是不放進素材庫）
     state["bin"] = [_resolve(entry, base, f"素材庫第 {i} 個", missing) for i, entry in enumerate(stored_bin, 1)]

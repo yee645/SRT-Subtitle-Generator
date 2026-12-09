@@ -226,6 +226,9 @@ def _typewriter(text: str, total_cs: int) -> str:
     return "".join(out)
 
 
+typewriter = _typewriter  # E-13f1a：文字軌也用同一套打字機
+
+
 def count_chars(text: str) -> int:
     """打字機算幾個字（不含 {…} 標籤與換行）。"""
     plain = re.sub(r"\{[^}]*\}", "", text).replace("\\N", "").replace("\\n", "").replace("\n", "")
