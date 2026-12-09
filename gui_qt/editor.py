@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
-from gui_qt import ai_dialog, icons, theme
+from gui_qt import ai_dialog, icons, project_templates, theme
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
 from gui_qt.cut_strip import CutStrip
@@ -48,6 +48,7 @@ from subtitle import cueanim
 from subtitle import assetlib as assetlib_mod
 from subtitle import collect as collect_mod
 from subtitle import aiassist, designtokens, editorguide, freeassets, netpolicy, plainterms
+from subtitle import projtemplates
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -87,6 +88,7 @@ MENUS = (
               ("匯入素材…", "media_bin.import_btn", ""), ("找免費素材…", "media_bin.free_btn", ""), None,
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
               ("把素材收進專案資料夾…", "@collect_assets", ""),
+              ("專案模板…", "@open_project_templates", ""),
               ("AI 助手設定…", "@open_ai_settings", ""),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
               ("匯出…", "export_button", "Ctrl+E"), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
@@ -269,6 +271,8 @@ FEATURE_MAP = (
      "player_panel.timeline", "timeline"),
     ("AI 找素材（E-14b1 新增：素材庫搜尋框旁〔AI 找〕；開了 AI 助手才出現，只送那句話，在本機照標籤與名稱排序）",
      "media_bin.ai_btn", "left:media"),
+    ("專案模板（E-13h1 新增：檔案選單；直式短片、口播、教學、Vlog、電影感一鍵套好字幕外觀、底條、字幕動畫、轉場、"
+     "畫面特效，可以還原；目前的樣子可以存成自己的模板）", "player_panel.save_project_btn", "top"),
     ("AI 助手設定（E-14a 新增：檔案選單；不使用／本機開源模型／雲端 Claude、Gemini、OpenAI、自訂，各家金鑰分開記，可測試連線）",
      "player_panel.save_project_btn", "top"),
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
@@ -1575,6 +1579,53 @@ class EditorWindow(MainWindow):
         self.config_data[aiassist.CONFIG_KEY] = section
         self.media_bin.refresh_ai()  # E-14b1：〔AI 找〕跟著設定出現或藏起來
         self.statusBar().showMessage(aiassist.status_text(section), 8000)
+
+    # ---- 專案模板（E-13h1）----
+    def _exec_templates_dialog(self, dlg):
+        """開對話框（測試換掉）。"""
+        dlg.exec()
+
+    def open_project_templates(self):
+        """檔案 →〔專案模板…〕。回傳對話框。"""
+        dlg = project_templates.ProjectTemplatesDialog(self, self)
+        self._exec_templates_dialog(dlg)
+        return dlg
+
+    def project_look(self):
+        """模板管的那幾項現在的樣子：{"style", "seam", "effects"}（給 projtemplates 比對、存成模板、還原）。"""
+        p = self.player_panel
+        seam = {"type": p.seam_combo.currentData() or "", "duration": round(p.seam_spin.value(), 3)}
+        return {"style": dict(p._style), "seam": seam, "effects": [dict(i) for i in p.main_effects]}
+
+    def restore_project_look(self, look):
+        """
+        把字幕外觀、整支轉場、主片特效設成 look（project_look 的格式）。個別接縫自己改過的照留。
+        輸出中不改、回傳 False。還沒開影片時特效沒有對象：只換字幕與轉場。
+        """
+        p = self.player_panel
+        if p.exporter.busy or p.track_exporter.busy:
+            return False
+        style = dict(look["style"])
+        self.config_data["subtitle_style"] = style
+        p.set_style(style)
+        p.styleApplied.emit()  # 字幕樣式的小視窗開著就跟著換
+        seam = look["seam"]
+        p.seam_spin.setMaximum(max(p.seam_spin.maximum(), seam["duration"]))
+        p.seam_spin.setValue(seam["duration"])
+        p.set_seam_type(seam["type"])
+        p._on_seam_changed()  # 種類沒變時下拉不會通知
+        if p.media_path:
+            p.set_main_effects(look["effects"])
+        self._fill_pictures()
+        return True
+
+    def apply_project_template(self, template):
+        """套用專案模板（`projtemplates.apply`）。回傳有沒有套上。"""
+        new = projtemplates.apply(template, **self.project_look())
+        if not self.restore_project_look(new):
+            return False
+        self.statusBar().showMessage(f"已套用專案模板「{template['name']}」：字幕外觀、轉場、畫面特效都換好了", 6000)
+        return True
 
     # ---- 把素材收進專案資料夾（E-13a1c）----
     def _confirm_collect(self, text):

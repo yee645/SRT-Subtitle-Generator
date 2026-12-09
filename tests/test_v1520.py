@@ -495,6 +495,11 @@ if old_app_src is not None:
         # 素材庫（沿用 assetlib.import_files）、出處文字；零 GUI 依賴、不 import config（全新檔案，連線由外面傳
         # fetch 進來）。視窗在 gui_qt/free_assets.py，test_freeassets.py 驗規則。
         "subtitle/freeassets.py",
+        # 剪輯器 E-13h1：專案模板——內建五組（直式短片、口播、教學、Vlog、電影感）與自己存的模板：一次換字幕外觀、
+        # 底條、字幕動畫、整支轉場、主片特效（都沿用 styletemplates／subbox／cueanim／assemble／vfx 現有的），格式檢查、
+        # 比對、存成自己的；零 GUI 依賴、不 import config（全新檔案）。視窗在 gui_qt/project_templates.py，
+        # test_projtemplates.py 驗規則。
+        "subtitle/projtemplates.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
