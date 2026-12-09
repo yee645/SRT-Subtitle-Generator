@@ -45,8 +45,9 @@ from gui_qt.flow_layout import flow_grid, flow_tree
 from gui_qt.places import EDITOR, LAYOUT_PROPERTY, relabel_tree
 from subtitle import assemble as assemble_mod
 from subtitle import cueanim
+from subtitle import assetlib as assetlib_mod
 from subtitle import collect as collect_mod
-from subtitle import aiassist, designtokens, editorguide, netpolicy, plainterms
+from subtitle import aiassist, designtokens, editorguide, freeassets, netpolicy, plainterms
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -139,12 +140,15 @@ RAIL = (
 
 # 匯出視窗（E-5）：四段的說明
 EXPORT_SIZE = (1080, 760)
+CREDITS_TITLE = "素材出處"  # E-13a3c
 EXPORT_NOTES = {
     "finish": "照下面的輸出設定一次做完：勾選的字幕檔、燒錄硬字幕影片。檔名跟著影片、同名加編號，不問存到哪裡。"
               "這裡燒的是整支原始影片（剪點、素材軌、轉場不算）；要剪好又燒字幕，用下面「剪好的影片」勾〔字幕燒進畫面〕。",
     "video": "照剪點輸出：照時間軸上啟用中的剪點剪成新影片。輸出多軌：連同疊加的畫面與音樂、轉場、畫面調整合成一支。"
              "勾〔字幕燒進畫面〕：字幕照剪後的時間燒進去，做出來就能上傳（旁邊照樣附 .srt）。原始影片都不動。",
     "subtitles": "一次匯出一種格式，會問存到哪裡；不看上面的勾選，也不必開影片。要好幾種語言用〔多語字幕包…〕。",
+    "credits": "用了 CC BY 這類要附出處的素材（從〔找免費素材…〕下載的），把下面這段貼到影片說明。"
+               "只列主片、疊加與音樂軌真的用到、而且記得授權的素材；CC0、公眾領域不用附。",
     "branding": "接上片頭、片尾，疊上浮水印（Logo），設定一次、之後每支沿用。輸出成新檔，原檔不動。",
 }
 
@@ -274,6 +278,8 @@ FEATURE_MAP = (
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
     ("一鍵完成輸出（輸出設定、字幕檔、燒錄）", "output_panel", "export"),
     ("單獨匯出一種字幕檔（E-5 獨立成「字幕檔」一段）", "output_panel.single_section", "export"),
+    ("素材出處（E-13a3c，新功能：用到 CC BY 等要附出處的線上素材，整理成一段文字，可以複製、存成文字檔；"
+     "輸出完沒附就提醒）", "credits_box", "export"),
     ("多語字幕包（E-5 在匯出視窗多一顆捷徑，同〔翻譯字幕…〕）", "export_pack_btn", "export"),
     ("品牌套版（片頭／片尾／浮水印）", "output_panel.branding", "export"),
     ("輸出進度與結果（E-5 釘在匯出視窗最下面）", "output_panel.status_area", "export"),
@@ -522,6 +528,9 @@ class EditorWindow(MainWindow):
         outer.addWidget(body, 1)
         self.setCentralWidget(root)
         self.export_dialog = self._build_export_dialog()
+        # E-13a3c：輸出完提醒附素材出處（接在播放器自己的處理之後）
+        self.player_panel.exporter.finished.connect(self._remind_credits)
+        self.player_panel.track_exporter.finished.connect(self._remind_credits)
         self._build_menus()
         relabel_tree(self, skip=(self.legacy_central,))  # 已經建好的字換成剪輯器的說法；收起來的外殼不動
 
@@ -1794,6 +1803,25 @@ class EditorWindow(MainWindow):
         pack.addWidget(self._iconify(self.export_pack_btn, "translate"))
         pack.addStretch(1)
         section("subtitles", "字幕檔", EXPORT_NOTES["subtitles"], out.single_section, pack)
+        # E-13a3c：素材出處
+        self.credits_status = _secondary(QLabel())
+        self.credits_status.setWordWrap(True)
+        self.credits_box = QPlainTextEdit()
+        self.credits_box.setReadOnly(True)
+        self.credits_box.setMaximumHeight(120)
+        self.credits_box.setPlaceholderText("沒有用到要附出處的素材。")
+        self.credits_copy_btn = QPushButton("複製出處")
+        self.credits_copy_btn.setToolTip("把這段素材出處複製起來，貼到影片說明")
+        self.credits_copy_btn.clicked.connect(lambda _c=False: self.copy_credits())
+        self.credits_save_btn = QPushButton("存成文字檔…")
+        self.credits_save_btn.setToolTip("把素材出處存成 .txt（跟影片放在一起）")
+        self.credits_save_btn.clicked.connect(lambda _c=False: self.save_credits())
+        self._credits_ack = ""   # 複製或存過的那一份出處（之後沒變就不再提醒）
+        credit_row = QHBoxLayout()
+        credit_row.addWidget(self.credits_copy_btn)
+        credit_row.addWidget(self.credits_save_btn)
+        credit_row.addStretch(1)
+        section("credits", CREDITS_TITLE, EXPORT_NOTES["credits"], self.credits_status, self.credits_box, credit_row)
         out.branding.setTitle("")  # 段落標題已經寫了
         section("branding", "品牌套版", EXPORT_NOTES["branding"], out.branding)
         sections.addStretch(1)
@@ -1807,8 +1835,94 @@ class EditorWindow(MainWindow):
         self.export_nav.setCurrentRow(0)
         return dialog
 
+    # ----- 素材出處（E-13a3c） -----
+    def credits_paths(self):
+        """出處要看的檔：主片、疊加軌、音樂軌（字幕檔、只放在素材庫沒用上的不算）。"""
+        state = self.player_panel.project_state()
+        return [path for where, path in collect_mod.used_files(state) if where.startswith(("主片", "疊加軌", "音樂軌"))]
+
+    def project_credits(self):
+        """這個專案用到、有授權資料的素材：[(路徑, 素材資料)]（全域素材庫的索引與下載紀錄）。"""
+        from gui_qt import free_assets, media_bin  # noqa: PLC0415 — 測試會換 LIBRARY_ROOT
+        root = media_bin.library_root()
+        items, _note = assetlib_mod.load_index(root)
+        folders = [os.path.join(os.path.dirname(os.path.abspath(root)), free_assets.UNSAVED_FOLDER)]
+        if self.player_panel.project_path:
+            folders.append(os.path.join(os.path.dirname(os.path.abspath(self.player_panel.project_path)),
+                                        free_assets.PROJECT_FOLDER))
+        return freeassets.credits_for(self.credits_paths(), root, items, folders)
+
+    def refresh_credits(self):
+        """重算素材出處那一段：文字、要附幾個、按鈕、目錄上的字。回傳出處文字（不用附是空字串）。"""
+        metas = [meta for _path, meta in self.project_credits()]
+        need = [meta for meta in metas if freeassets.needs_credit(meta)]
+        text = freeassets.credits_text(metas)
+        if self.credits_box.toPlainText() != text:
+            self.credits_box.setPlainText(text)
+        if need:
+            done = "（已經複製或存過）" if text == self._credits_ack else "：輸出後記得貼到影片說明"
+            self.credits_status.setText(f"用到 {len(need)} 個要附出處的素材{done}。")
+        elif metas:
+            self.credits_status.setText(f"用到 {len(metas)} 個線上素材，都不用附出處（CC0、公眾領域）。")
+        else:
+            self.credits_status.setText("沒有用到要附出處的素材。")
+        self.credits_copy_btn.setEnabled(bool(text))
+        self.credits_save_btn.setEnabled(bool(text))
+        for i in range(self.export_nav.count()):
+            item = self.export_nav.item(i)
+            if item.data(Qt.UserRole) == "credits":
+                item.setText(f"{CREDITS_TITLE}（{len(need)}）" if need else CREDITS_TITLE)
+        return text
+
+    def copy_credits(self):
+        text = self.refresh_credits()
+        if not text:
+            return ""
+        QApplication.clipboard().setText(text)
+        self._credits_ack = text
+        self.refresh_credits()
+        self.statusBar().showMessage("素材出處複製好了：貼到影片說明。", 5000)
+        return text
+
+    def _credits_save_path(self):
+        """存出處的檔名（測試換掉）：預設跟主片放一起、叫「片名_素材出處.txt」。"""
+        from PySide6.QtWidgets import QFileDialog  # noqa: PLC0415
+        media = self.player_panel.media_path
+        base = (os.path.splitext(media)[0] + "_素材出處.txt") if media else "素材出處.txt"
+        path, _f = QFileDialog.getSaveFileName(self.export_dialog, "存素材出處", base, "文字檔 (*.txt)")
+        return path
+
+    def save_credits(self, path=None):
+        """存成文字檔；回傳存好的路徑（沒存回傳空字串）。"""
+        text = self.refresh_credits()
+        if not text:
+            return ""
+        path = path or self._credits_save_path()
+        if not path:
+            return ""
+        try:
+            with open(path, "w", encoding="utf-8") as fp:
+                fp.write(text + "\n")
+        except OSError as exc:
+            self.statusBar().showMessage(f"素材出處存不進去：{exc}", 8000)
+            return ""
+        self._credits_ack = text
+        self.refresh_credits()
+        self.statusBar().showMessage(f"素材出處存好了：{path}", 5000)
+        return path
+
+    def _remind_credits(self, *_args):
+        """輸出完：用了要附出處的素材、這份出處還沒複製或存過，就在狀態列提醒。回傳有沒有提醒。"""
+        text = self.refresh_credits()
+        if not text or text == self._credits_ack:
+            return False
+        count = text.count("\n")
+        self.statusBar().showMessage(f"這支影片用了 {count} 個要附出處的素材：到〔匯出 → {CREDITS_TITLE}〕"
+                                     "複製出處、貼到影片說明。", 20000)
+        return True
+
     def show_export_section(self, key):
-        """匯出視窗捲到某一段（finish／video／subtitles／branding），目錄跟著選。"""
+        """匯出視窗捲到某一段（finish／video／subtitles／credits／branding），目錄跟著選。"""
         frame = self.export_sections[key]
         bar = self.export_scroll.verticalScrollBar()
         bar.setValue(min(frame.y(), bar.maximum()))
@@ -1864,6 +1978,7 @@ class EditorWindow(MainWindow):
     def open_export(self, section=None):
         """打開匯出視窗（不擋主視窗）；字幕編輯框改到一半的先套用。section：直接捲到哪一段。"""
         self.cue_panel.commit()
+        self.refresh_credits()  # E-13a3c
         self.export_dialog.show()
         self.export_dialog.raise_()
         self.export_dialog.activateWindow()
