@@ -38,6 +38,11 @@
 **畫面調整**（第 9 項）：主軌與畫面素材的每一段都可以帶 `"adjust"`（亮度、對比、飽和度、
 裁切、旋轉、翻轉，格式見 `picture.py`），在縮放置中之前套上去。
 
+**文字軌 `texts`**（剪輯器 E-13f1a）：標題卡、下方字條這類自己放的字 `{"text", "at", "duration", …}`
+（格式見 `texttrack.py`），像圖片疊加一樣用 at＋duration、跟著剪點剪；輸出時疊加都疊好之後、字幕之前燒進畫面
+（字幕壓在文字上面），在片頭片尾淡入淡出之前。軌道名單 `TRACK_KINDS` 先不放它（介面還不認得，E-13f1b 再加），
+時間軸的修頭尾、分割、跨度照 `EDIT_KINDS`。
+
 **畫面特效**（剪輯器 E-13e1）：主軌與畫面素材的每一段也可以帶 `"effects"`（黑白、懷舊、模糊、暈影…，
 格式見 `vfx.py`），在縮放之後、補黑邊之前套上去（模糊與暈影不會把黑邊算進去）。
 
@@ -51,7 +56,7 @@ import shutil
 import subprocess
 from typing import Callable, Optional
 
-from . import burner, outputspec, picture, vfx
+from . import burner, outputspec, picture, texttrack, vfx
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff")
 SAMPLE_RATE = 48000
@@ -130,7 +135,7 @@ def normalize(timeline: dict) -> dict:
         raise AssembleError("主軌是空的：至少要放一段素材")
     if len(main) > MAX_MAIN_CLIPS:
         raise AssembleError(f"主軌片段太多（{len(main)} 段，上限 {MAX_MAIN_CLIPS}）")
-    out = {"width": None, "height": None, "fps": None, "main": [], "overlays": [], "music": [],
+    out = {"width": None, "height": None, "fps": None, "main": [], "overlays": [], "music": [], "texts": [],
            "fade_in": 0.0, "fade_out": 0.0}
     for key in ("width", "height"):
         if timeline.get(key) is not None:
@@ -227,6 +232,15 @@ def normalize(timeline: dict) -> dict:
         span = item_span("music", entry, total)
         _put_fades(entry, item, where, span[1] - span[0])  # E-12f：照時間軸上聽得到的長度
         out["music"].append(entry)
+
+    texts = timeline.get("texts") or []
+    if len(texts) > texttrack.MAX_TEXTS:
+        raise AssembleError(f"文字軌太多段（{len(texts)} 段，上限 {texttrack.MAX_TEXTS}）")
+    for i, item in enumerate(texts, 1):  # E-13f1a
+        try:
+            out["texts"].append(texttrack.normalize_item(item, total, f"文字軌第 {i} 段"))
+        except texttrack.TextError as exc:
+            raise AssembleError(str(exc)) from None
     return out
 
 
@@ -344,11 +358,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
     放在最後（字幕、淡出都照原尺寸做完再縮）、CRF 與聲音位元率；省略＝照現在（CRF 20、192k、原尺寸）。
     """
     duck = dict(DEFAULT_DUCK, **(duck or {}))
-    cw, ch, cfps = canvas or (None, None, None)
-    width = timeline["width"] or cw or 1920
-    height = timeline["height"] or ch or 1080
-    fps = timeline["fps"] or cfps or 30.0
-    width, height = int(width) - int(width) % 2, int(height) - int(height) % 2
+    width, height, fps = canvas_size(timeline, canvas)
     total = main_duration(timeline)
 
     inputs, filters = [], []
@@ -535,6 +545,15 @@ def build_command(timeline: dict, output_path: str, media: dict,
                "-progress", "pipe:1", output_path])
 
 
+def canvas_size(timeline: dict, canvas: Optional[tuple] = None) -> tuple:
+    """輸出畫布 (寬, 高, fps)：時間軸指定的優先，沒有用 canvas（主軌第一段量到的），都沒有 1920x1080、30fps。"""
+    cw, ch, cfps = canvas or (None, None, None)
+    width = timeline.get("width") or cw or 1920
+    height = timeline.get("height") or ch or 1080
+    fps = timeline.get("fps") or cfps or 30.0
+    return int(width) - int(width) % 2, int(height) - int(height) % 2, fps
+
+
 def _join_with_transitions(main: list, filters: list) -> None:
     """
     有轉場時把主軌接起來：沒有轉場的相鄰幾段先 concat 成一組，組與組之間用 xfade（畫面）
@@ -574,6 +593,13 @@ def _join_with_transitions(main: list, filters: list) -> None:
 # 要夾住」都在這裡，之後換介面不用重寫。
 
 TRACK_KINDS = ("overlays", "music")
+TEXT_KIND = "texts"  # E-13f1a：文字軌（介面認得之前不放進 TRACK_KINDS）
+EDIT_KINDS = TRACK_KINDS + (TEXT_KIND,)  # 時間軸上能修頭尾、分割、算跨度的軌
+
+
+def _timed(kind: str, item: dict) -> bool:
+    """這段用 at＋duration（圖片疊加、文字），不是 in～out。"""
+    return kind == TEXT_KIND or (kind == "overlays" and is_image(item.get("path", "")))
 
 
 def probe_seconds(path: str) -> Optional[float]:
@@ -629,11 +655,11 @@ def new_music(path: str, at: float, total: float, seconds: Optional[float] = Non
 
 def without_tracks(timeline: dict, off) -> dict:
     """
-    關掉的軌不算（E-12h，軌道標頭的隱藏／靜音）：回傳新的時間軸，off 裡的軌（"overlays"／"music"）換成空的。
+    關掉的軌不算（E-12h，軌道標頭的隱藏／靜音）：回傳新的時間軸，off 裡的軌（"overlays"／"music"／"texts"）換成空的。
     其他照舊（不改原本的）。不認得的軌拋 ValueError。
     """
     off = set(off or ())
-    unknown = off - set(TRACK_KINDS)
+    unknown = off - set(EDIT_KINDS)
     if unknown:
         raise ValueError(f"不認得的軌：{sorted(unknown)}")
     out = dict(timeline)
@@ -647,10 +673,10 @@ def item_span(kind: str, item: dict, total: float) -> tuple:
     這段素材佔輸出時間軸的 (開始, 結束)，超出片尾的剪掉（跟輸出時一樣）。
     循環的音樂、沒給 out 的音樂一路到片尾。
     """
-    if kind not in TRACK_KINDS:
+    if kind not in EDIT_KINDS:
         raise ValueError(f"不認得的軌：{kind!r}")
     at = float(item.get("at", 0.0))
-    if kind == "overlays" and is_image(item.get("path", "")):
+    if _timed(kind, item):
         length = float(item.get("duration", DEFAULT_IMAGE_SECONDS))
     elif kind == "music" and (item.get("loop") or item.get("out") is None):
         length = float(total) - at
@@ -682,7 +708,7 @@ def trim_item(kind: str, item: dict, edge: str, t: float, total: float) -> dict:
     total = float(total)
     out = dict(item)
     at = float(item.get("at", 0.0))
-    image = kind == "overlays" and is_image(item.get("path", ""))
+    image = _timed(kind, item)
     if image:
         length = float(item.get("duration", DEFAULT_IMAGE_SECONDS))
     else:
@@ -725,7 +751,7 @@ def split_item(kind: str, item: dict, t: float, total: float) -> tuple:
     offset = round(t - float(item.get("at", 0.0)), 3)
     head, tail = dict(item), dict(item)
     tail["at"] = t
-    if kind == "overlays" and is_image(item.get("path", "")):
+    if _timed(kind, item):
         duration = float(item.get("duration", DEFAULT_IMAGE_SECONDS))
         head["duration"] = offset
         tail["duration"] = round(duration - offset, 3)
@@ -735,6 +761,9 @@ def split_item(kind: str, item: dict, t: float, total: float) -> tuple:
         tail["in"] = cut
     head.pop("fade_out", None)  # 淡出留在後段的尾巴、淡入留在前段的開頭（切開的地方不淡）
     tail.pop("fade_in", None)
+    if kind == TEXT_KIND:  # 文字的出場動畫留在後段、入場留在前段（E-13f1a）
+        head.pop("anim_out", None)
+        tail.pop("anim_in", None)
     return head, tail
 
 
@@ -1057,6 +1086,7 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
     * **音樂**：不跟著剪（剪了會一跳一跳）：開始時間平移到剪後的位置（落在剪掉的地方
       就從接縫開始），從同一個進點一路播，長度縮成剪後那一段的長度；循環或沒給 out
       的一樣一路到片尾。剪後長度不到 MIN_CLIP 就拿掉。
+    * **文字**（E-13f1a，`texts`）：跟圖片疊加一樣剪（剪掉的地方裁掉、頭尾相接的接回一段）。
 
     時間都用 `cut_time` 對（字幕用 `cut_cues`，同一套）。其他欄位（rect、audio、volume、
     length…）照抄。剪完片段太多（> MAX_MAIN_CLIPS）、什麼都不剩時拋 AssembleError。
@@ -1083,34 +1113,12 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
 
     ordered = is_time_ordered(keep)  # 重排過也一樣照 keep 的順序走：每一截的 at 只會往後，前後截的裁切與合併照舊
     cut_length = sum(e - s for s, e in keep) - sum(seams)
-    overlays = []
-    for item in timeline.get("overlays") or []:
-        start, end = item_span("overlays", item, total)
-        image = is_image(item.get("path", ""))
-        previous = None
-        for k, (s, e) in enumerate(keep):
-            a, b = max(s, start), min(e, end)
-            if b - a < MIN_CLIP - 1e-9:
-                continue
-            at = cut_time(a, keep, seams)
-            if image:
-                if previous is not None and at <= previous["at"] + previous["duration"] + 0.002:
-                    previous["duration"] = round(max(previous["at"] + previous["duration"], at + (b - a))
-                                                 - previous["at"], 3)
-                    continue
-                piece = dict(item, at=at, duration=round(b - a, 3))
-            else:
-                if previous is not None and previous["at"] + previous["out"] - previous["in"] > at + 1e-9:
-                    previous["out"] = round(previous["in"] + (at - previous["at"]), 3)  # 重疊的尾巴裁掉
-                    if previous["out"] - previous["in"] < MIN_CLIP - 1e-9:
-                        overlays.remove(previous)
-                source = float(item.get("in", 0.0)) + (a - float(item.get("at", 0.0)))
-                piece = dict(item, at=at, **{"in": round(source, 3), "out": round(source + (b - a), 3)})
-            previous = piece
-            overlays.append(piece)
-    if len(overlays) > MAX_MAIN_CLIPS:
-        raise AssembleError(f"剪完畫面素材太多段（{len(overlays)} 段，上限 {MAX_MAIN_CLIPS}）："
-                            "請停用一些剪點或縮短素材")
+    overlays = _cut_layer("overlays", timeline.get("overlays") or [], keep, seams, total)
+    texts = _cut_layer(TEXT_KIND, timeline.get(TEXT_KIND) or [], keep, seams, total)  # E-13f1a：跟圖片疊加一樣剪
+    for kind, items in (("畫面素材", overlays), ("文字", texts)):
+        if len(items) > MAX_MAIN_CLIPS:
+            raise AssembleError(f"剪完{kind}太多段（{len(items)} 段，上限 {MAX_MAIN_CLIPS}）："
+                                "請停用一些剪點或縮短素材")
 
     music = []
     for item in timeline.get("music") or []:
@@ -1126,8 +1134,40 @@ def apply_cuts(timeline: dict, keep, transition=None) -> dict:
             piece["out"] = round(float(item.get("in", 0.0)) + (stop - at), 3)
         music.append(piece)
 
-    out = {k: v for k, v in timeline.items() if k not in ("main", "overlays", "music")}
+    out = {k: v for k, v in timeline.items() if k not in ("main", "overlays", "music", TEXT_KIND)}
     out.update(main=main, overlays=overlays, music=music)
+    if texts or TEXT_KIND in timeline:
+        out[TEXT_KIND] = texts
+    return out
+
+
+def _cut_layer(kind: str, items, keep, seams, total) -> list:
+    """apply_cuts 的畫面那一層（疊加、文字）：剪掉的地方蓋到的那一截裁掉，其餘平移到剪後的位置。"""
+    out = []
+    for item in items:
+        start, end = item_span(kind, item, total)
+        timed = _timed(kind, item)
+        previous = None
+        for s, e in keep:
+            a, b = max(s, start), min(e, end)
+            if b - a < MIN_CLIP - 1e-9:
+                continue
+            at = cut_time(a, keep, seams)
+            if timed:
+                if previous is not None and at <= previous["at"] + previous["duration"] + 0.002:
+                    previous["duration"] = round(max(previous["at"] + previous["duration"], at + (b - a))
+                                                 - previous["at"], 3)
+                    continue
+                piece = dict(item, at=at, duration=round(b - a, 3))
+            else:
+                if previous is not None and previous["at"] + previous["out"] - previous["in"] > at + 1e-9:
+                    previous["out"] = round(previous["in"] + (at - previous["at"]), 3)  # 重疊的尾巴裁掉
+                    if previous["out"] - previous["in"] < MIN_CLIP - 1e-9:
+                        out.remove(previous)
+                source = float(item.get("in", 0.0)) + (a - float(item.get("at", 0.0)))
+                piece = dict(item, at=at, **{"in": round(source, 3), "out": round(source + (b - a), 3)})
+            previous = piece
+            out.append(piece)
     return out
 
 
@@ -1161,14 +1201,15 @@ def cut_preview(timeline: dict, keep, transition=None, cues=()) -> dict:
     """
     剪後檢視（E-10g）要畫的東西：跟輸出用同一套（`apply_cuts`、`cut_cues`），看到的就是輸出的樣子。
     回傳 {"length": 剪後總長, "main": [(開始, 結束, 原片開始, 原片結束)], "overlays": [(開始, 結束, 檔名)],
-    "music": [(開始, 結束, 檔名)], "cues": [(開始, 結束, 文字)], "seams": [接縫在剪後的秒數]}，秒數都是剪後的。
-    另外 "cue_index"／"overlays_index"／"music_index"（E-10g2）：跟 cues／overlays／music 一一對應，
+    "music": [(開始, 結束, 檔名)], "texts": [(開始, 結束, 文字與位置)]（E-13f1a）, "cues": [(開始, 結束, 文字)],
+    "seams": [接縫在剪後的秒數]}，秒數都是剪後的。
+    另外 "cue_index"／"overlays_index"／"music_index"／"texts_index"（E-10g2）：跟 cues／overlays／music 一一對應，
     是那一塊在原本清單裡的第幾個（剪後檢視點了選取、拖了改時間要對回去；一段素材被剪成兩截時兩塊同一個號碼）。
     keep 照輸出的順序（可以是重排過的）；剪完什麼都不剩時拋 AssembleError。
     """
     keep = usable_keep(keep)
     timeline = dict(timeline, **{kind: [dict(item, _i=i) for i, item in enumerate(timeline.get(kind) or [])]
-                                 for kind in ("overlays", "music")})
+                                 for kind in EDIT_KINDS})
     cut = apply_cuts(timeline, keep, transition)
     seams = seam_durations(timeline, keep, transition)
     main, position = [], 0.0
@@ -1183,17 +1224,20 @@ def cut_preview(timeline: dict, keep, transition=None, cues=()) -> dict:
         for item in cut.get(kind) or []:
             a, b = item_span(kind, item, length)
             if b - a > 1e-9:
-                out.append((a, b, os.path.basename(item.get("path", ""))))
+                name = texttrack.describe(item) if kind == TEXT_KIND else os.path.basename(item.get("path", ""))
+                out.append((a, b, name))
                 index.append(item["_i"])
         return out, index
 
     overlays, overlays_index = spans("overlays")
     music, music_index = spans("music")
+    texts, texts_index = spans(TEXT_KIND)
     new_cues, _dropped = cut_cues([dict(c, _i=i) for i, c in enumerate(cues or ())], keep, seams)
     return {"length": length, "main": main, "overlays": overlays, "music": music,
             "cues": [(c["start"], c["end"], c.get("text", "")) for c in new_cues],
             "seams": [m[0] for m in main[1:]], "cue_index": [c["_i"] for c in new_cues],
-            "overlays_index": overlays_index, "music_index": music_index}
+            "overlays_index": overlays_index, "music_index": music_index,
+            "texts": texts, "texts_index": texts_index}
 
 
 # ===== 真的輸出 ===========================================================
@@ -1290,7 +1334,11 @@ def render(timeline: dict, output_path: str,
         # 第一段裁過或轉過：畫布照調整完的大小（直的轉成橫的不會被補一圈黑邊）
         canvas = picture.output_size(timeline["main"][0]["adjust"], first["width"], first["height"]) + (canvas[2],)
     duck = duck_settings(timeline, media, config) if any(m["duck"] for m in timeline["music"]) else None
-    with burner.burn_filter(burn_cues, burn_style, output_path) as burn:
+    width, height, _fps = canvas_size(timeline, canvas)
+    with texttrack.burn_filter(timeline["texts"], width, height, output_path, main_duration(timeline)) as texts, \
+            burner.burn_filter(burn_cues, burn_style, output_path) as subs:
+        # E-13f1a：文字先燒、字幕再燒（字幕壓在文字上面）
+        burn = ",".join(f for f in (texts, subs) if f) or None
         return _run_render(timeline, output_path, progress_cb, media, canvas, duck, burn, spec)
 
 
