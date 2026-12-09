@@ -37,7 +37,13 @@ RETRY_CODES = (502, 503, 504)
 # (代號, 名稱, 要不要金鑰, 送到哪個網址, 有哪些種類)
 PROVIDERS = (
     ("openverse", "Openverse", False, "api.openverse.org", ("music", "sfx", "image")),
+    ("freesound", "Freesound", True, "freesound.org", ("sfx", "music")),      # E-13a3b
+    ("pixabay", "Pixabay", True, "pixabay.com", ("image", "video")),          # E-13a3b
 )
+# 申請免費金鑰的網頁（使用者自己去申請，程式不代填）
+KEY_PAGES = {"freesound": "https://freesound.org/apiv2/apply/", "pixabay": "https://pixabay.com/api/docs/"}
+# 金鑰怎麼送：Freesound 放在 Authorization 標頭；Pixabay 的 API 只收網址上的 key 參數
+KEY_WAYS = {"freesound": "放在連線標頭裡", "pixabay": "放在查詢網址裡（Pixabay 只收這種寫法）"}
 PROVIDER_NAMES = {code: name for code, name, _k, _h, _t in PROVIDERS}
 PROVIDER_HOSTS = {code: host for code, _n, _k, host, _t in PROVIDERS}
 PROVIDER_KINDS = {code: kinds for code, _n, _k, _h, kinds in PROVIDERS}
@@ -50,13 +56,19 @@ MEDIA_KIND = {code: kind for code, _n, kind in KINDS}
 LIBRARY_CATEGORY = {"music": "music", "sfx": "sfx", "image": "image", "video": "video"}
 
 OPENVERSE_API = "https://api.openverse.org/v1/"
+FREESOUND_API = "https://freesound.org/apiv2/search/text/"
+PIXABAY_API = "https://pixabay.com/api/"
+FREESOUND_FIELDS = "id,name,username,license,url,previews,duration,tags,type"
+FREESOUND_SFX_SECONDS = 30  # Freesound 沒有音樂、音效之分：30 秒內當音效、以上當音樂
+# Freesound 的授權寫法（搜尋篩選用）；Freesound 只有這三種 CC（另有已停用的 Sampling+，一律不列）
+FREESOUND_LICENSES = {"cc0": "Creative Commons 0", "by": "Attribution", "by-nc": "Attribution NonCommercial"}
 
 
 def notice(provider):
     """第一次用某個來源時給使用者看的話：會送什麼、送給誰、不送什麼。"""
     name = PROVIDER_NAMES.get(provider, provider)
     host = PROVIDER_HOSTS.get(provider, "")
-    key = "、你的金鑰" if NEEDS_KEY.get(provider) else ""
+    key = f"、你的金鑰（{KEY_WAYS.get(provider, '')}）" if NEEDS_KEY.get(provider) else ""
     return (f"搜尋時會把你打的關鍵字、選的種類與授權篩選{key}送到 {name}（{host}）。"
             "不會送出你的影片、聲音、字幕或專案。看縮圖、試聽、下載時，會從素材所在的網站讀那個檔案。"
             "「只限本機」開著時整個功能關掉。")
@@ -225,6 +237,21 @@ def search_request(provider, query, kind, page=1, options=(), key=""):
             else:
                 params["source"] = "freesound"
         return OPENVERSE_API + path + "?" + urllib.parse.urlencode(params), {"Accept": "application/json"}
+    key = str(key).strip()
+    if provider == "freesound":
+        names = [FREESOUND_LICENSES[c] for c in allowed_codes(options) if c in FREESOUND_LICENSES]
+        span = f"[0 TO {FREESOUND_SFX_SECONDS}]" if kind == "sfx" else f"[{FREESOUND_SFX_SECONDS} TO *]"
+        lic = " OR ".join(f'"{n}"' for n in names)
+        params = {"query": query, "page": page, "page_size": PAGE_SIZE, "fields": FREESOUND_FIELDS,
+                  "filter": f"license:({lic}) duration:{span}"}
+        return (FREESOUND_API + "?" + urllib.parse.urlencode(params),
+                {"Accept": "application/json", "Authorization": f"Token {key}"})
+    if provider == "pixabay":
+        params = {"key": key, "q": query[:100], "page": page, "per_page": PAGE_SIZE, "safesearch": "true"}
+        if kind == "image":
+            params["image_type"] = "photo"
+            return PIXABAY_API + "?" + urllib.parse.urlencode(params), {"Accept": "application/json"}
+        return PIXABAY_API + "videos/?" + urllib.parse.urlencode(params), {"Accept": "application/json"}
     raise ValueError("不認得的素材網站")
 
 
@@ -290,6 +317,55 @@ def parse_results(provider, kind, data, options=()):
         total = data.get("result_count") if isinstance(data.get("result_count"), int) else len(out)
         pages = data.get("page_count") if isinstance(data.get("page_count"), int) else 1
         return out, total, pages
+    if provider == "freesound":
+        for raw in data.get("results") or []:
+            if not isinstance(raw, dict):
+                continue
+            lic = str(raw.get("license") or "")
+            code = license_code(lic)
+            if not license_ok(code, options):
+                continue
+            m = re.search(r"/(\d+(?:\.\d+)*)/?$", lic)
+            previews = raw.get("previews") if isinstance(raw.get("previews"), dict) else {}
+            download = _https(previews.get("preview-hq-mp3"))  # 原檔要 OAuth 登入：先用高品質試聽檔
+            seconds = raw.get("duration")
+            item = _result(provider, kind, id=raw.get("id"), title=raw.get("name") or "未命名",
+                           author=raw.get("username") or "", license=code, version=m.group(1) if m else "",
+                           page=_https(raw.get("url")), download=download, preview=download,
+                           ext=_ext_from(download, "mp3"),
+                           seconds=float(seconds) if isinstance(seconds, (int, float)) and seconds > 0 else None,
+                           tags=_tags(t for t in raw.get("tags") or [] if isinstance(t, str)), source="")
+            if _usable(item):
+                out.append(item)
+        total = data.get("count") if isinstance(data.get("count"), int) else len(out)
+        return out, total, max(1, -(-total // PAGE_SIZE)) if total else 0
+    if provider == "pixabay":
+        for raw in data.get("hits") or []:
+            if not isinstance(raw, dict):
+                continue
+            tags = [t.strip() for t in str(raw.get("tags") or "").split(",")]
+            title = ", ".join(t for t in tags[:3] if t) or f"Pixabay {raw.get('id', '')}"
+            if kind == "video":
+                videos = raw.get("videos") if isinstance(raw.get("videos"), dict) else {}
+                pick = next((videos[k] for k in ("medium", "small", "large", "tiny")
+                             if isinstance(videos.get(k), dict) and _https(videos[k].get("url"))), {})
+                download = _https(pick.get("url"))
+                seconds = raw.get("duration")
+                item = _result(provider, kind, id=raw.get("id"), title=title, author=raw.get("user") or "",
+                               license="pixabay", page=_https(raw.get("pageURL")), download=download,
+                               thumb=_https(pick.get("thumbnail")), ext=_ext_from(download, "mp4"),
+                               seconds=float(seconds) if isinstance(seconds, (int, float)) and seconds > 0 else None,
+                               width=pick.get("width"), height=pick.get("height"), tags=_tags(tags))
+            else:
+                download = _https(raw.get("largeImageURL")) or _https(raw.get("webformatURL"))
+                item = _result(provider, kind, id=raw.get("id"), title=title, author=raw.get("user") or "",
+                               license="pixabay", page=_https(raw.get("pageURL")), download=download,
+                               thumb=_https(raw.get("previewURL")), ext=_ext_from(download, "jpg"),
+                               width=raw.get("imageWidth"), height=raw.get("imageHeight"), tags=_tags(tags))
+            if _usable(item):
+                out.append(item)
+        total = data.get("totalHits") if isinstance(data.get("totalHits"), int) else len(out)
+        return out, total, max(1, -(-total // PAGE_SIZE)) if total else 0
     return [], 0, 0
 
 
