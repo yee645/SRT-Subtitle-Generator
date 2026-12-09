@@ -189,6 +189,7 @@ else:
     win._sync_effects_panel()
     check("鎖住：〔加到選取的疊加〕不能按", not fx.overlay_btn.isEnabled())
     before = copy.deepcopy(p.tracks["overlays"])
+    win.statusBar().clearMessage()
     check("鎖住：拖上去也不改、講原因", drop("mono", 1.0, "overlays") and p.tracks["overlays"] == before
           and "鎖住" in win.statusBar().currentMessage(), win.statusBar().currentMessage())
     p.set_tracks_locked([])

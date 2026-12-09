@@ -37,6 +37,12 @@ class _EffectList(QListWidget):
             item.setData(Qt.UserRole, code)
             item.setToolTip(tip)
             self.addItem(item)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+    def fit_height(self):
+        """整份清單攤開不捲（幾項而已，捲來捲去反而找不到）；效果區整頁放在可以捲的區塊裡。"""
+        rows = sum(self.sizeHintForRow(i) + 2 * self.spacing() for i in range(self.count()))
+        self.setFixedHeight(rows + 2 * self.frameWidth() + 4)
 
     def mimeData(self, items):  # noqa: N802
         data = QMimeData()
@@ -98,13 +104,16 @@ class EffectsPanel(QWidget):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(6)
         col.addWidget(self.hint)
-        col.addWidget(self.list, 1)
+        col.addWidget(self.list)
         col.addLayout(row)
         col.addSpacing(6)
         col.addWidget(self.vfx_title)
         col.addWidget(self.vfx_hint)
-        col.addWidget(self.vfx_list, 1)
+        col.addWidget(self.vfx_list)
         col.addLayout(vfx_row)
+        col.addStretch(1)
+        self.list.fit_height()
+        self.vfx_list.fit_height()
 
     def current_code(self):
         item = self.list.currentItem()

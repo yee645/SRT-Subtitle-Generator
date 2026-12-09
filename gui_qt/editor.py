@@ -723,7 +723,7 @@ class EditorWindow(MainWindow):
         self.effects_panel.vfxToOverlay.connect(self.add_vfx_to_selected)
         p.timeline.trackItemSelected.connect(lambda *_a: self._sync_effects_panel())
         f.addWidget(self.effects_panel, 1)
-        self._add_page("effects", fx_page)
+        self._add_page("effects", _scroll(fx_page))
         p.timeline.effectDropped.connect(self._on_effect_dropped)
         p.player.positionChanged.connect(lambda _ms: self._sync_effects_panel())
         p.timeline.durationChanged.connect(lambda _d: self._sync_effects_panel())
