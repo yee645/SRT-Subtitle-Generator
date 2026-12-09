@@ -123,8 +123,8 @@ else:
         check(f"{old} 換成 {new}，看得到", ed.resolve(win, new).isVisible())
 
     # ----- 3. 圖示列 -----
-    # E-13c3a 起多一區「效果」（轉場清單），放在字幕後面
-    check("圖示列五區", [b.text() for b in win.rail_buttons.values()] == ["媒體", "字幕", "效果", "智慧剪輯", "健檢"])
+    # E-13c3a 起多一區「效果」（轉場清單），放在字幕後面；E-13f2 再多一區「文字」（加文字與文字模板），放在字幕與效果之間
+    check("圖示列六區", [b.text() for b in win.rail_buttons.values()] == ["媒體", "字幕", "文字", "效果", "智慧剪輯", "健檢"])
     check("一開始在媒體", win.current_section() == "media" and win.rail_buttons["media"].isChecked())
     QTest.mouseClick(win.rail_buttons["subtitles"], Qt.LeftButton)
     wait(50)

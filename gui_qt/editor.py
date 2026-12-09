@@ -26,12 +26,13 @@ from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QDialog,
     QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QTextEdit,
-    QAbstractButton, QListWidgetItem, QMenu, QMessageBox, QPushButton,
+    QAbstractButton, QInputDialog, QListWidgetItem, QMenu, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
 from gui_qt import ai_dialog, icons, project_templates, theme
 from gui_qt.effects_panel import EffectsPanel
+from gui_qt.text_templates import TextTemplatesPanel
 from gui_qt import timeline as timeline_mod
 from gui_qt.app import MainWindow, apply_theme
 from gui_qt.cut_strip import CutStrip
@@ -49,7 +50,7 @@ from subtitle import cueanim
 from subtitle import assetlib as assetlib_mod
 from subtitle import collect as collect_mod
 from subtitle import aiassist, designtokens, editorguide, freeassets, netpolicy, plainterms
-from subtitle import effectdrop, projtemplates, vfx
+from subtitle import effectdrop, projtemplates, texttemplates, vfx
 from subtitle import playhead
 from updater import APP_VERSION
 
@@ -62,7 +63,7 @@ EDITOR_SIZE = (1440, 900)
 EDITOR_MIN = (1100, 700)
 LEFT_WIDTH = 400
 # 左側面板各區想要的寬度：審片助手、健檢原本是整頁寬，切過去時把左側面板拉寬（從預覽借），切回來還原
-SECTION_WIDTH = {"media": 340, "subtitles": 420, "effects": 340, "smart": 660, "health": 660}
+SECTION_WIDTH = {"media": 340, "subtitles": 420, "text": 340, "effects": 340, "smart": 660, "health": 660}
 INSPECTOR_WIDTH = 300
 INSPECTOR_FIRST_WIDTH = 240  # 剛打開時屬性面板的寬（E-1 起實際一直是這個寬；E-12a 寫明，預覽才夠寬）
 RAIL_WIDTH = 64
@@ -138,6 +139,7 @@ TIMELINE_EMPTY_TEXT = "開啟影片後，縮圖、波形與字幕會排在這裡
 RAIL = (
     ("media", "media", "媒體", "開啟影片與字幕、加入畫面與音樂、音訊轉影片、批次處理"),
     ("subtitles", "subtitles", "字幕", "生成字幕、逐句校對、尋找取代、翻譯、字幕樣式"),
+    ("text", "text", "文字", "加文字與文字模板：標題卡、下方字條、章節標題、重點標註、片尾感謝、字卡"),
     ("effects", "effects", "效果", "轉場：拖到時間軸上兩段之間的接縫，只改那一個接縫"),
     ("smart", "smart", "智慧剪輯", "審片助手：分析、段落清單、粗剪、精彩合輯、章節、封面候選、直式短片"),
     ("health", "health", "健檢", "上架前的 18 項檢查與一鍵修復、發佈文字、封面圖"),
@@ -197,7 +199,10 @@ FEATURE_MAP = (
     ("加入畫面", "player_panel.add_overlay_btn", "left:media"),
     ("加入音樂", "player_panel.add_music_btn", "left:media"),
     ("加文字（E-13f1b，新功能：文字軌——標題、字條，時間軸上拖、雙擊改字，屬性改位置大小顏色動畫）",
-     "player_panel.add_text_btn", "left:media"),
+     "player_panel.add_text_btn", "left:text"),
+    ("文字模板（E-13f2，新功能：左側「文字」區；標題卡、下方字條、章節標題、重點標註、片尾感謝、字卡，"
+     "拖到時間軸的文字列或〔放到播放頭〕，〔套用到選取的文字〕，選取的文字可以存成自己的模板）",
+     "text_templates", "left:text"),
     ("音訊轉影片", "audiovis_btn", "left:media"),
     ("批次一鍵完成", "batch_btn", "left:media"),
     ("生成字幕", "player_panel.generate_btn", "left:subtitles"),
@@ -685,7 +690,7 @@ class EditorWindow(MainWindow):
         m.addWidget(self.media_bin, 1)
         m.addWidget(_title("匯入", "sectionTitle"))
         for btn, icon_name in ((p.open_btn, "film"), (p.subs_btn, "subtitles"),
-                               (p.add_overlay_btn, "image"), (p.add_music_btn, "music"), (p.add_text_btn, "text")):
+                               (p.add_overlay_btn, "image"), (p.add_music_btn, "music")):
             m.addWidget(self._iconify(btn, icon_name, role="list"))
         for btn in (p.add_overlay_btn, p.add_music_btn):
             btn.setToolTip(btn.toolTip() + TRACK_ADD_TIP)
@@ -711,6 +716,27 @@ class EditorWindow(MainWindow):
         self.cue_panel.title.hide()  # 「逐句校對」那行標題：上面已經有「字幕」
         s.addWidget(self.cue_panel, 1)
         self._add_page("subtitles", subs)
+
+        # 文字（E-13f2）：〔加文字〕與文字模板，拖到時間軸的文字列
+        text_page = QWidget()
+        x = QVBoxLayout(text_page)
+        x.setContentsMargins(12, 12, 12, 12)
+        x.setSpacing(6)
+        x.addWidget(_title("文字"))
+        x.addWidget(self._iconify(p.add_text_btn, "text", role="list"))
+        x.addWidget(_title("文字模板", "sectionTitle"))
+        self.text_templates = TextTemplatesPanel()
+        self.text_templates.addRequested.connect(lambda code: self.add_text_template(code))
+        self.text_templates.applyRequested.connect(self.apply_text_template)
+        self.text_templates.saveRequested.connect(self.save_text_template)
+        self.text_templates.deleteRequested.connect(self.delete_text_template)
+        p.timeline.trackItemSelected.connect(lambda *_a: self._sync_text_templates())
+        p.timeline.durationChanged.connect(lambda _d: self._sync_text_templates())
+        p.pictureChanged.connect(self._sync_text_templates)  # 素材軌每次改完（改字、改樣式、復原）都會送
+        x.addWidget(self.text_templates)
+        x.addStretch(1)
+        self._add_page("text", _scroll(text_page))
+        self._sync_text_templates()
 
         # 效果（E-13c3a）：轉場清單，拖到時間軸的接縫上
         fx_page = QWidget()
@@ -1665,8 +1691,99 @@ class EditorWindow(MainWindow):
             return False
         return self.add_vfx(code, ("overlays", sel[1]))
 
+    # ----- 文字模板（E-13f2） -----
+    def _text_template_items(self):
+        return self.config_data.get(texttemplates.CONFIG_KEY)
+
+    def _sync_text_templates(self):
+        """文字區：清單（內建＋自己的、選取的文字正好是哪一個）與按鈕能不能按。"""
+        if not hasattr(self, "text_templates"):
+            return
+        p = self.player_panel
+        index = p.selected_text()
+        item = p.tracks["texts"][index] if index >= 0 else None
+        templates = texttemplates.all_templates(self._text_template_items())
+        self.text_templates.set_templates(templates, texttemplates.current(templates, item))
+        self.text_templates.set_state(bool(p.media_path) and p.media_duration() > 0, index >= 0)
+
+    def add_text_template(self, code, at=None):
+        """照模板在播放頭（或 at 秒）放一段文字、選起來。回傳有沒有放。"""
+        p = self.player_panel
+        t = texttemplates.find(code, self._text_template_items())
+        if t is None or not p.media_path or p.media_duration() <= 0:
+            return False
+        at = p.player.position() / 1000.0 if at is None else float(at)
+        item = texttemplates.item_for(t, at, p.media_duration())
+        style = {k: v for k, v in item.items() if k not in ("text", "at")}
+        if not p.add_text(at=item["at"], text=item["text"], style=style):
+            return False
+        self._sync_text_templates()
+        self.statusBar().showMessage(f"放了一段「{t['name']}」：在右邊的屬性改字（Ctrl+Z 復原）", 5000)
+        return True
+
+    def apply_text_template(self, code):
+        """〔套用到選取的文字〕：選的那段換成模板的樣子（字、時間照留；一筆復原）。回傳有沒有改。"""
+        p = self.player_panel
+        index = p.selected_text()
+        t = texttemplates.find(code, self._text_template_items())
+        if index < 0 or t is None:
+            return False
+        new = texttemplates.apply(t, p.tracks["texts"][index])
+        changes = {k: new.get(k) for k in set(new) | set(p.tracks["texts"][index])
+                   if new.get(k) != p.tracks["texts"][index].get(k)}
+        if not changes:
+            self._sync_text_templates()
+            return False
+        if not p.set_track_props(**changes):  # 鎖住、輸出中不改；拿掉的欄位傳 None
+            return False
+        self._sync_text_templates()
+        self.statusBar().showMessage(f"這段文字換成「{t['name']}」的樣子（Ctrl+Z 復原）", 5000)
+        return True
+
+    def _ask_text_template_name(self, suggestion):
+        """問模板名稱（測試換掉）。回傳名稱；取消回傳 ""。"""
+        name, ok = QInputDialog.getText(self, "存成文字模板", "模板名稱：", text=suggestion)
+        return name if ok else ""
+
+    def save_text_template(self):
+        """〔把選取的文字存成模板…〕。回傳存好的模板；沒選、取消或不合理回傳 None。"""
+        p = self.player_panel
+        index = p.selected_text()
+        if index < 0:
+            return None
+        n = len(texttemplates.normalize_user(self._text_template_items())) + 1
+        name = self._ask_text_template_name(f"我的文字 {n}")
+        if not name.strip():
+            return None
+        try:
+            result = texttemplates.capture(name, self._text_template_items(), p.tracks["texts"][index])
+        except texttemplates.TemplateError as exc:
+            self.text_templates.note.setText(f"沒有存：{exc}")
+            return None
+        self.config_data[texttemplates.CONFIG_KEY] = result["items"]
+        self.text_templates.note.setText(f"已存成「{result['template']['name']}」，關程式時寫進設定檔。")
+        self._sync_text_templates()
+        self.text_templates.select(result["template"]["code"])
+        return result["template"]
+
+    def delete_text_template(self, code):
+        """〔刪除〕自己的文字模板。回傳有沒有刪。"""
+        if not code.startswith(texttemplates.USER_PREFIX):
+            return False
+        t = texttemplates.find(code, self._text_template_items())
+        self.config_data[texttemplates.CONFIG_KEY] = texttemplates.remove(code, self._text_template_items())
+        self.text_templates.note.setText(f"已刪掉「{t['name'] if t else code}」。")
+        self._sync_text_templates()
+        return True
+
     def _on_effect_dropped(self, kind, code, row, seconds):
-        """時間軸收到效果區拖來的東西。回傳有沒有套上。"""
+        """時間軸收到效果區（E-13f2 起也有文字區）拖來的東西。回傳有沒有套上。"""
+        if kind == "text":
+            at = effectdrop.text_target(row, seconds, self.player_panel.media_duration())
+            if at is None:
+                self.statusBar().showMessage("文字模板要放在時間軸的「文字」那一列", 5000)
+                return False
+            return self.add_text_template(code, at)
         if kind == "vfx":
             p = self.player_panel
             target = effectdrop.vfx_target(row, seconds, p.tracks["overlays"], p.media_duration())
