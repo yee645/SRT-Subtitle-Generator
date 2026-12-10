@@ -35,11 +35,11 @@ check("分貝：1.0 是 0、超過夾住、0.1 是 -20", gl.to_db(1.0) == 0.0 an
 check("分貝：極小夾在底", gl.to_db(1e-12) == gl.SILENCE_DB)
 
 # ---- 2 ----
-check("設定預設", gl.normalize(None) == {"loud": False, "loud_level": "normal", "loud_cap": 20})
-n = gl.normalize({"loud": 1, "loud_level": "x", "loud_cap": 0})
-check("設定壞值", n == {"loud": False, "loud_level": "normal", "loud_cap": 1}, str(n))
-check("設定好值", gl.normalize({"loud": True, "loud_level": "low", "loud_cap": 7.4})
-      == {"loud": True, "loud_level": "low", "loud_cap": 7})
+check("設定預設", gl.normalize(None) == {"loud": False, "loud_level": "normal", "loud_cap": 20, "loud_visual": False})
+n = gl.normalize({"loud": 1, "loud_level": "x", "loud_cap": 0, "loud_visual": 1})
+check("設定壞值", n == {"loud": False, "loud_level": "normal", "loud_cap": 1, "loud_visual": False}, str(n))
+check("設定好值", gl.normalize({"loud": True, "loud_level": "low", "loud_cap": 7.4, "loud_visual": True})
+      == {"loud": True, "loud_level": "low", "loud_cap": 7, "loud_visual": True})
 check("上限布林、NaN 用預設", gl.normalize({"loud_cap": True})["loud_cap"] == 20
       and gl.normalize({"loud_cap": float("nan")})["loud_cap"] == 20)
 
