@@ -542,6 +542,9 @@ if old_app_src is not None:
         # 剪輯器 E-13g1：關鍵影格——整理、某一刻的值（直線／緩入緩出）、打刪拖、轉成 ffmpeg 時間運算式
         # （overlay x／y、volume eval=frame、geq 不透明度）。零 GUI 依賴、不 import config。test_keyframes.py 驗。
         "subtitle/keyframes.py",
+        # 剪輯器 E-14c1：AI 字幕校對建議——只送字幕文字（每批最多 60 句）、讀回 JSON 建議並逐條檢查（不准改寫整句）、
+        # 標出差別、能不能存成自動修正規則、套用接受的。零 GUI 依賴、不 import config。test_aiproof.py 驗。
+        "subtitle/aiproof.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
