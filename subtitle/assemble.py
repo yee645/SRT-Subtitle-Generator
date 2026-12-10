@@ -56,7 +56,7 @@ import shutil
 import subprocess
 from typing import Callable, Optional
 
-from . import burner, outputspec, picture, texttrack, vfx
+from . import burner, keyframes, outputspec, picture, texttrack, vfx
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff")
 SAMPLE_RATE = 48000
@@ -208,6 +208,7 @@ def normalize(timeline: dict) -> dict:
             entry["opacity"] = round(opacity, 2)  # 完全不透明不記（跟以前的專案一模一樣）
         _put_fades(entry, item, where, end - start)
         _put_adjust(entry, item, where)
+        _put_keys(entry, item, where, end - start)
         out["overlays"].append(entry)
 
     for i, item in enumerate(timeline.get("music") or [], 1):
@@ -268,6 +269,42 @@ def _music_fades(item: dict, total: float) -> str:
     if fades.get("fade_out"):
         text += f"afade=t=out:st={_fmt(round(end - start - fades['fade_out'], 3))}:d={_fmt(fades['fade_out'])},"
     return text
+
+
+OVERLAY_KEY_PROPS = ("x", "y", "opacity")  # E-13g2：疊加會變的值（大小在 E-13g4）
+
+
+def overlay_keys(item: dict, length: Optional[float] = None, rect=None) -> dict:
+    """
+    E-13g2：這段疊加的關鍵影格 {"x"|"y"|"opacity": [...]}（整理過；沒有的值不列）。時間是這一段裡的第幾秒
+    （0＝疊加開始的那一刻）。位置夾在畫布裡（x ≤ 1−寬、y ≤ 1−高，同 rect 的規則）。不合理拋 KeyframeError。
+    """
+    raw = item.get("keys")
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise keyframes.KeyframeError("關鍵影格要是 {值: [...]}")
+    rect = [float(v) for v in (rect or item.get("rect") or [0.0, 0.0, 1.0, 1.0])]
+    out = {}
+    for prop, value in raw.items():
+        if prop not in OVERLAY_KEY_PROPS:
+            raise keyframes.KeyframeError(f"疊加不能打 {prop!r} 的關鍵影格")
+        keys = keyframes.normalize(value, prop, length)
+        if prop in ("x", "y"):
+            room = round(max(0.0, 1.0 - rect[2 if prop == "x" else 3]), 4)
+            keys = [dict(k, v=min(k["v"], room)) for k in keys]
+        if keys:
+            out[prop] = keys
+    return out
+
+
+def _put_keys(entry: dict, item: dict, where: str, length: float) -> None:
+    try:
+        keys = overlay_keys(item, length, entry["rect"])
+    except keyframes.KeyframeError as exc:
+        raise AssembleError(f"{where}的關鍵影格不對：{exc}") from None
+    if keys:
+        entry["keys"] = keys
 
 
 def _put_adjust(entry: dict, item: dict, where: str) -> None:
@@ -451,8 +488,15 @@ def build_command(timeline: dict, output_path: str, media: dict,
         end = round(item["at"] + length, 3)
         layer = f"ov{n}"
         alpha = []
-        if item.get("opacity", 1.0) < 1.0:  # 不透明度：整個框（含補的黑邊）一起變淡，同預覽
+        keys = item.get("keys") or {}
+        if keys.get("opacity"):  # E-13g2：不透明度會變（每一格乘上運算式；時間是輸出的時間）
+            alpha.append(keyframes.alpha_filter(keys["opacity"], item["at"]))
+        elif item.get("opacity", 1.0) < 1.0:  # 不透明度：整個框（含補的黑邊）一起變淡，同預覽
             alpha.append(f"colorchannelmixer=aa={_fmt(item['opacity'])}")
+        if keys.get("x"):  # E-13g2：位置會變（overlay 每一格重算 x／y）
+            ox = keyframes.quoted(f"{width}*({keyframes.expr(keys['x'], item['at'])})")
+        if keys.get("y"):
+            oy = keyframes.quoted(f"{height}*({keyframes.expr(keys['y'], item['at'])})")
         fades = overlay_fades(item, length)  # 片尾剪掉的那段：淡出照剪完的長度算
         if fades.get("fade_in"):  # E-12c：這段自己的淡入淡出（時間是輸出的時間，素材已經挪到 at）
             alpha.append(f"fade=t=in:st={_fmt(item['at'])}:d={_fmt(fades['fade_in'])}:alpha=1")
@@ -725,6 +769,9 @@ def trim_item(kind: str, item: dict, edge: str, t: float, total: float) -> dict:
             out["duration"] = round(end - new_at, 3)
         else:
             out["in"] = round(start_in + (new_at - at), 3)
+        keys = overlay_keys_safe(item) if kind == "overlays" else {}
+        if keys:  # E-13g2：關鍵影格跟著內容走
+            out["keys"] = {p: keyframes.shift(v, new_at - at) for p, v in keys.items()}
         return out
     if image:
         out["duration"] = round(min(max(t - at, MIN_CLIP), max(total - at, MIN_CLIP)), 3)
@@ -761,6 +808,14 @@ def split_item(kind: str, item: dict, t: float, total: float) -> tuple:
         tail["in"] = cut
     head.pop("fade_out", None)  # 淡出留在後段的尾巴、淡入留在前段的開頭（切開的地方不淡）
     tail.pop("fade_in", None)
+    keys = overlay_keys_safe(item) if kind == "overlays" else {}
+    if keys:  # E-13g2：關鍵影格切成兩半（切點補那一刻的值）
+        halves = {p: keyframes.split(v, offset) for p, v in keys.items()}
+        head["keys"] = {p: h for p, (h, _t) in halves.items() if h}
+        tail["keys"] = {p: t for p, (_h, t) in halves.items() if t}
+        for part in (head, tail):
+            if not part["keys"]:
+                part.pop("keys")
     if kind == TEXT_KIND:  # 文字的出場動畫留在後段、入場留在前段（E-13f1a）
         head.pop("anim_out", None)
         tail.pop("anim_in", None)
@@ -882,6 +937,34 @@ def drag_fade(item: dict, key: str, seconds: float, total: float, kind: str = "o
     return out
 
 
+def overlay_keys_safe(item: dict) -> dict:
+    try:
+        return overlay_keys(item)
+    except (keyframes.KeyframeError, TypeError, ValueError):
+        return {}
+
+
+def overlay_rect_at(item: dict, seconds: float, total: float) -> list:
+    """E-13g2：輸出的第 seconds 秒這段疊加的框（位置有關鍵影格就照補間；預覽與把手用，跟輸出同一套）。"""
+    rect = [float(v) for v in (item.get("rect") or [0.0, 0.0, 1.0, 1.0])]
+    keys = overlay_keys_safe(item)
+    if keys.get("x") or keys.get("y"):
+        start, _end = item_span("overlays", item, total)
+        local = float(seconds) - start
+        for prop, n in (("x", 0), ("y", 1)):
+            if keys.get(prop):
+                rect[n] = round(keyframes.value_at(keys[prop], local), 4)
+    return rect
+
+
+def overlay_opacity_at(item: dict, local: float) -> float:
+    """E-13g2：這段疊加第 local 秒（這一段裡）的不透明度：有關鍵影格照補間，沒有就是固定的那個。"""
+    keys = overlay_keys_safe(item)
+    if keys.get("opacity"):
+        return min(max(keyframes.value_at(keys["opacity"], local), 0.0), 1.0)
+    return overlay_opacity(item)
+
+
 def overlay_alpha(item: dict, seconds: float, total: float) -> float:
     """
     輸出的第 seconds 秒這段疊加的不透明度（不透明度 × 淡入淡出，0～1；不在這段裡回傳 0）。
@@ -897,7 +980,7 @@ def overlay_alpha(item: dict, seconds: float, total: float) -> float:
         factor = min(factor, (t - start) / fades["fade_in"])
     if fades.get("fade_out"):
         factor = min(factor, (end - t) / fades["fade_out"])
-    return round(overlay_opacity(item) * min(max(factor, 0.0), 1.0), 4)
+    return round(overlay_opacity_at(item, t - start) * min(max(factor, 0.0), 1.0), 4)
 
 
 def position_rect(key: str) -> list:

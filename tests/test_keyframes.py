@@ -78,6 +78,26 @@ check("拖過頭夾住", kf.move_key(k, 1.0, 9, "x", length=4)[-1]["t"] == 4.0 a
 check("拖到別的上面：蓋掉那一個", [(i["t"], i["v"]) for i in kf.move_key(k, 0.0, 1.0, "x")] == [(1.0, 0.1)])
 check("拖不存在的：不變", kf.move_key(k, 7, 8, "x") == k)
 
+# ----- 3b：修頭、分割（E-13g2）-----
+k3 = kf.normalize([{"t": 0, "v": 0}, {"t": 2, "v": 1, "ease": "ease"}, {"t": 4, "v": 0}], "x")
+head, tail = kf.split(k3, 1.0)
+check("切在中間：前段尾巴補那一刻的值", head == [{"t": 0.0, "v": 0.0, "ease": "linear"}, {"t": 1.0, "v": 0.5, "ease": "linear"}], str(head))
+check("切在中間：後段從 0 秒、那一刻的值開始，後面的往前移", tail == [{"t": 0.0, "v": 0.5, "ease": "linear"},
+      {"t": 1.0, "v": 1.0, "ease": "ease"}, {"t": 3.0, "v": 0.0, "ease": "linear"}], str(tail))
+ok = all(abs(kf.value_at(head, t / 10) - kf.value_at(k3, t / 10)) < 1e-9 for t in range(0, 11)) and \
+    all(abs(kf.value_at(tail, t / 10) - kf.value_at(k3, 1 + t / 10)) < 1e-9 for t in range(0, 30))
+check("切開之後兩段接起來跟原本一樣（直線的地方）", ok)
+h2, t2 = kf.split(k3, 2.0)
+check("切在關鍵影格上：不重複補", [k["t"] for k in h2] == [0.0, 2.0] and [k["t"] for k in t2] == [0.0, 2.0]
+      and t2[0]["ease"] == "ease", str((h2, t2)))
+check("切在最後一個之後：後段只剩那一刻的值", kf.split(k3, 5.0)[1] == [{"t": 0.0, "v": 0.0, "ease": "linear"}])
+check("沒有關鍵影格：切開都是空的", kf.split([], 1) == ([], []))
+sh = kf.shift(k3, 1.0)
+check("修頭 1 秒：跟著內容走、0 秒補值", sh[0] == {"t": 0.0, "v": 0.5, "ease": "linear"} and [k["t"] for k in sh] == [0.0, 1.0, 3.0], str(sh))
+check("修頭剛好到關鍵影格：不補", [k["t"] for k in kf.shift(k3, 2.0)] == [0.0, 2.0])
+check("往左拉長（負的）：整串往後", [k["t"] for k in kf.shift(k3, -1.0)] == [1.0, 3.0, 5.0])
+check("不改原本的", k3[0] == {"t": 0.0, "v": 0.0, "ease": "linear"})
+
 # ----- 4 -----
 check("說明", kf.describe(lin, "x") == "左右位置 2 個關鍵影格（1～3 秒）" and kf.describe([], "x") == ""
       and kf.describe(kf.normalize([{"t": 0.5, "v": 1}], "volume"), "volume") == "音量 1 個關鍵影格（0.5 秒）")
