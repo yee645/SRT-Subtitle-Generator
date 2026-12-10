@@ -724,6 +724,34 @@ class TimelineView(QGraphicsView):
             label.setPos(x0 + 5, y + 6)
             self.scene_.addItem(chip)
             self.main_items.append(chip)
+        times = getattr(self, "main_key_times", [])
+        if times and self.main_segments:  # E-13g4b2：主片縮放的關鍵影格（同疊加塊下緣的小菱形）
+            r = KEY_MARK_PX / 2.0
+            ym = y + h - r - 2
+            for t in times:
+                x = t * pps
+                mark = QGraphicsPolygonItem(QPolygonF([QPointF(x, ym - r), QPointF(x + r, ym), QPointF(x, ym + r),
+                                                       QPointF(x - r, ym)]))
+                mark.setBrush(QBrush(self.colors["track_sel_pen"]))
+                mark.setPen(QPen(self.colors["fade_edge"], 1))
+                mark.setZValue(7.5)
+                mark.setAcceptedMouseButtons(Qt.NoButton)
+                mark.setToolTip(f"主片縮放的關鍵影格（{t:.2f} 秒；屬性面板「主片段」可以改）")
+                mark.setData(0, "main_key")
+                mark.setData(1, x)
+                self.scene_.addItem(mark)
+                self.main_items.append(mark)
+
+    def set_main_key_times(self, times):
+        """E-13g4b2：主片縮放關鍵影格的時間（原檔的第幾秒）：畫面軌下緣每個一個小菱形。"""
+        times = [float(t) for t in (times or ())]
+        if times != getattr(self, "main_key_times", []):
+            self.main_key_times = times
+            self._build_main()
+
+    def main_key_marks(self):
+        """畫面軌上畫著的縮放小菱形的 x（測試用）。"""
+        return [item.data(1) for item in self.main_items if item.data(0) == "main_key"]
 
     def set_main_effects_note(self, note):
         """E-13e2b：主片畫面特效的一句話（vfx.describe）；空字串＝不畫標籤。"""
