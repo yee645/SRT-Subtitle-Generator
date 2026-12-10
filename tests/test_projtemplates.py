@@ -152,10 +152,53 @@ check("全部＝內建＋自己的", [t["code"] for t in pt.all_templates(messy)
 
 # ----- 5 -----
 lines = pt.describe(talk)
-check("說明五行", len(lines) == 5, lines)
+check("說明六行（E-13h2a 加文字）", len(lines) == 6 and lines[5] == "文字：片頭「下方字條」", lines)
 check("說明：口播有底條、硬切、沒有特效", "55%" in lines[1] and lines[3] == "轉場：硬切" and lines[4] == "畫面特效：沒有", lines)
 vl = pt.describe(vlog)
 check("說明：Vlog 寫出溶接與特效", "溶接 0.8 秒" in vl[3] and "暖色 40%" in vl[4], vl)
+
+# ----- 6：片頭片尾的文字（E-13h2a）-----
+from subtitle import texttemplates as tt  # noqa: E402
+cinema = next(t for t in pt.BUILTIN if t["code"] == "cinema")
+tutorial = next(t for t in pt.BUILTIN if t["code"] == "tutorial")
+mine = {"text": "我自己加的", "at": 10.0, "duration": 2.0}
+r = pt.apply(cinema, texts=[mine], total=60.0)
+marks = [i.get(pt.TEXT_MARK) for i in r["texts"]]
+check("電影感：自己的照留、放片頭標題卡與片尾感謝", r["texts"][0] == mine and marks[1:] == ["start:title", "end:thanks"], marks)
+check("片頭從 0 秒、片尾結束在片尾、樣子照文字模板", r["texts"][1]["at"] == 0.0 and r["texts"][2]["at"] == 56.0
+      and r["texts"][2]["duration"] == 4.0 and tt.matches(tt.find("thanks"), r["texts"][2]) and r["texts"][1]["text"] == "標題")
+check("不改傳進來的清單", mine == {"text": "我自己加的", "at": 10.0, "duration": 2.0})
+r["texts"][2]["text"] = "謝謝大家"
+r2 = pt.apply(tutorial, texts=r["texts"], total=60.0)
+check("換模板：沒改字的拿掉、改過字的照留（拿掉記號）、放新的",
+      [i["text"] for i in r2["texts"]] == ["我自己加的", "謝謝大家", "第一章"]
+      and pt.TEXT_MARK not in r2["texts"][1] and r2["texts"][2][pt.TEXT_MARK] == "start:chapter",
+      str(r2["texts"]))
+check("再套同一個：不會重複放", len(pt.apply(tutorial, texts=r2["texts"], total=60.0)["texts"]) == 3)
+check("沒有片長：文字原樣", pt.apply(cinema, texts=[mine], total=0)["texts"] == [mine]
+      and pt.apply(cinema, texts=None)["texts"] == [])
+look = {k: r2[k] for k in ("style", "seam", "effects", "texts", "total")}
+check("目前：教學（文字也對得上）", pt.current(pt.all_templates(), **look) == "tutorial")
+check("模板的文字被刪掉：不算目前", pt.current(pt.all_templates(), **dict(look, texts=r2["texts"][:2])) == "")
+check("沒片長時不比文字", pt.current(pt.all_templates(), **dict(look, texts=[], total=0)) == "tutorial")
+short = pt.apply(cinema, texts=[], total=2.0)["texts"]
+check("片子比文字短：片尾從 0 秒、放到片尾", short[1]["at"] == 0.0 and short[1]["duration"] == 2.0, str(short))
+saved = pt.capture("有字的", [], **look)["template"]
+check("存成自己的：記下模板放的文字（自己加的、改過字的不算）", saved["texts"] == [{"where": "start", "template": "chapter"}])
+check("存成自己的：可以照樣套", [i.get(pt.TEXT_MARK) for i in pt.apply(saved, texts=[], total=30)["texts"]] == ["start:chapter"])
+for bad in ([{"where": "middle", "template": "title"}], [{"where": "start", "template": "user:1"}], "title",
+            [{"where": "start", "template": c} for c in tt.BUILTIN_CODES]):
+    try:
+        pt.normalize(dict(cinema, texts=bad))
+        ok = False
+    except pt.TemplateError:
+        ok = True
+    check(f"不合理的文字擋掉：{str(bad)[:30]}", ok)
+check("重複的只算一次", pt.normalize(dict(cinema, texts=[{"where": "end", "template": "thanks"}] * 2))["texts"]
+      == [{"where": "end", "template": "thanks"}])
+check("舊的自己的模板（沒有文字）照樣讀得到", pt.normalize_user([{"code": "user:1", "name": "舊", "look": {},
+                                                    "seam": {}, "effects": []}])[0]["texts"] == [])
+check("內建每組都有片頭或片尾文字", all(pt.normalize(t)["texts"] for t in pt.BUILTIN))
 
 print()
 if failures:

@@ -17,6 +17,7 @@ E-1 只換外殼：**功能一個不少、也不另寫一份**。`EditorWindow` 
 
 3.1 起（E-7b）新介面預設就是這個版面；`python main.py --qt --tabs`（或狀態列的〔改用四頁籤版面…〕）開回四頁籤。
 """
+import copy
 import os
 import shutil
 import tempfile
@@ -288,7 +289,7 @@ FEATURE_MAP = (
     ("AI 找素材（E-14b1 新增：素材庫搜尋框旁〔AI 找〕；開了 AI 助手才出現，只送那句話，在本機照標籤與名稱排序）",
      "media_bin.ai_btn", "left:media"),
     ("專案模板（E-13h1 新增：檔案選單；直式短片、口播、教學、Vlog、電影感一鍵套好字幕外觀、底條、字幕動畫、轉場、"
-     "畫面特效，可以還原；目前的樣子可以存成自己的模板）", "player_panel.save_project_btn", "top"),
+     "畫面特效，E-13h2a 再放片頭片尾的文字模板，可以還原；目前的樣子可以存成自己的模板）", "player_panel.save_project_btn", "top"),
     ("AI 助手設定（E-14a 新增：檔案選單；不使用／本機開源模型／雲端 Claude、Gemini、OpenAI、自訂，各家金鑰分開記，可測試連線）",
      "player_panel.save_project_btn", "top"),
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
@@ -2030,10 +2031,15 @@ class EditorWindow(MainWindow):
         return dlg
 
     def project_look(self):
-        """模板管的那幾項現在的樣子：{"style", "seam", "effects"}（給 projtemplates 比對、存成模板、還原）。"""
+        """
+        模板管的那幾項現在的樣子：{"style", "seam", "effects", "texts", "total"}（給 projtemplates 比對、存成模板、
+        還原）。texts＝文字軌（E-13h2a）；total＝片長，還沒開影片是 0（不放文字）。
+        """
         p = self.player_panel
         seam = {"type": p.seam_combo.currentData() or "", "duration": round(p.seam_spin.value(), 3)}
-        return {"style": dict(p._style), "seam": seam, "effects": [dict(i) for i in p.main_effects]}
+        total = p.media_duration() if p.media_path else 0
+        return {"style": dict(p._style), "seam": seam, "effects": [dict(i) for i in p.main_effects],
+                "texts": copy.deepcopy(p.tracks["texts"]), "total": total if total > 0 else 0}
 
     def restore_project_look(self, look):
         """
@@ -2054,6 +2060,11 @@ class EditorWindow(MainWindow):
         p._on_seam_changed()  # 種類沒變時下拉不會通知
         if p.media_path:
             p.set_main_effects(look["effects"])
+        texts = look.get("texts")
+        if p.media_path and texts is not None and texts != p.tracks["texts"]:
+            p.tracks["texts"] = copy.deepcopy(texts)  # 文字軌照樣進 Ctrl+Z（refresh_tracks 記一筆）
+            p.refresh_tracks()
+            self._sync_text_templates()
         self._fill_pictures()
         return True
 
@@ -2062,7 +2073,9 @@ class EditorWindow(MainWindow):
         new = projtemplates.apply(template, **self.project_look())
         if not self.restore_project_look(new):
             return False
-        self.statusBar().showMessage(f"已套用專案模板「{template['name']}」：字幕外觀、轉場、畫面特效都換好了", 6000)
+        texts = self.player_panel.media_path and projtemplates.normalize(template)["texts"]
+        self.statusBar().showMessage(f"已套用專案模板「{template['name']}」：字幕外觀、轉場、畫面特效"
+                                     + ("、片頭片尾的字都換好了" if texts else "都換好了"), 6000)
         return True
 
     # ---- 把素材收進專案資料夾（E-13a1c）----

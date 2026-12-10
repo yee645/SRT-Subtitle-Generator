@@ -218,6 +218,42 @@ else:
     check("還沒開影片：特效沒有對象、不收", win2.player_panel.main_effects == [])
     win2.close()
 
+    check("還沒開影片：不放文字", win2.player_panel.tracks["texts"] == [])
+
+    # ----- 9：片頭片尾的文字（E-13h2a）-----
+    cinema = next(t for t in pt.BUILTIN if t["code"] == "cinema")
+    tutorial = next(t for t in pt.BUILTIN if t["code"] == "tutorial")
+    p.tracks["texts"] = []
+    p.refresh_tracks()
+    check("自己加一段文字", p.add_text(at=1.0, text="我加的"))
+    select(dlg, cinema["code"])
+    check("套電影感", dlg.apply_selected())
+    marks = [i.get(pt.TEXT_MARK) for i in p.tracks["texts"]]
+    check("文字軌：自己的照留、放片頭標題與片尾感謝", [i["text"] for i in p.tracks["texts"]] == ["我加的", "標題", "感謝收看"]
+          and marks == [None, "start:title", "end:thanks"], str(p.tracks["texts"]))
+    check("狀態列講片頭片尾的字", "片頭片尾的字都換好了" in win.statusBar().currentMessage(), win.statusBar().currentMessage())
+    check("電影感標「目前」", rows(dlg)[list(pt.BUILTIN_CODES).index("cinema")].endswith(ptq.NOW_MARK), rows(dlg))
+    p.tracks["texts"][2]["text"] = "謝謝收看"
+    p.refresh_tracks()
+    select(dlg, tutorial["code"])
+    dlg.apply_selected()
+    check("換教學：沒改字的拿掉、改過字的留、放章節標題",
+          [i["text"] for i in p.tracks["texts"]] == ["我加的", "謝謝收看", "第一章"], str(p.tracks["texts"]))
+    p.undo()
+    check("Ctrl+Z：文字軌回到套教學之前", [i["text"] for i in p.tracks["texts"]] == ["我加的", "標題", "謝謝收看"],
+          str(p.tracks["texts"]))
+    p.tracks["texts"] = [dict(i) for i in p.tracks["texts"][:1]]
+    p.refresh_tracks()
+    dlg.apply_selected()
+    check("還原套用前：文字也放回", dlg.restore_before() and [i["text"] for i in p.tracks["texts"]] == ["我加的"])
+    dlg.apply_selected()
+    dlg.apply_selected()
+    check("同一個連套兩次：不重複放", [i["text"] for i in p.tracks["texts"]] == ["我加的", "第一章"], str(p.tracks["texts"]))
+    dlg._ask_name = lambda suggestion: "我的教學"
+    dlg.apply_selected()
+    mine = dlg.save_current()
+    check("存成自己的：記下片頭章節標題", mine is not None and mine["texts"] == [{"where": "start", "template": "chapter"}])
+
     # ----- 8 -----
     try:
         win.apply_editor_theme("light")
