@@ -242,6 +242,7 @@ FEATURE_MAP = (
     ("素材屬性：音量、循環、講話時壓低、配樂設定", "player_panel.volume_spin", "inspector"),
     ("素材屬性：位置、帶聲音", "player_panel.position_combo", "inspector"),
     ("素材屬性：不透明度（E-12b 新增，四頁籤也有）", "player_panel.opacity_spin", "inspector"),
+    ("素材屬性：關鍵影格（E-13g2 新增：疊加的位置、不透明度在時間上變化；◆ 打、◀ ▶ 跳、緩入緩出）", "player_panel.overlay_keys_box", "inspector"),
     ("素材屬性：淡入淡出（E-12c 新增，四頁籤也有）", "player_panel.fade_in_spin", "inspector"),
     ("素材屬性：音樂的淡入淡出（E-12f 新增，四頁籤也有）", "player_panel.music_fade_in_spin", "inspector"),
     ("疊加素材的畫面調整（E-8d 攤在屬性面板）", "overlay_picture", "inspector"),
@@ -1103,9 +1104,14 @@ class EditorWindow(MainWindow):
         self.overlay_effects = EffectControls(self._apply_overlay_effects)
         self.overlay_effects.setObjectName("overlayEffects")
         col.addWidget(self.overlay_effects)
+        # E-13g2：關鍵影格（位置、不透明度）放在特效後面
+        self.overlay_keys_title = _title("關鍵影格", "sectionTitle")
+        col.addWidget(self.overlay_keys_title)
+        col.addWidget(p.overlay_keys_box)
         p._prop_widgets["overlays"] = tuple(w for w in p._prop_widgets["overlays"]
                                            if w is not p.overlay_picture_btn) + (
-            self.overlay_picture, self.overlay_effects_title, self.overlay_effects)
+            self.overlay_picture, self.overlay_effects_title, self.overlay_effects,
+            self.overlay_keys_title, p.overlay_keys_box)
         p.overlay_picture_btn.setVisible(False)
         col.addStretch(1)
         # 一串連續調整只記一筆復原（E-8b 的做法）：放開滑桿、裁切數字框按 Enter 或離開才算一筆；

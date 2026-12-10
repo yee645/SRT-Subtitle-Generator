@@ -118,6 +118,39 @@ def move_key(keys, t: float, new_t: float, prop: str, length: float | None = Non
     return normalize(rest + [dict(old, t=new_t)], prop)
 
 
+def _ease_at(keys, t: float) -> str:
+    """t 落在哪一段：那一段開頭那個的補間（拿來接在切開的地方，動作才接得上）。"""
+    prev = [k for k in keys if k["t"] <= t]
+    return prev[-1]["ease"] if prev else "linear"
+
+
+def shift(keys, delta: float) -> list:
+    """
+    這一段的開頭往後挪 delta 秒（修頭）：關鍵影格跟著內容走（時間都減 delta）；挪掉的那一段有關鍵影格的話，
+    在新的 0 秒補一個那一刻的值，動作才不會跳。delta ≤ 0 時整串往後移。回傳新的清單。
+    """
+    if not keys:
+        return []
+    delta = float(delta)
+    moved = [dict(k, t=round(k["t"] - delta, 3)) for k in keys]
+    kept = [k for k in moved if k["t"] >= 0]
+    if len(kept) < len(moved) and (not kept or kept[0]["t"] > 0):
+        kept.insert(0, {"t": 0.0, "v": round(value_at(keys, delta), 4), "ease": _ease_at(keys, delta)})
+    return kept
+
+
+def split(keys, offset: float) -> tuple:
+    """在這一段的第 offset 秒切開：(前段, 後段)。切點兩邊各補一個那一刻的值（前段的尾、後段的頭）。"""
+    if not keys:
+        return [], []
+    offset = float(offset)
+    here = round(value_at(keys, offset), 4)
+    head = [dict(k) for k in keys if k["t"] < offset - NEAR / 2]
+    if len(head) < len(keys) and (not head or abs(head[-1]["t"] - offset) >= NEAR):
+        head.append({"t": round(offset, 3), "v": here, "ease": "linear"})
+    return head, shift(keys, offset)
+
+
 def expr(keys, offset: float = 0.0, var: str = "t") -> str:
     """
     轉成 ffmpeg 運算式（keys 要先 normalize、至少一個）。offset：這一段在輸出裡從第幾秒開始

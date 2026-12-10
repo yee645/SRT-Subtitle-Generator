@@ -177,6 +177,7 @@ ZOOM_STEP = 1.25
 
 EDGE_PX = 6   # 字幕塊左右邊多少像素內算「抓到邊」
 FADE_HANDLE_PX = 7  # 疊加塊淡入淡出把手（E-12e）：塊的上緣這麼高、把手左右這麼寬內算抓到
+KEY_MARK_PX = 8     # 關鍵影格小菱形的寬高（E-13g2）
 SNAP_PX = 8   # 離吸附點（播放頭、鄰句的邊）多少像素內就貼上去
 MOVE_START_PX = 4  # 按住字幕塊身體移動超過這麼多像素才算「整句拖曳」，以內是點選
 NUDGE_SEC = 0.1    # ←／→ 微調選取那句一次移動多少秒
@@ -2178,6 +2179,9 @@ class TimelineView(QGraphicsView):
             opacity = assemble_mod.overlay_opacity(data)
             if opacity < 1.0:
                 marks.append(f"不透明度 {opacity * 100:.0f}%")
+            key_count = len({k["t"] for v in assemble_mod.overlay_keys_safe(data).values() for k in v})
+            if key_count:  # E-13g2
+                marks.append(f"關鍵影格 {key_count} 個")
             effects = vfx.describe(data.get("effects")) if data.get("effects") else ""
             if effects:  # E-13e2：塊上的字與提示寫出特效
                 marks.append(f"特效 {effects}")
@@ -2200,6 +2204,8 @@ class TimelineView(QGraphicsView):
         if kind != "texts":
             self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
                              handles=self.track_selected == (kind, index) and kind not in self.tracks_locked)
+        if kind == "overlays":  # E-13g2：關鍵影格畫小菱形（塊的下緣）
+            self._draw_key_marks(item, rect, data, pps)
         if kind in self.tracks_locked:  # E-12j：鎖住的軌畫斜線（照 Premiere）
             hatch = QGraphicsRectItem(rect, item)
             hatch.setBrush(QBrush(self.colors["lock_hatch"], Qt.BDiagPattern))
@@ -2222,6 +2228,22 @@ class TimelineView(QGraphicsView):
             item.setFlag(QGraphicsItem.ItemClipsChildrenToShape, True)
         self.scene_.addItem(item)
         return item
+
+    def _draw_key_marks(self, item, rect, data, pps):
+        """E-13g2：疊加塊下緣每個關鍵影格一個小菱形（位置、不透明度同一個時間只畫一個）。回傳畫了幾個。"""
+        keys = assemble_mod.overlay_keys_safe(data)
+        times = sorted({k["t"] for v in keys.values() for k in v})
+        r = KEY_MARK_PX / 2.0
+        y = rect.bottom() - r - 2
+        for t in times:
+            x = rect.left() + min(t * pps, rect.width())
+            mark = QGraphicsPolygonItem(QPolygonF([QPointF(x, y - r), QPointF(x + r, y), QPointF(x, y + r),
+                                                   QPointF(x - r, y)]), item)
+            mark.setBrush(QBrush(self.colors["track_sel_pen"]))
+            mark.setPen(QPen(self.colors["fade_edge"], 1))
+            mark.setData(0, "keyframe")
+            mark.setZValue(1)
+        return len(times)
 
     def _draw_fades(self, item, rect, fades, pps, handles=False):
         """

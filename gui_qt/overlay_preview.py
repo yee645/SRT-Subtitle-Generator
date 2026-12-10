@@ -110,7 +110,7 @@ class OverlayPreview(QObject):
         for index, source in active:
             item = overlays[index]
             path = str(item.get("path", ""))
-            rect = tuple(float(v) for v in (item.get("rect") or (0.0, 0.0, 1.0, 1.0)))
+            rect = tuple(assemble_mod.overlay_rect_at(item, seconds, total))  # E-13g2：位置有關鍵影格照補間
             if source is None:
                 art = path if self._image(path) is not None else None
             else:
