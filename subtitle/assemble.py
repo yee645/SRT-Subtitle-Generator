@@ -277,7 +277,7 @@ def _music_fades(item: dict, total: float) -> str:
     return text
 
 
-OVERLAY_KEY_PROPS = ("x", "y", "opacity")  # E-13g2：疊加會變的值（大小在 E-13g4）
+OVERLAY_KEY_PROPS = ("x", "y", "opacity", "scale")  # E-13g2 位置、不透明度；E-13g4a 大小（倍數，以框的中心放大縮小）
 MUSIC_KEY_PROPS = ("volume",)               # E-13g3：音樂會變的值
 MUSIC_MAX_VOLUME = 2.0                      # 同音樂段 volume 的上限
 
@@ -541,10 +541,8 @@ def build_command(timeline: dict, output_path: str, media: dict,
             alpha.append(keyframes.alpha_filter(keys["opacity"], item["at"]))
         elif item.get("opacity", 1.0) < 1.0:  # 不透明度：整個框（含補的黑邊）一起變淡，同預覽
             alpha.append(f"colorchannelmixer=aa={_fmt(item['opacity'])}")
-        if keys.get("x"):  # E-13g2：位置會變（overlay 每一格重算 x／y）
-            ox = keyframes.quoted(f"{width}*({keyframes.expr(keys['x'], item['at'])})")
-        if keys.get("y"):
-            oy = keyframes.quoted(f"{height}*({keyframes.expr(keys['y'], item['at'])})")
+        x_expr = f"{width}*({keyframes.expr(keys['x'], item['at'])})" if keys.get("x") else None
+        y_expr = f"{height}*({keyframes.expr(keys['y'], item['at'])})" if keys.get("y") else None
         fades = overlay_fades(item, length)  # 片尾剪掉的那段：淡出照剪完的長度算
         if fades.get("fade_in"):  # E-12c：這段自己的淡入淡出（時間是輸出的時間，素材已經挪到 at）
             alpha.append(f"fade=t=in:st={_fmt(item['at'])}:d={_fmt(fades['fade_in'])}:alpha=1")
@@ -554,6 +552,17 @@ def build_command(timeline: dict, output_path: str, media: dict,
         if alpha:
             filters.append(f"[ov{n}]format=yuva420p,{','.join(alpha)}[ovo{n}]")
             layer = f"ovo{n}"
+        if keys.get("scale"):  # E-13g4a：大小會變——每一格重新縮放，以框的中心放大縮小（overlay 的 w／h 是這一格的大小）
+            s = keyframes.expr(keys["scale"], item["at"])
+            filters.append(f"[{layer}]scale=w='max(2,2*trunc({ow}*({s})/2))':h='max(2,2*trunc({oh}*({s})/2))'"
+                           f":eval=frame[ovs{n}]")
+            layer = f"ovs{n}"
+            x_expr = f"{x_expr or ox}+({ow}-w)/2"
+            y_expr = f"{y_expr or oy}+({oh}-h)/2"
+        if x_expr:  # E-13g2：位置會變（overlay 每一格重算 x／y）
+            ox = keyframes.quoted(x_expr)
+        if y_expr:
+            oy = keyframes.quoted(y_expr)
         filters.append(f"[{video}][{layer}]overlay={ox}:{oy}:eof_action=pass:"
                        f"enable='between(t,{_fmt(item['at'])},{_fmt(end)})'[base{n + 1}]")
         video = f"base{n + 1}"
@@ -999,12 +1008,17 @@ def overlay_rect_at(item: dict, seconds: float, total: float) -> list:
     """E-13g2：輸出的第 seconds 秒這段疊加的框（位置有關鍵影格就照補間；預覽與把手用，跟輸出同一套）。"""
     rect = [float(v) for v in (item.get("rect") or [0.0, 0.0, 1.0, 1.0])]
     keys = overlay_keys_safe(item)
-    if keys.get("x") or keys.get("y"):
+    if keys.get("x") or keys.get("y") or keys.get("scale"):
         start, _end = item_span("overlays", item, total)
         local = float(seconds) - start
         for prop, n in (("x", 0), ("y", 1)):
             if keys.get(prop):
                 rect[n] = round(keyframes.value_at(keys[prop], local), 4)
+        if keys.get("scale"):  # E-13g4a：以框的中心放大縮小
+            s = keyframes.value_at(keys["scale"], local)
+            cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+            w, h = rect[2] * s, rect[3] * s
+            rect = [round(cx - w / 2, 4), round(cy - h / 2, 4), round(w, 4), round(h, 4)]
     return rect
 
 

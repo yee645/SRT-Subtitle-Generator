@@ -650,8 +650,10 @@ class PlayerPanel(QWidget):
         self.overlay_keys_box = KeyBar((
             ("position", "◆ 位置", "在播放頭這一刻打（或拿掉）位置的關鍵影格：打兩個以上，素材就會從一個位置移到另一個；"
                                    "打了之後在預覽上拖框＝改這一刻的位置"),
-            ("opacity", "◆ 不透明度", "在播放頭這一刻打（或拿掉）不透明度的關鍵影格；打了之後改上面的不透明度＝改這一刻的")),
-            "拿掉這段素材所有的關鍵影格（位置、不透明度回到固定的）")
+            ("opacity", "◆ 不透明度", "在播放頭這一刻打（或拿掉）不透明度的關鍵影格；打了之後改上面的不透明度＝改這一刻的"),
+            ("size", "◆ 大小", "在播放頭這一刻打（或拿掉）大小的關鍵影格（以框的中心放大縮小）：打了之後在預覽上拉框的角"
+                              "＝改這一刻的大小（E-13g4a）")),
+            "拿掉這段素材所有的關鍵影格（位置、不透明度、大小回到固定的）")
         self.overlay_keys_box.setObjectName("overlayKeys")
         self.music_keys_box = KeyBar((
             ("volume", "◆ 音量", "在播放頭這一刻打（或拿掉）音量的關鍵影格：打兩個以上，音樂就會在中間慢慢變大變小"
@@ -1473,8 +1475,8 @@ class PlayerPanel(QWidget):
                 self.set_track_props(rect=assemble_mod.position_rect(key))
 
     # ---- 關鍵影格（E-13g2 疊加、E-13g3 音樂）----
-    KEY_GROUPS = {"position": ("x", "y"), "opacity": ("opacity",), "volume": ("volume",)}
-    KEY_NAMES = {"position": "位置", "opacity": "不透明度", "volume": "音量"}
+    KEY_GROUPS = {"position": ("x", "y"), "opacity": ("opacity",), "size": ("scale",), "volume": ("volume",)}
+    KEY_NAMES = {"position": "位置", "opacity": "不透明度", "size": "大小", "volume": "音量"}
 
     def _keyed_selection(self):
         """選的是能打關鍵影格的素材（疊加、音樂）：(軌, 第幾段)；不是回傳 (None, -1)。"""
@@ -1532,8 +1534,11 @@ class PlayerPanel(QWidget):
             note = f"拿掉了 {now:.2f} 秒的{name}關鍵影格"
         else:
             if kind == "overlays":
-                rect = assemble_mod.overlay_rect_at(item, now, self.media_duration())
-                values = {"x": rect[0], "y": rect[1], "opacity": self._overlay_opacity_now(index)}
+                base = dict(item, keys={k: v for k, v in (item.get("keys") or {}).items() if k != "scale"})
+                rect = assemble_mod.overlay_rect_at(base, now, self.media_duration())  # 沒放大縮小的框（位置）
+                scale = assemble_mod.overlay_keys_safe(item).get("scale")
+                values = {"x": rect[0], "y": rect[1], "opacity": self._overlay_opacity_now(index),
+                          "scale": keyframes_mod.value_at(scale, local) if scale else 1.0}
             else:
                 values = {"volume": self._music_volume_now(index)}
             for prop in props:
@@ -1643,7 +1648,7 @@ class PlayerPanel(QWidget):
         bar.ease_box.blockSignals(False)
         bar.ease_box.setEnabled(bool(at_here) and bar.isEnabled())
         bar.clear_btn.setEnabled(bool(keys))
-        parts = [keyframes_mod.describe(keys[p], p) for p in ("x", "opacity", "volume") if keys.get(p)]
+        parts = [keyframes_mod.describe(keys[p], p) for p in ("x", "opacity", "scale", "volume") if keys.get(p)]
         bar.label.setText("、".join(parts).replace("左右位置", "位置") if parts
                           else "還沒有關鍵影格：移到想要的時間按〔◆〕打一個")
 
@@ -1676,27 +1681,45 @@ class PlayerPanel(QWidget):
     def _on_overlay_rect(self, rect):
         """
         放開：寫回那段素材的 rect（同一疊復原、輸出照新的位置）。E-13g2：位置有關鍵影格時，拖的是播放頭
-        這一刻的位置——在這一刻打（或改）x／y 的關鍵影格，大小照樣寫回 rect。
+        這一刻的位置——在這一刻打（或改）x／y 的關鍵影格。E-13g4a：大小有關鍵影格時，拉角＝在這一刻打大小的
+        關鍵影格（框本來的大小不變，以中心放大縮小）。
         """
         self._overlay_drag = None
+        raw = [float(v) for v in rect]  # 放大的框可以超出畫面：算大小與中心用沒夾過的
         rect = overlaydrag.clean(rect)
         index = self.selected_overlay()
         item = self.tracks["overlays"][index] if index >= 0 else {}
         keys = assemble_mod.overlay_keys_safe(item)
-        if keys.get("x") or keys.get("y"):
-            local = self._overlay_local_time(index)
-            new = {k: [dict(i) for i in v] for k, v in (item.get("keys") or {}).items()}
-            for prop, n in (("x", 0), ("y", 1)):
-                new[prop] = keyframes_mod.set_key(keys.get(prop, []), local, rect[n], prop)
-            base = list(item.get("rect") or [0.0, 0.0, 1.0, 1.0])
-            rect = [min(base[0], round(1.0 - rect[2], 4)), min(base[1], round(1.0 - rect[3], 4)), rect[2], rect[3]]
-            if self.set_track_props(rect=rect, keys=new):
-                self._status(f"在 {self.player.position() / 1000.0:.2f} 秒打了位置的關鍵影格（Ctrl+Z 復原）", 5000)
+        if not any(keys.get(p) for p in ("x", "y", "scale")):
+            if self.set_track_props(rect=rect):
+                self._status(overlaydrag.describe(rect) + "（Ctrl+Z 復原）", 5000)
             else:
                 self.refresh_overlays()
             return
-        if self.set_track_props(rect=rect):
-            self._status(overlaydrag.describe(rect) + "（Ctrl+Z 復原）", 5000)
+        local = self._overlay_local_time(index)
+        base = list(item.get("rect") or [0.0, 0.0, 1.0, 1.0])
+        new = {k: [dict(i) for i in v] for k, v in keys.items()}
+        what = []
+        if keys.get("scale"):
+            scale = raw[2] / base[2] if base[2] > 0 else 1.0
+            new["scale"] = keyframes_mod.set_key(keys["scale"], local, scale, "scale")
+            w, h = base[2], base[3]
+            x, y = raw[0] + raw[2] / 2 - w / 2, raw[1] + raw[3] / 2 - h / 2  # 中心不變
+            what.append("大小")
+        else:
+            w, h = rect[2], rect[3]
+            x, y = rect[0], rect[1]
+        x = round(min(max(x, 0.0), 1.0 - w), 4)
+        y = round(min(max(y, 0.0), 1.0 - h), 4)
+        if keys.get("x") or keys.get("y"):
+            for prop, value in (("x", x), ("y", y)):
+                new[prop] = keyframes_mod.set_key(keys.get(prop, []), local, value, prop)
+            rect = [min(base[0], round(1.0 - w, 4)), min(base[1], round(1.0 - h, 4)), w, h]
+            what.insert(0, "位置")
+        else:
+            rect = [x, y, w, h]
+        if self.set_track_props(rect=rect, keys=new):
+            self._status(f"在 {self.player.position() / 1000.0:.2f} 秒打了{'、'.join(what)}的關鍵影格（Ctrl+Z 復原）", 5000)
         else:
             self.refresh_overlays()
 
@@ -4015,14 +4038,17 @@ class KeyBar(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
-        row1 = QHBoxLayout()
-        for group, text, tip in groups:
+        rows = []
+        for n, (group, text, tip) in enumerate(groups):
+            if n % 2 == 0:  # 一行最多兩顆：屬性面板很窄
+                rows.append(QHBoxLayout())
             btn = QPushButton(text)
             btn.setCheckable(True)
             btn.setToolTip(tip)
             self.buttons[group] = btn
-            row1.addWidget(btn)
-        row1.addStretch(1)
+            rows[-1].addWidget(btn)
+        for row in rows:
+            row.addStretch(1)
         self.prev_btn = QPushButton("◀")
         self.prev_btn.setToolTip("跳到上一個關鍵影格")
         self.next_btn = QPushButton("▶")
@@ -4038,7 +4064,8 @@ class KeyBar(QWidget):
         self.label = QLabel()
         self.label.setWordWrap(True)
         self.label.setProperty("muted", True)
-        lay.addLayout(row1)
+        for row in rows:
+            lay.addLayout(row)
         lay.addLayout(row2)
         lay.addWidget(self.ease_box)  # 自己一行：屬性面板很窄（test_qt_timeline_fades 守著）
         lay.addWidget(self.label)
