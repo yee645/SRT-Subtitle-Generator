@@ -22,6 +22,9 @@
   那段（標籤「遊戲事件」）。〔裝到遊戲…〕把設定檔寫進遊戲資料夾（`INSTALL_DIR` 測試可換）。
 - E-15i2：〔做成精彩合輯〕旁的〔照興奮程度排〕：背景用本機 Whisper 轉寫每支片段（`HighlightScorer`，
   `TRANSCRIBE` 測試可換），`gamewords` 找興奮詞算分數，分數高的排前面。
+- E-15c2b：〔錄電腦播出的聲音〕：錄影時打開 WASAPI loopback（`sysaudio`，要裝 PyAudioWPatch），
+  `Feeder` 從本機 TCP 餵給 ffmpeg，跟麥克風混成一軌。第一次勾先提醒會錄到語音聊天裡別人的聲音。
+  打不開就照樣錄（沒有電腦的聲音），狀態講原因。`SYSAUDIO_AVAILABLE`、`OPEN_LOOPBACK` 測試可換。
 - 熱鍵用 `hotkey_qt.QtHotkey`，Windows 上註冊用另一個編號（`HOTKEY_ID`），不跟框選翻譯的熱鍵打架。
 """
 import os
@@ -37,7 +40,7 @@ from PySide6.QtCore import QObject, QProcess, QRectF, Qt, QTimer, Signal
 from PySide6.QtNetwork import QHostAddress, QTcpServer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QMenu, QSystemTrayIcon, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
+    QApplication, QCheckBox, QComboBox, QMenu, QMessageBox, QSystemTrayIcon, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
     QVBoxLayout,
 )
 
@@ -48,6 +51,7 @@ from subtitle import gameloud as gl
 from subtitle import gamestate as gs
 from subtitle import gamevisual as gv
 from subtitle import gamewords as gwd
+from subtitle import sysaudio as sa
 from subtitle import gamewatch as gw
 from subtitle import hotkey as hk
 
@@ -62,6 +66,10 @@ LOUD_COMPUTE = None             # 測試可以換掉量音量的函式；None＝
 LOUD_POLL_MS = 1000
 VISUAL_COMPUTE = None           # 測試換成 (path, start) -> [(時間, 動態, 閃光, 切畫面)]；None＝gamevisual（ffmpeg）
 NO_MIC_LOUD = "（沒選麥克風：「聲音突然變大就自動存」聽不到聲音，不會動）"             # 多久看一次有沒有新寫完的小段
+SYSAUDIO_AVAILABLE = None       # 測試換成 True／False；None＝看有沒有裝 PyAudioWPatch
+OPEN_LOOPBACK = None            # 測試換成 () -> (pa, stream, 取樣率, 聲道)；None＝sysaudio.open_loopback
+SYSTEM_AUDIO_WARNING = ("會錄到電腦播出的所有聲音：遊戲、音樂，還有語音聊天（Discord 等）裡別人的聲音。"
+                        "片段要分享出去前，記得確認別人同意。")
 TRANSCRIBE = None               # 測試換成 (path, config) -> 逐字稿；None＝transcriber.transcribe（只走本機）
 INSTALL_DIR = None              # 測試換成 () -> 遊戲資料夾；None＝問使用者
 RUN_KEY = None                  # 測試換成假的 Run 機碼；None＝Windows 的（autostart.WindowsRunKey）
@@ -77,6 +85,10 @@ STATES = {"idle": "沒在錄", "recording": "錄影中", "saving": "存片段中
 
 def available():
     return FORCE_AVAILABLE or sys.platform == "win32"
+
+
+def system_audio_available():
+    return sa.available() if SYSAUDIO_AVAILABLE is None else bool(SYSAUDIO_AVAILABLE)
 
 
 def ffmpeg_path():
@@ -229,6 +241,10 @@ class GameClipRecorder(QObject):
         self._loud_timer = QTimer(self)
         self._loud_timer.setInterval(LOUD_POLL_MS)
         self._loud_timer.timeout.connect(self.loud_tick)
+        self.system = None            # E-15c2b：(取樣率, 聲道, 埠)；錄影中有開電腦聲音才有
+        self.system_error = ""
+        self._loopback = None         # (pa, stream)
+        self.feeder = None
         self.events = GameEventServer(self)   # E-15f2：遊戲事件
         self.events.stateReceived.connect(self.on_game_state)
         self.tracker = gs.EventTracker()
@@ -248,18 +264,60 @@ class GameClipRecorder(QObject):
     def command(self, settings, encoder):
         if COMMAND_FOR is not None:
             return COMMAND_FOR(settings, self.buffer)
-        return gc.record_command(ffmpeg_path(), settings, encoder, self.buffer)
+        return gc.record_command(ffmpeg_path(), settings, encoder, self.buffer, system=self.system)
+
+    # ---- 電腦的聲音（E-15c2b）----
+    def _open_system(self):
+        """設定開著就打開 loopback、找埠；打不開不擋錄影，原因放 system_error。"""
+        self.system, self.system_error, self._loopback = None, "", None
+        if not self.settings["system_audio"]:
+            return
+        if not system_audio_available():
+            self.system_error = sa.INSTALL_HINT
+            return
+        try:
+            pa, stream, rate, channels = (OPEN_LOOPBACK or sa.open_loopback)()
+        except RuntimeError as exc:
+            self.system_error = str(exc)
+            return
+        self._loopback = (pa, stream)
+        self.system = (rate, channels, sa.free_port())
+
+    def _start_feeder(self):
+        if self.system is None:
+            return
+        rate, channels, port = self.system
+        self.feeder = sa.Feeder(self._loopback[1], rate, channels)
+        self.feeder.start(port)
+
+    def _close_system(self):
+        feeder, self.feeder = self.feeder, None
+        if feeder is not None:
+            feeder.stop()
+        loopback, self._loopback = self._loopback, None
+        if loopback is not None:
+            pa, stream = loopback
+            for close in (getattr(stream, "stop_stream", None), getattr(stream, "close", None),
+                          getattr(pa, "terminate", None)):
+                try:
+                    if close is not None:
+                        close()
+                except Exception:  # noqa: BLE001 —— 收尾失敗不影響錄好的片段
+                    pass
+        self.system = None
 
     def start(self, settings, encoder):
         """開始背景錄；回傳 True／False（不行時已經發 failed 講原因）。"""
         if self.recording:
             return True
         self.settings = gc.normalize_settings(settings)
+        self._open_system()
         try:
             cmd = self.command(self.settings, encoder)
             os.makedirs(self.buffer, exist_ok=True)
             gc.clear_buffer(self.buffer)
         except (gc.GameClipError, OSError) as exc:
+            self._close_system()
             self.failed.emit(str(exc))
             return False
         self._stopping = False
@@ -269,7 +327,9 @@ class GameClipRecorder(QObject):
         self.process.errorOccurred.connect(self._on_error)
         self.process.start(cmd[0], cmd[1:])
         if not self.process.waitForStarted(5000):
+            self._close_system()
             return False  # _on_error 已經講了
+        self._start_feeder()
         self._start_loud()
         self.session = gc.session_tag(datetime.datetime.now())
         self._kinds = []
@@ -317,7 +377,8 @@ class GameClipRecorder(QObject):
     def _stop_loud(self):
         self._loud_timer.stop()
         self.loud = self.visual = self.vote = None
-        self.events.close()  # 停錄的地方都會叫這裡：遊戲事件也一起停
+        self.events.close()
+        self._close_system()  # 停錄的地方都會叫這裡：遊戲事件也一起停
 
     def loud_tick(self):
         """看緩衝裡新寫完的小段（最後一段還在寫，不看），量音量、餵給觸發器；觸發了就存剛剛那段。回傳觸發幾次。"""
@@ -608,6 +669,9 @@ class GameClipDialog(QDialog):
         form.addRow("畫面", self.fps_combo)
         form.addRow("存剛剛", self.keep_spin)
         form.addRow("麥克風", self.mic_combo)
+        self.system_box = QCheckBox("錄電腦播出的聲音（遊戲、語音聊天；跟麥克風混成一軌）")
+        self.system_box.setToolTip(SYSTEM_AUDIO_WARNING)
+        form.addRow("", self.system_box)
         form.addRow("熱鍵", self.hotkey_edit)
         form.addRow("", self.auto_box)
         form.addRow("", self.tray_box)
@@ -674,6 +738,7 @@ class GameClipDialog(QDialog):
         self.session_btn.clicked.connect(lambda _c=False: self.show_session())
         self.install_btn.clicked.connect(lambda _c=False: self.install_to_game())
         self.rank_box.toggled.connect(self._on_rank_toggled)
+        self.system_box.toggled.connect(self._on_system_toggled)
         self.highlight_btn.clicked.connect(lambda _c=False: self.make_highlight())
         self._on_source()
         self._update_buttons()
@@ -701,6 +766,7 @@ class GameClipDialog(QDialog):
         self.loud_cap_spin.setValue(s["loud_cap"])
         self.loud_visual_box.setChecked(s["loud_visual"])
         self.rank_box.setChecked(s["highlight_rank"])
+        self.system_box.setChecked(s["system_audio"])
         self.events_box.setChecked(s["events"])
         self.events_level_combo.setCurrentIndex(max(0, self.events_level_combo.findData(s["events_level"])))
         self.tray_box.setChecked(s["tray"])
@@ -838,6 +904,7 @@ class GameClipDialog(QDialog):
                     "auto": self.auto_box.isChecked(), "loud": self.loud_box.isChecked(),
                     "loud_level": self.loud_level_combo.currentData(), "loud_cap": self.loud_cap_spin.value(),
                     "loud_visual": self.loud_visual_box.isChecked(), "highlight_rank": self.rank_box.isChecked(),
+                    "system_audio": self.system_box.isChecked(),
                     "events": self.events_box.isChecked(), "events_level": self.events_level_combo.currentData()})
         out = gc.normalize_settings(raw)
         if not out["events_token"]:
@@ -899,8 +966,9 @@ class GameClipDialog(QDialog):
             self.auto.started_by_user()  # 自己按開始的：遊戲切走也不自動停
         self._remember_game()
         self.enable_hotkey()
-        if self.recorder.events_error:
-            self.status_label.setText(f"{self.status_label.text()}{self.recorder.events_error}。")
+        for note in (self.recorder.system_error, self.recorder.events_error):
+            if note:
+                self.status_label.setText(f"{self.status_label.text()}{note}。")
         return True
 
     def stop(self):
@@ -966,6 +1034,9 @@ class GameClipDialog(QDialog):
         self.tray_box.setEnabled(available())
         self.boot_box.setEnabled(boot_supported())
         self.loud_visual_box.setEnabled(not rec and self.loud_box.isChecked())  # 只在看聲音時有意義
+        self.system_box.setEnabled(not rec and system_audio_available())
+        if not system_audio_available():
+            self.system_box.setToolTip(sa.INSTALL_HINT)
         for widget in (self.loud_box, self.loud_level_combo, self.loud_cap_spin,
                        self.events_box, self.events_level_combo, self.install_btn,
                        self.source_combo, self.exe_edit, self.exe_btn, self.game_combo, self.monitor_spin, self.fps_combo,
@@ -975,7 +1046,8 @@ class GameClipDialog(QDialog):
     def _on_state(self, state):
         self._update_buttons()
         if state == "recording":
-            note = NO_MIC_LOUD if self.settings["loud"] and not self.settings["mic"] else ""
+            hears = self.settings["mic"] or self.recorder.system is not None
+            note = NO_MIC_LOUD if self.settings["loud"] and not hears else ""
             self.status_label.setText(f"{STATES[state]}。{getattr(self, '_hotkey_text', '')}{note}")
         elif state == "saving":
             self.status_label.setText(STATES[state])
@@ -984,6 +1056,27 @@ class GameClipDialog(QDialog):
         more = f"這一場還能自動存 {remaining} 支" if remaining else "這一場自動存的已經到上限"
         what = "聲音突然變大、畫面也很激烈" if self.recorder.vote is not None else "聲音突然變大"
         self.status_label.setText(f"{what}，自動存剛剛那段（{more}）。")
+
+    def _confirm_system_audio(self):
+        """第一次勾〔錄電腦播出的聲音〕：提醒會錄到別人的聲音（測試換掉）。回傳 True＝要錄。"""
+        box = QMessageBox(self)
+        box.setWindowTitle("錄電腦播出的聲音")
+        box.setText(SYSTEM_AUDIO_WARNING)
+        ok = box.addButton("知道了，要錄", QMessageBox.AcceptRole)
+        box.addButton("先不要", QMessageBox.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def _on_system_toggled(self, on):
+        if on and not self.settings.get("system_audio_warned"):
+            if not self._confirm_system_audio():
+                self.system_box.blockSignals(True)
+                self.system_box.setChecked(False)
+                self.system_box.blockSignals(False)
+                return
+            self.settings["system_audio_warned"] = True
+        self.settings["system_audio"] = bool(on)
+        self._store()
 
     def status_label_set(self, text):
         self.status_label.setText(text)
