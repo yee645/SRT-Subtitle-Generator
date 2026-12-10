@@ -646,42 +646,22 @@ class PlayerPanel(QWidget):
                 combo.setItemData(combo.count() - 1, tips[code], Qt.ToolTipRole)
             combo.setToolTip(f"這段文字的{label}動畫（跟字幕動畫同一套）")
             self.text_anim_combos[key] = combo
-        # E-13g2：疊加的關鍵影格（剪輯器版面的屬性面板才放；四頁籤沒有）
-        self.overlay_keys_box = QWidget()
+        # E-13g2／g3：關鍵影格（剪輯器版面的屬性面板才放；四頁籤沒有）——疊加一塊、音樂一塊
+        self.overlay_keys_box = KeyBar((
+            ("position", "◆ 位置", "在播放頭這一刻打（或拿掉）位置的關鍵影格：打兩個以上，素材就會從一個位置移到另一個；"
+                                   "打了之後在預覽上拖框＝改這一刻的位置"),
+            ("opacity", "◆ 不透明度", "在播放頭這一刻打（或拿掉）不透明度的關鍵影格；打了之後改上面的不透明度＝改這一刻的")),
+            "拿掉這段素材所有的關鍵影格（位置、不透明度回到固定的）")
         self.overlay_keys_box.setObjectName("overlayKeys")
-        self.key_pos_btn = QPushButton("◆ 位置")
-        self.key_pos_btn.setCheckable(True)
-        self.key_pos_btn.setToolTip("在播放頭這一刻打（或拿掉）位置的關鍵影格：打兩個以上，素材就會從一個位置移到另一個；"
-                                    "打了之後在預覽上拖框＝改這一刻的位置")
-        self.key_opacity_btn = QPushButton("◆ 不透明度")
-        self.key_opacity_btn.setCheckable(True)
-        self.key_opacity_btn.setToolTip("在播放頭這一刻打（或拿掉）不透明度的關鍵影格；打了之後改上面的不透明度＝改這一刻的")
-        self.key_prev_btn = QPushButton("◀")
-        self.key_prev_btn.setToolTip("跳到上一個關鍵影格")
-        self.key_next_btn = QPushButton("▶")
-        self.key_next_btn.setToolTip("跳到下一個關鍵影格")
-        self.key_ease_box = QCheckBox("緩入緩出")
-        self.key_ease_box.setToolTip("從這一刻的關鍵影格到下一個：慢慢加速、慢慢停（不勾＝等速直線）")
-        self.key_clear_btn = QPushButton("全部拿掉")
-        self.key_clear_btn.setToolTip("拿掉這段素材所有的關鍵影格（位置、不透明度回到固定的）")
-        self.key_label = QLabel()
-        self.key_label.setWordWrap(True)
-        self.key_label.setProperty("muted", True)
-        keys_lay = QVBoxLayout(self.overlay_keys_box)
-        keys_lay.setContentsMargins(0, 0, 0, 0)
-        keys_lay.setSpacing(4)
-        row1 = QHBoxLayout()
-        for w in (self.key_pos_btn, self.key_opacity_btn):
-            row1.addWidget(w)
-        row1.addStretch(1)
-        row2 = QHBoxLayout()
-        for w in (self.key_prev_btn, self.key_next_btn, self.key_clear_btn):
-            row2.addWidget(w)
-        row2.addStretch(1)
-        keys_lay.addLayout(row1)
-        keys_lay.addLayout(row2)
-        keys_lay.addWidget(self.key_ease_box)  # 自己一行：屬性面板很窄（test_qt_timeline_fades 守著）
-        keys_lay.addWidget(self.key_label)
+        self.music_keys_box = KeyBar((
+            ("volume", "◆ 音量", "在播放頭這一刻打（或拿掉）音量的關鍵影格：打兩個以上，音樂就會在中間慢慢變大變小"
+                                 "（例如講話前壓低、片尾拉高）；打了之後改上面的音量＝改這一刻的"),),
+            "拿掉這段音樂所有的關鍵影格（音量回到固定的）")
+        self.music_keys_box.setObjectName("musicKeys")
+        bar = self.overlay_keys_box  # 舊的名字（E-13g2 的測試與截圖用）
+        self.key_pos_btn, self.key_opacity_btn = bar.buttons["position"], bar.buttons["opacity"]
+        self.key_prev_btn, self.key_next_btn, self.key_ease_box = bar.prev_btn, bar.next_btn, bar.ease_box
+        self.key_clear_btn, self.key_label = bar.clear_btn, bar.label
         self.overlay_picture_btn = QPushButton("調畫面…")
         self.overlay_picture_btn.setToolTip("調這段素材的亮度、對比、飽和度，或轉正、翻轉（跟主片的「畫面調整…」"
                                             "同一個小視窗）")
@@ -820,8 +800,7 @@ class PlayerPanel(QWidget):
         self.timeline.trackItemChanged.connect(self._on_track_changed)
         self.preview_box.toggled.connect(lambda _on: self.refresh_tracks())
         self.overlay_preview.updated.connect(self.refresh_overlays)
-        self.volume_spin.valueChanged.connect(
-            lambda v: self._set_track_props_merged("volume", volume=round(v / 100.0, 2)))
+        self.volume_spin.valueChanged.connect(self._on_volume_spin)
         # 按住上下鍵、滾輪、一個字一個字打：一連串只記一筆復原，按 Enter 或離開才算一筆結束（E-8b）
         self.volume_spin.editingFinished.connect(self.history.end_merge)
         self.loop_box.toggled.connect(lambda on: self.set_track_props(loop=bool(on)))
@@ -830,12 +809,13 @@ class PlayerPanel(QWidget):
         self.overlay_audio_box.toggled.connect(lambda on: self.set_track_props(audio=bool(on)))
         # 不透明度同音量：按住上下鍵、滾輪的一連串只記一筆復原；100% 不記（跟沒調過的一樣）
         self.opacity_spin.valueChanged.connect(self._on_opacity_spin)
-        self.key_pos_btn.clicked.connect(lambda _c=False: self.toggle_overlay_key("position"))
-        self.key_opacity_btn.clicked.connect(lambda _c=False: self.toggle_overlay_key("opacity"))
-        self.key_prev_btn.clicked.connect(lambda _c=False: self.jump_overlay_key(-1))
-        self.key_next_btn.clicked.connect(lambda _c=False: self.jump_overlay_key(1))
-        self.key_ease_box.toggled.connect(self.set_overlay_key_ease)
-        self.key_clear_btn.clicked.connect(lambda _c=False: self.clear_overlay_keys())
+        for bar in (self.overlay_keys_box, self.music_keys_box):
+            for group, btn in bar.buttons.items():
+                btn.clicked.connect(lambda _c=False, g=group: self.toggle_key(g))
+            bar.prev_btn.clicked.connect(lambda _c=False: self.jump_key(-1))
+            bar.next_btn.clicked.connect(lambda _c=False: self.jump_key(1))
+            bar.ease_box.toggled.connect(self.set_key_ease)
+            bar.clear_btn.clicked.connect(lambda _c=False: self.clear_keys())
         self.opacity_spin.editingFinished.connect(self.history.end_merge)
         for key, spin in list(self.fade_spins.items()) + list(self.music_fade_spins.items()):
             # 淡入淡出同上：一連串一筆復原；0 秒拿掉這個鍵（疊加、音樂各一組框，E-12f）
@@ -1292,16 +1272,21 @@ class PlayerPanel(QWidget):
         self._sync_key_values()
 
     def _sync_key_values(self):
-        """E-13g2：播放頭移動時，選的疊加有關鍵影格的話，不透明度框跟著顯示這一刻的值，◆ 跟著亮暗。"""
-        index = self.selected_overlay()
-        if index < 0 or not hasattr(self, "key_pos_btn"):
+        """
+        E-13g2／g3：播放頭移動時，選的素材有關鍵影格的話，數字框（不透明度、音量）跟著顯示這一刻的值，◆ 跟著亮暗。
+        """
+        kind, index = self._keyed_selection()
+        if index < 0 or not hasattr(self, "music_keys_box"):
             return
-        if assemble_mod.overlay_keys_safe(self.tracks["overlays"][index]).get("opacity"):
-            value = int(round(self._overlay_opacity_now(index) * 100))
-            if self.opacity_spin.value() != value:
-                self.opacity_spin.blockSignals(True)
-                self.opacity_spin.setValue(value)
-                self.opacity_spin.blockSignals(False)
+        keys = assemble_mod.track_keys_safe(kind, self.tracks[kind][index])
+        for prop, spin, now in (("opacity", self.opacity_spin, self._overlay_opacity_now),
+                                ("volume", self.volume_spin, self._music_volume_now)):
+            if keys.get(prop):
+                value = int(round(now(index) * 100))
+                if spin.value() != value:
+                    spin.blockSignals(True)
+                    spin.setValue(value)
+                    spin.blockSignals(False)
         self._refresh_key_bar()
 
     def _update_track_buttons(self):
@@ -1347,7 +1332,7 @@ class PlayerPanel(QWidget):
             if kind == "texts":
                 self._fill_text_props(item)
             elif kind == "music":
-                self.volume_spin.setValue(int(round(float(item.get("volume", 1.0)) * 100)))
+                self.volume_spin.setValue(int(round(self._music_volume_now(selected[1]) * 100)))
                 self.loop_box.setChecked(bool(item.get("loop")))
                 self.duck_box.setChecked(bool(item.get("duck")))
                 fades = assemble_mod.overlay_fades(item, float("inf"))  # 顯示存的值（不照長度縮）
@@ -1487,73 +1472,88 @@ class PlayerPanel(QWidget):
             else:
                 self.set_track_props(rect=assemble_mod.position_rect(key))
 
-    # ---- 關鍵影格（E-13g2）----
-    KEY_GROUPS = {"position": ("x", "y"), "opacity": ("opacity",)}
+    # ---- 關鍵影格（E-13g2 疊加、E-13g3 音樂）----
+    KEY_GROUPS = {"position": ("x", "y"), "opacity": ("opacity",), "volume": ("volume",)}
+    KEY_NAMES = {"position": "位置", "opacity": "不透明度", "volume": "音量"}
 
-    def _overlay_local_time(self, index):
-        """播放頭在這段疊加裡的第幾秒（夾在 0～這段的長度）。"""
-        item = self.tracks["overlays"][index]
-        start, end = assemble_mod.item_span("overlays", item, self.media_duration())
+    def _keyed_selection(self):
+        """選的是能打關鍵影格的素材（疊加、音樂）：(軌, 第幾段)；不是回傳 (None, -1)。"""
+        selected = self.timeline.track_selected
+        if selected and selected[0] in ("overlays", "music") and 0 <= selected[1] < len(self.tracks[selected[0]]):
+            return selected[0], selected[1]
+        return None, -1
+
+    def _local_time(self, kind, index):
+        """播放頭在這段素材裡的第幾秒（夾在 0～這段的長度）。"""
+        item = self.tracks[kind][index]
+        start, end = assemble_mod.item_span(kind, item, self.media_duration())
         local = self.player.position() / 1000.0 - start
         return round(min(max(local, 0.0), max(end - start, 0.0)), 3)
+
+    def _overlay_local_time(self, index):
+        return self._local_time("overlays", index)
 
     def _overlay_opacity_now(self, index):
         return assemble_mod.overlay_opacity_at(self.tracks["overlays"][index], self._overlay_local_time(index))
 
-    def _overlay_key_times(self, index):
-        keys = assemble_mod.overlay_keys_safe(self.tracks["overlays"][index])
-        return sorted({k["t"] for v in keys.values() for k in v})
+    def _music_volume_now(self, index):
+        return assemble_mod.music_volume_at(self.tracks["music"][index], self._local_time("music", index))
 
-    def _set_overlay_keys(self, index, keys, merge=None):
-        """寫回 keys（空的拿掉這個欄位）。merge：同一串調整併成一筆復原的鍵。"""
+    def _set_keys(self, keys, merge=None):
+        """寫回選取那段的 keys（空的拿掉這個欄位）。merge：同一串調整併成一筆復原的鍵。"""
         keys = {k: v for k, v in keys.items() if v}
         if merge:
             return self._set_track_props_merged(merge, keys=keys or None)
         return self.set_track_props(keys=keys or None)
 
-    def toggle_overlay_key(self, group):
+    def toggle_key(self, group):
         """
-        〔◆ 位置〕〔◆ 不透明度〕：播放頭這一刻已經有那一組的關鍵影格＝拿掉；沒有＝用這一刻的值打一個。
+        〔◆ 位置〕〔◆ 不透明度〕〔◆ 音量〕：播放頭這一刻已經有那一組的關鍵影格＝拿掉；沒有＝用這一刻的值打一個。
         播放頭不在這段素材裡不打（狀態列講）。回傳有沒有改。
         """
-        index = self.selected_overlay()
+        kind, index = self._keyed_selection()
         if index < 0:
             return False
-        item = self.tracks["overlays"][index]
-        start, end = assemble_mod.item_span("overlays", item, self.media_duration())
+        item = self.tracks[kind][index]
+        start, end = assemble_mod.item_span(kind, item, self.media_duration())
         now = self.player.position() / 1000.0
         if not start - 1e-3 <= now <= end + 1e-3:
             self._status("播放頭要在這段素材裡面才能打關鍵影格", 5000)
             self._refresh_key_bar()
             return False
-        local = self._overlay_local_time(index)
-        keys = {k: [dict(i) for i in v] for k, v in assemble_mod.overlay_keys_safe(item).items()}
+        local = self._local_time(kind, index)
+        keys = {k: [dict(i) for i in v] for k, v in assemble_mod.track_keys_safe(kind, item).items()}
         props = self.KEY_GROUPS[group]
         here = all(any(abs(k["t"] - local) < keyframes_mod.NEAR for k in keys.get(p, [])) for p in props)
+        name = self.KEY_NAMES[group]
         if here:
             for prop in props:
                 keys[prop] = keyframes_mod.remove_key(keys.get(prop, []), local)
-            note = f"拿掉了 {now:.2f} 秒的{'位置' if group == 'position' else '不透明度'}關鍵影格"
+            note = f"拿掉了 {now:.2f} 秒的{name}關鍵影格"
         else:
-            rect = assemble_mod.overlay_rect_at(item, now, self.media_duration())
-            values = {"x": rect[0], "y": rect[1], "opacity": self._overlay_opacity_now(index)}
+            if kind == "overlays":
+                rect = assemble_mod.overlay_rect_at(item, now, self.media_duration())
+                values = {"x": rect[0], "y": rect[1], "opacity": self._overlay_opacity_now(index)}
+            else:
+                values = {"volume": self._music_volume_now(index)}
             for prop in props:
                 keys[prop] = keyframes_mod.set_key(keys.get(prop, []), local, values[prop], prop)
-            note = f"在 {now:.2f} 秒打了{'位置' if group == 'position' else '不透明度'}的關鍵影格"
-        if not self._set_overlay_keys(index, keys):
+            note = f"在 {now:.2f} 秒打了{name}的關鍵影格"
+        if not self._set_keys(keys):
             self._refresh_key_bar()
             return False
         self._status(note + "（Ctrl+Z 復原）", 5000)
         return True
 
-    def jump_overlay_key(self, direction):
+    def jump_key(self, direction):
         """◀ ▶：播放頭跳到上一個／下一個關鍵影格。回傳跳到的秒數（沒有就 None）。"""
-        index = self.selected_overlay()
+        kind, index = self._keyed_selection()
         if index < 0:
             return None
-        start = assemble_mod.item_span("overlays", self.tracks["overlays"][index], self.media_duration())[0]
+        item = self.tracks[kind][index]
+        start = assemble_mod.item_span(kind, item, self.media_duration())[0]
         local = self.player.position() / 1000.0 - start
-        times = self._overlay_key_times(index)
+        times = sorted({k["t"] for v in assemble_mod.track_keys_safe(kind, item).values() for k in v})
         if direction > 0:
             target = next((t for t in times if t > local + 0.005), None)
         else:
@@ -1566,13 +1566,13 @@ class PlayerPanel(QWidget):
         self.refresh_overlays(ms)
         return start + target
 
-    def set_overlay_key_ease(self, on):
+    def set_key_ease(self, on):
         """〔緩入緩出〕：播放頭這一刻的關鍵影格（每一組都改）到下一個用緩入緩出。回傳有沒有改。"""
-        index = self.selected_overlay()
+        kind, index = self._keyed_selection()
         if index < 0:
             return False
-        local = self._overlay_local_time(index)
-        keys = assemble_mod.overlay_keys_safe(self.tracks["overlays"][index])
+        local = self._local_time(kind, index)
+        keys = assemble_mod.track_keys_safe(kind, self.tracks[kind][index])
         new, hit = {}, False
         for prop, items in keys.items():
             new[prop] = []
@@ -1584,49 +1584,68 @@ class PlayerPanel(QWidget):
         if not hit:
             self._refresh_key_bar()
             return False
-        return self._set_overlay_keys(index, new)
+        return self._set_keys(new)
 
-    def clear_overlay_keys(self):
+    def clear_keys(self):
         """〔全部拿掉〕。回傳有沒有改。"""
-        if self.selected_overlay() < 0:
+        if self._keyed_selection()[1] < 0:
             return False
         return self.set_track_props(keys=None)
 
-    def _on_opacity_spin(self, percent):
-        """不透明度框：有不透明度關鍵影格時改的是播放頭這一刻的（打或改那一個），不然改固定的。"""
-        index = self.selected_overlay()
-        keys = assemble_mod.overlay_keys_safe(self.tracks["overlays"][index]) if index >= 0 else {}
-        if keys.get("opacity"):
-            local = self._overlay_local_time(index)
+    # E-13g2 的名字（疊加用；跟上面同一套）
+    toggle_overlay_key = toggle_key
+    jump_overlay_key = jump_key
+    set_overlay_key_ease = set_key_ease
+    clear_overlay_keys = clear_keys
+
+    def _key_spin(self, prop, value, fallback):
+        """數字框改值：那個值有關鍵影格時改的是播放頭這一刻的（打或改那一個）；不然照 fallback 改固定的。"""
+        kind, index = self._keyed_selection()
+        keys = assemble_mod.track_keys_safe(kind, self.tracks[kind][index]) if index >= 0 else {}
+        if keys.get(prop):
             new = {k: [dict(i) for i in v] for k, v in keys.items()}
-            new["opacity"] = keyframes_mod.set_key(keys["opacity"], local, percent / 100.0, "opacity")
-            self._set_overlay_keys(index, new, merge="opacity_key")
+            new[prop] = keyframes_mod.set_key(keys[prop], self._local_time(kind, index), value, prop)
+            self._set_keys(new, merge=prop + "_key")
             return
-        self._set_track_props_merged("opacity", **_opacity_change(percent))
+        fallback()
+
+    def _on_opacity_spin(self, percent):
+        """不透明度框：有不透明度關鍵影格時改的是播放頭這一刻的，不然改固定的。"""
+        self._key_spin("opacity", percent / 100.0,
+                       lambda: self._set_track_props_merged("opacity", **_opacity_change(percent)))
+
+    def _on_volume_spin(self, percent):
+        """音量框（音樂）：有音量關鍵影格時改的是播放頭這一刻的（E-13g3），不然改固定的。"""
+        self._key_spin("volume", percent / 100.0,
+                       lambda: self._set_track_props_merged("volume", volume=round(percent / 100.0, 2)))
 
     def _refresh_key_bar(self):
-        """關鍵影格那一塊：這一刻有沒有（◆ 按下去的樣子）、能不能跳、說明。"""
-        if not hasattr(self, "key_pos_btn"):
+        """關鍵影格那一塊（疊加或音樂，看選了哪一種）：這一刻有沒有（◆ 按下去的樣子）、能不能跳、說明。"""
+        if not hasattr(self, "music_keys_box"):
             return
-        index = self.selected_overlay()
-        keys = assemble_mod.overlay_keys_safe(self.tracks["overlays"][index]) if index >= 0 else {}
-        local = self._overlay_local_time(index) if index >= 0 else 0.0
+        kind, index = self._keyed_selection()
+        if index < 0:
+            return
+        bar = self.overlay_keys_box if kind == "overlays" else self.music_keys_box
+        keys = assemble_mod.track_keys_safe(kind, self.tracks[kind][index])
+        local = self._local_time(kind, index)
         times = sorted({k["t"] for v in keys.values() for k in v})
         at_here = [k for v in keys.values() for k in v if abs(k["t"] - local) < keyframes_mod.NEAR]
-        for btn, props in ((self.key_pos_btn, ("x", "y")), (self.key_opacity_btn, ("opacity",))):
+        for group, btn in bar.buttons.items():
             btn.blockSignals(True)
-            btn.setChecked(all(any(abs(k["t"] - local) < keyframes_mod.NEAR for k in keys.get(p, [])) for p in props))
+            btn.setChecked(all(any(abs(k["t"] - local) < keyframes_mod.NEAR for k in keys.get(p, []))
+                               for p in self.KEY_GROUPS[group]))
             btn.blockSignals(False)
-        self.key_prev_btn.setEnabled(any(t < local - 0.005 for t in times))
-        self.key_next_btn.setEnabled(any(t > local + 0.005 for t in times))
-        self.key_ease_box.blockSignals(True)
-        self.key_ease_box.setChecked(bool(at_here) and all(k["ease"] == "ease" for k in at_here))
-        self.key_ease_box.blockSignals(False)
-        self.key_ease_box.setEnabled(bool(at_here) and self.overlay_keys_box.isEnabled())
-        self.key_clear_btn.setEnabled(bool(keys))
-        parts = [keyframes_mod.describe(keys[p], p) for p in ("x", "opacity") if keys.get(p)]
-        self.key_label.setText("、".join(parts).replace("左右位置", "位置") if parts
-                               else "還沒有關鍵影格：移到想要的時間按〔◆〕打一個")
+        bar.prev_btn.setEnabled(any(t < local - 0.005 for t in times))
+        bar.next_btn.setEnabled(any(t > local + 0.005 for t in times))
+        bar.ease_box.blockSignals(True)
+        bar.ease_box.setChecked(bool(at_here) and all(k["ease"] == "ease" for k in at_here))
+        bar.ease_box.blockSignals(False)
+        bar.ease_box.setEnabled(bool(at_here) and bar.isEnabled())
+        bar.clear_btn.setEnabled(bool(keys))
+        parts = [keyframes_mod.describe(keys[p], p) for p in ("x", "opacity", "volume") if keys.get(p)]
+        bar.label.setText("、".join(parts).replace("左右位置", "位置") if parts
+                          else "還沒有關鍵影格：移到想要的時間按〔◆〕打一個")
 
     def selected_overlay(self):
         """選了第幾段疊加畫面（沒選、選的是音樂回傳 -1）。"""
@@ -3985,6 +4004,44 @@ FADE_TIPS = {"fade_in": "這段疊加畫面從透明慢慢淡進來要幾秒（0
 def _fade_change(key, seconds):
     """數字框的秒數 → 素材的 fade_in／fade_out；0 拿掉這個鍵（跟沒調過的一模一樣）。"""
     return {key: round(float(seconds), 3) if seconds > 0 else None}
+
+
+class KeyBar(QWidget):
+    """E-13g2／g3：屬性面板「關鍵影格」那一塊——每一組一顆〔◆ …〕、◀ ▶、〔全部拿掉〕、〔緩入緩出〕、說明。"""
+
+    def __init__(self, groups, clear_tip, parent=None):
+        super().__init__(parent)
+        self.buttons = {}
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        row1 = QHBoxLayout()
+        for group, text, tip in groups:
+            btn = QPushButton(text)
+            btn.setCheckable(True)
+            btn.setToolTip(tip)
+            self.buttons[group] = btn
+            row1.addWidget(btn)
+        row1.addStretch(1)
+        self.prev_btn = QPushButton("◀")
+        self.prev_btn.setToolTip("跳到上一個關鍵影格")
+        self.next_btn = QPushButton("▶")
+        self.next_btn.setToolTip("跳到下一個關鍵影格")
+        self.clear_btn = QPushButton("全部拿掉")
+        self.clear_btn.setToolTip(clear_tip)
+        row2 = QHBoxLayout()
+        for w in (self.prev_btn, self.next_btn, self.clear_btn):
+            row2.addWidget(w)
+        row2.addStretch(1)
+        self.ease_box = QCheckBox("緩入緩出")
+        self.ease_box.setToolTip("從這一刻的關鍵影格到下一個：慢慢加速、慢慢停（不勾＝等速直線）")
+        self.label = QLabel()
+        self.label.setWordWrap(True)
+        self.label.setProperty("muted", True)
+        lay.addLayout(row1)
+        lay.addLayout(row2)
+        lay.addWidget(self.ease_box)  # 自己一行：屬性面板很窄（test_qt_timeline_fades 守著）
+        lay.addWidget(self.label)
 
 
 def _opacity_change(percent):

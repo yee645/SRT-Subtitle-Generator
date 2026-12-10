@@ -232,6 +232,12 @@ def normalize(timeline: dict) -> dict:
                  "duck": bool(item.get("duck", False))}
         span = item_span("music", entry, total)
         _put_fades(entry, item, where, span[1] - span[0])  # E-12f：照時間軸上聽得到的長度
+        try:  # E-13g3：音量的關鍵影格
+            keys = music_keys(item, span[1] - span[0])
+        except keyframes.KeyframeError as exc:
+            raise AssembleError(f"{where}的關鍵影格不對：{exc}") from None
+        if keys:
+            entry["keys"] = keys
         out["music"].append(entry)
 
     texts = timeline.get("texts") or []
@@ -272,6 +278,48 @@ def _music_fades(item: dict, total: float) -> str:
 
 
 OVERLAY_KEY_PROPS = ("x", "y", "opacity")  # E-13g2：疊加會變的值（大小在 E-13g4）
+MUSIC_KEY_PROPS = ("volume",)               # E-13g3：音樂會變的值
+MUSIC_MAX_VOLUME = 2.0                      # 同音樂段 volume 的上限
+
+
+def music_keys(item: dict, length: Optional[float] = None) -> dict:
+    """E-13g3：音樂段的關鍵影格 {"volume": [...]}（整理過；音量夾在 0～MUSIC_MAX_VOLUME）。不合理拋 KeyframeError。"""
+    raw = item.get("keys")
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise keyframes.KeyframeError("關鍵影格要是 {值: [...]}")
+    out = {}
+    for prop, value in raw.items():
+        if prop not in MUSIC_KEY_PROPS:
+            raise keyframes.KeyframeError(f"音樂不能打 {prop!r} 的關鍵影格")
+        keys = [dict(k, v=min(k["v"], MUSIC_MAX_VOLUME)) for k in keyframes.normalize(value, prop, length)]
+        if keys:
+            out[prop] = keys
+    return out
+
+
+def track_keys_safe(kind: str, item: dict) -> dict:
+    """疊加或音樂的關鍵影格（壞掉的當沒有）：預覽、屬性面板、時間軸用。"""
+    try:
+        if kind == "overlays":
+            return overlay_keys(item)
+        if kind == "music":
+            return music_keys(item)
+    except (keyframes.KeyframeError, TypeError, ValueError):
+        pass
+    return {}
+
+
+def music_volume_at(item: dict, local: float) -> float:
+    """E-13g3：音樂段第 local 秒（這一段裡）的音量：有關鍵影格照補間，沒有就是固定的 volume。"""
+    keys = track_keys_safe("music", item)
+    if keys.get("volume"):
+        return round(keyframes.value_at(keys["volume"], local), 4)
+    try:
+        return float(item.get("volume", DEFAULT_MUSIC_VOLUME))
+    except (TypeError, ValueError):
+        return DEFAULT_MUSIC_VOLUME
 
 
 def overlay_keys(item: dict, length: Optional[float] = None, rect=None) -> dict:
@@ -540,8 +588,11 @@ def build_command(timeline: dict, output_path: str, media: dict,
             # 循環一段（in～out）：先取那一段再重複
             trim = f"atrim=start={_fmt(item['in'])}:end={_fmt(item['out'])},aloop=loop=-1:size=2e9"
         delay = int(round(item["at"] * 1000))
+        volume = _fmt(item["volume"])
+        if (item.get("keys") or {}).get("volume"):  # E-13g3：音量照關鍵影格變（時間從這段開頭算）
+            volume = keyframes.quoted(keyframes.expr(item["keys"]["volume"])) + ":eval=frame"
         filters.append(f"[{idx}:a]{trim},asetpts=PTS-STARTPTS,{stereo(meta)},"
-                       f"atrim=duration={_fmt(length_cap)},volume={_fmt(item['volume'])},"
+                       f"atrim=duration={_fmt(length_cap)},volume={volume},"
                        + _music_fades(item, total) + f"adelay={delay}|{delay}[mu{n}]")
         label = f"mu{n}"
         if item["duck"]:
@@ -769,7 +820,7 @@ def trim_item(kind: str, item: dict, edge: str, t: float, total: float) -> dict:
             out["duration"] = round(end - new_at, 3)
         else:
             out["in"] = round(start_in + (new_at - at), 3)
-        keys = overlay_keys_safe(item) if kind == "overlays" else {}
+        keys = track_keys_safe(kind, item)
         if keys:  # E-13g2：關鍵影格跟著內容走
             out["keys"] = {p: keyframes.shift(v, new_at - at) for p, v in keys.items()}
         return out
@@ -808,7 +859,7 @@ def split_item(kind: str, item: dict, t: float, total: float) -> tuple:
         tail["in"] = cut
     head.pop("fade_out", None)  # 淡出留在後段的尾巴、淡入留在前段的開頭（切開的地方不淡）
     tail.pop("fade_in", None)
-    keys = overlay_keys_safe(item) if kind == "overlays" else {}
+    keys = track_keys_safe(kind, item)
     if keys:  # E-13g2：關鍵影格切成兩半（切點補那一刻的值）
         halves = {p: keyframes.split(v, offset) for p, v in keys.items()}
         head["keys"] = {p: h for p, (h, _t) in halves.items() if h}

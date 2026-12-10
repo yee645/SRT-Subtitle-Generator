@@ -2160,7 +2160,11 @@ class TimelineView(QGraphicsView):
             if anim["box"]:
                 marks.append("底板")
         elif kind == "music":
-            marks.append(f"音量 {int(round(float(data.get('volume', 0)) * 100))}%")
+            music_keys = assemble_mod.track_keys_safe("music", data).get("volume")
+            if music_keys:  # E-13g3：音量會變
+                marks.append(f"音量關鍵影格 {len(music_keys)} 個")
+            else:
+                marks.append(f"音量 {int(round(float(data.get('volume', 0)) * 100))}%")
             if data.get("loop"):
                 marks.append("循環")
             if data.get("duck"):
@@ -2204,8 +2208,8 @@ class TimelineView(QGraphicsView):
         if kind != "texts":
             self._draw_fades(item, rect, assemble_mod.overlay_fades(data, end - start), pps,
                              handles=self.track_selected == (kind, index) and kind not in self.tracks_locked)
-        if kind == "overlays":  # E-13g2：關鍵影格畫小菱形（塊的下緣）
-            self._draw_key_marks(item, rect, data, pps)
+        if kind in ("overlays", "music"):  # E-13g2／g3：關鍵影格畫小菱形（塊的下緣）
+            self._draw_key_marks(item, rect, data, pps, kind)
         if kind in self.tracks_locked:  # E-12j：鎖住的軌畫斜線（照 Premiere）
             hatch = QGraphicsRectItem(rect, item)
             hatch.setBrush(QBrush(self.colors["lock_hatch"], Qt.BDiagPattern))
@@ -2229,9 +2233,9 @@ class TimelineView(QGraphicsView):
         self.scene_.addItem(item)
         return item
 
-    def _draw_key_marks(self, item, rect, data, pps):
-        """E-13g2：疊加塊下緣每個關鍵影格一個小菱形（位置、不透明度同一個時間只畫一個）。回傳畫了幾個。"""
-        keys = assemble_mod.overlay_keys_safe(data)
+    def _draw_key_marks(self, item, rect, data, pps, kind="overlays"):
+        """E-13g2／g3：疊加、音樂塊下緣每個關鍵影格一個小菱形（同一個時間只畫一個）。回傳畫了幾個。"""
+        keys = assemble_mod.track_keys_safe(kind, data)
         times = sorted({k["t"] for v in keys.values() for k in v})
         r = KEY_MARK_PX / 2.0
         y = rect.bottom() - r - 2
