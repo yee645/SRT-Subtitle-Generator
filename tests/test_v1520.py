@@ -530,6 +530,9 @@ if old_app_src is not None:
         # 剪輯器 E-15h1：畫面活躍度觸發——ffmpeg signalstats 逐格的亮度與畫面差、整理成每半秒一格、
         # 畫面激烈的判斷、跟音量觸發投票。不用 numpy。零 GUI 依賴、不 import config。test_gamevisual.py 驗。
         "subtitle/gamevisual.py",
+        # 剪輯器 E-15i1：興奮詞評分——遊戲片段麥克風逐字稿裡的「笑死、OMG、太神了」等詞、算分數、精彩合輯排序；
+        # 轉寫設定一定走本機（雲端 API 關掉）。零 GUI 依賴、不 import config。test_gamewords.py 驗。
+        "subtitle/gamewords.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
