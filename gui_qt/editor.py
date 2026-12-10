@@ -18,6 +18,8 @@ E-1 只換外殼：**功能一個不少、也不另寫一份**。`EditorWindow` 
 3.1 起（E-7b）新介面預設就是這個版面；`python main.py --qt --tabs`（或狀態列的〔改用四頁籤版面…〕）開回四頁籤。
 """
 import os
+import shutil
+import tempfile
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6 import QtGui
@@ -293,6 +295,7 @@ FEATURE_MAP = (
      "player_panel.save_project_btn", "top"),
     ("遊戲錄影（E-15a 新增：檔案選單；背景一直錄最近幾十秒，玩遊戲時按熱鍵（預設 Ctrl+Alt+F10）存剛剛那段成 mp4，"
      "放進全域素材庫的「遊戲精彩」；E-15b1 遊戲清單、遊戲在前景就自動開始錄；E-15b2 系統匣、關掉剪輯器照錄、E-15c1 聲音突然變大就自動存、E-15d1 片段標場次與觸發方式、"
+     "E-15d2 一場的片段接成精彩合輯、時間軸標觸發點、"
      "開機在背景開好；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
@@ -1854,6 +1857,7 @@ class EditorWindow(MainWindow):
             self.game_clip_dialog = game_clip.GameClipDialog(self.config_data, self)
             self.game_clip_dialog.clipSaved.connect(self._on_game_clip_saved)
             self.game_clip_dialog.sessionRequested.connect(self.show_game_session)
+            self.game_clip_dialog.highlightRequested.connect(self.make_game_highlight)
             self.game_clip_dialog.tray.openEditorRequested.connect(self.show_from_tray)
             self.game_clip_dialog.tray.quitRequested.connect(self.quit_from_tray)
             self.game_clip_dialog.load_mics()
@@ -1909,6 +1913,63 @@ class EditorWindow(MainWindow):
         self.media_bin.set_scope("global")
         self.media_bin.search_box.setText(tag)
         return self.media_bin.search_box.text()
+
+    def make_game_highlight(self, tag):
+        """
+        E-15d2〔做成精彩合輯〕：素材庫裡這一場的片段照順序直接接成一支（不重新壓縮），放進全域素材庫
+        （標上場次與「精彩合輯」），開成主片，時間軸上每次觸發的地方加標記。只有一支就直接開那一支。
+        回傳開的檔案路徑；沒開成（沒片段、接失敗、使用者不放棄改到一半的專案）回傳 ""。
+        """
+        from subtitle import concatcopy, gameclip  # noqa: PLC0415
+        mb = self.media_bin
+        mb._load_library()
+        items = [i for i in gameclip.highlight_sources(mb.library, tag)
+                 if os.path.isfile(assetlib_mod.path_of(mb.library_root, i))]
+        if not items:
+            self.statusBar().showMessage(f"素材庫裡找不到 {tag} 的片段（刪掉了？）", 10000)
+            return ""
+        paths = [assetlib_mod.path_of(mb.library_root, i) for i in items]
+        seconds = [i.get("seconds") if i.get("seconds") is not None else concatcopy.duration(p)
+                   for i, p in zip(items, paths)]
+        try:
+            markers, total = gameclip.trigger_markers(
+                [(s, gameclip.trigger_names(i.get("tags", ()))) for s, i in zip(seconds, items)])
+        except gameclip.GameClipError as exc:
+            self.statusBar().showMessage(f"做不了精彩合輯：{exc}", 10000)
+            return ""
+        if not self.player_panel._maybe_drop_project():  # 換主片會清掉素材軌與畫面調整：同〔開啟影片〕
+            return ""
+        target = paths[0]
+        if len(paths) > 1:
+            staging = tempfile.mkdtemp(prefix="highlight-")
+            out = os.path.join(staging, gameclip.highlight_name(tag))
+            try:
+                self._concat_highlight(paths, out, total)
+                info = self.game_clip_dialog.recorder.last_info if self.game_clip_dialog is not None else {}
+                game = gameclip.game_tag(info.get("game", "")) if info.get("session") == tag else ""
+                item, why = mb.add_game_clip(out, tags=[t for t in (tag, game, gameclip.HIGHLIGHT_TAG) if t])
+            except RuntimeError as exc:
+                item, why = None, str(exc)
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
+            if item is None:
+                self.statusBar().showMessage(f"做不了精彩合輯：{why}", 10000)
+                return ""
+            target = assetlib_mod.path_of(mb.library_root, item)
+        else:
+            mb.note_used(paths)
+        p = self.player_panel
+        p.open_video(target)
+        p._set_markers(markers)
+        self.show_from_tray()
+        self.statusBar().showMessage(
+            f"精彩合輯：{len(paths)} 支、{total:.0f} 秒，時間軸上標了 {len(markers)} 個觸發點", 10000)
+        return target
+
+    def _concat_highlight(self, paths, out, total):
+        """接合輯（測試換掉）。失敗丟 RuntimeError。"""
+        from subtitle import concatcopy  # noqa: PLC0415
+        concatcopy.concat(paths, out, expected=total)
 
     def _on_game_clip_saved(self, path, info=None):
         """片段存好了：複製進全域素材庫的「遊戲精彩」（標上場次、遊戲、觸發方式），暫存的那份刪掉，狀態列講。"""
