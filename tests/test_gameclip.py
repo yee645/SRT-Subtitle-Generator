@@ -286,8 +286,31 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+# ---- 精彩合輯（E-15d2）----
+fake = [{"id": "1", "category": gc.CATEGORY, "tags": ["場次x", "熱鍵"], "added": "2026-12-10", "name": "a"},
+        {"id": "2", "category": gc.CATEGORY, "tags": ["場次x", "精彩合輯"], "added": "2026-12-10", "name": "b"},
+        {"id": "3", "category": gc.CATEGORY, "tags": ["場次x"], "added": "2026-12-10", "name": "c"},
+        {"id": "4", "category": gc.CATEGORY, "tags": ["場次y"], "added": "2026-12-10", "name": "d"}]
+check("合輯的來源：這一場的片段，做好的合輯不算", [i["id"] for i in gc.highlight_sources(fake, "場次x")] == ["1", "3"])
+check("合輯檔名：場次換成能放進檔名的字", gc.highlight_name("場次12/10-21:05:33") == "精彩合輯_12-10-21-05-33.mp4",
+      gc.highlight_name("場次12/10-21:05:33"))
+check("合輯檔名：沒有場次", gc.highlight_name("") == "精彩合輯.mp4")
+check("標籤裡的觸發方式照順序", gc.trigger_names(["場次x", "聲音變大", "Apex", "熱鍵"]) == ["聲音變大", "熱鍵"])
+marks, total = gc.trigger_markers([(10.0, ["熱鍵"]), (8.0, ["聲音變大", "熱鍵"]), (0.5, [])], segment=2)
+check("觸發點：每支結尾往前半段、照累計位置",
+      [m["t"] for m in marks] == [9.0, 17.0, 18.0] and total == 18.5, str(marks))
+check("觸發點的備註講第幾支、怎麼觸發",
+      [m["note"] for m in marks] == ["第 1 支：熱鍵", "第 2 支：聲音變大、熱鍵", "第 3 支：觸發"], str(marks))
+check("沒有片段：沒有標記", gc.trigger_markers([]) == ([], 0.0))
+for bad in (None, -1, True, "3"):
+    try:
+        gc.trigger_markers([(5.0, []), (bad, [])])
+        check(f"量不到長度要丟錯（{bad!r}）", False)
+    except gc.GameClipError as exc:
+        check(f"量不到長度要丟錯（{bad!r}）", "第 2 支" in str(exc))
+
 print()
 if failures:
     print(f"失敗 {len(failures)} 項：{', '.join(failures)}")
     sys.exit(1)
-print("遊戲精彩片段核心（E-15a1）測試全數通過。")
+print("遊戲精彩片段核心（E-15a1／d2）測試全數通過。")

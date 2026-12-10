@@ -366,6 +366,7 @@ class GameClipDialog(QDialog):
     clipSaved = Signal(str, dict)         # 片段路徑、{"session", "game", "triggers"}（E-15d1）
     settingsChanged = Signal(dict)
     sessionRequested = Signal(str)        # 〔看這一場的片段〕：場次標籤
+    highlightRequested = Signal(str)      # 〔做成精彩合輯〕（E-15d2）：場次標籤
 
     def __init__(self, config_data, parent=None, run=_run):
         super().__init__(parent)
@@ -450,6 +451,8 @@ class GameClipDialog(QDialog):
         self.start_btn = QPushButton("開始錄影")
         self.session_btn = QPushButton("看這一場的片段")
         self.session_btn.setToolTip("在素材庫（全域）找這一場存下來的片段：每支都標著場次、遊戲、怎麼觸發的")
+        self.highlight_btn = QPushButton("做成精彩合輯")
+        self.highlight_btn.setToolTip("把這一場存下來的片段照順序接成一支（不重新壓縮），開進剪輯器，時間軸上標出每次觸發的地方")
         self.session_tag = ""        # 最近一場的標籤（停止錄影後也留著，還看得到）
         self.session_count = 0
         self.save_btn = QPushButton()
@@ -462,6 +465,7 @@ class GameClipDialog(QDialog):
         buttons.addWidget(self.start_btn)
         buttons.addWidget(self.save_btn)
         buttons.addWidget(self.session_btn)
+        buttons.addWidget(self.highlight_btn)
         buttons.addStretch(1)
         lay = QVBoxLayout(self)
         lay.addLayout(form)
@@ -482,6 +486,7 @@ class GameClipDialog(QDialog):
         self.start_btn.clicked.connect(self.toggle)
         self.save_btn.clicked.connect(lambda _c=False: self.save_now("button"))
         self.session_btn.clicked.connect(lambda _c=False: self.show_session())
+        self.highlight_btn.clicked.connect(lambda _c=False: self.make_highlight())
         self._on_source()
         self._update_buttons()
         self.tray.refresh()
@@ -757,6 +762,7 @@ class GameClipDialog(QDialog):
         self.save_btn.setEnabled(rec)
         self.session_btn.setEnabled(bool(self.session_tag))
         self.session_btn.setText(f"看這一場的片段（{self.session_count}）" if self.session_tag else "看這一場的片段")
+        self.highlight_btn.setEnabled(bool(self.session_tag) and self.recorder.state != "saving")
         self.auto_box.setEnabled(available())
         self.tray_box.setEnabled(available())
         self.boot_box.setEnabled(boot_supported())
@@ -791,6 +797,13 @@ class GameClipDialog(QDialog):
         if not self.session_tag:
             return ""
         self.sessionRequested.emit(self.session_tag)
+        return self.session_tag
+
+    def make_highlight(self):
+        """〔做成精彩合輯〕：請剪輯器把這一場的片段接成一支。回傳場次標籤（還沒存過片段回傳空字串）。"""
+        if not self.session_tag:
+            return ""
+        self.highlightRequested.emit(self.session_tag)
         return self.session_tag
 
     def _on_failed(self, message):

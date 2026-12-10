@@ -428,3 +428,44 @@ def add_to_library(root, items, path, today, info_of=None, tags=()):
     items, _ = assetlib.edit_tags(items, [added[0]["id"]], add=list(tags), remove=[staging] if staging else [])
     item = next(i for i in items if i["id"] == added[0]["id"])
     return items, item, ""
+
+
+# ---- 精彩合輯（E-15d2）-------------------------------------------------------------------------------
+HIGHLIGHT_TAG = "精彩合輯"
+
+
+def highlight_sources(items, tag):
+    """要接成合輯的片段：這一場的片段（session_items），已經做好的合輯不算。"""
+    return [i for i in session_items(items, tag) if HIGHLIGHT_TAG not in i.get("tags", ())]
+
+
+def highlight_name(tag):
+    """合輯檔名：場次12/10-21:05:33 → 精彩合輯_12-10-21-05-33.mp4（不能放進檔名的字換掉）。"""
+    text = str(tag or "").strip()
+    if text.startswith(SESSION_PREFIX):
+        text = text[len(SESSION_PREFIX):]
+    text = _safe(text.replace("/", "-").replace(":", "-"))
+    return "_".join(p for p in (HIGHLIGHT_TAG, text) if p) + ".mp4"
+
+
+def trigger_names(tags):
+    """標籤裡的觸發方式（熱鍵／聲音變大／手動存），照標籤的順序。"""
+    known = set(TRIGGER_NAMES.values())
+    return [t for t in tags if t in known]
+
+
+def trigger_markers(clips, segment=SEGMENT_SECONDS):
+    """
+    合輯上的觸發點標記。clips：[(秒數, [觸發方式名稱…])]，照接的順序。
+    觸發那一刻落在每支最後一小段裡（存檔會等那一段寫完、再往前取），所以標在每支結尾往前半段的地方。
+    回傳 ([{"t", "note"}…], 總長)。秒數量不到（None、負的）丟 GameClipError——位置會整串跑掉，不如不標。
+    """
+    markers, offset = [], 0.0
+    for n, (seconds, names) in enumerate(clips, 1):
+        if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds < 0:
+            raise GameClipError(f"第 {n} 支量不到長度")
+        t = offset + max(0.0, float(seconds) - segment / 2.0)
+        how = "、".join(names) if names else "觸發"
+        markers.append({"t": round(t, 3), "note": f"第 {n} 支：{how}"})
+        offset += float(seconds)
+    return markers, round(offset, 3)
