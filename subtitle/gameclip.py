@@ -195,16 +195,24 @@ def segment_output(folder, keep):
             "-reset_timestamps", "1", "-segment_format", "mpegts", os.path.join(folder, SEGMENT_PATTERN)]
 
 
-def record_command(ffmpeg, settings, encoder, folder):
-    """真的錄：畫面＋（有選的話）麥克風。settings 先過 normalize_settings。"""
+def record_command(ffmpeg, settings, encoder, folder, system=None):
+    """
+    真的錄：畫面＋（有選的話）麥克風＋（E-15c2a，system＝(取樣率, 聲道, 埠)）電腦播出的聲音。
+    兩種聲音都有就混成一軌（見 `sysaudio.audio_plan`）。settings 先過 normalize_settings。
+    """
+    from subtitle import sysaudio  # noqa: PLC0415
+    inputs, mic_index, system_index = [], None, None
+    if settings["mic"]:
+        inputs += ["-f", "dshow", "-audio_buffer_size", "50", "-i", "audio=" + settings["mic"]]
+        mic_index = 0
+    if system:
+        inputs += sysaudio.input_args(*system)
+        system_index = 1 if mic_index is not None else 0
+    mix, audio_maps = sysaudio.audio_plan(mic_index, system_index)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-filter_complex",
-           video_filter(settings, encoder) + "[v]"]
-    maps = ["-map", "[v]"]
-    if settings["mic"]:
-        cmd += ["-f", "dshow", "-audio_buffer_size", "50", "-i", "audio=" + settings["mic"]]
-        maps += ["-map", "0:a"]
-    cmd += maps + encoder_args(encoder, settings["fps"])
-    if settings["mic"]:
+           video_filter(settings, encoder) + "[v]" + mix] + inputs
+    cmd += ["-map", "[v]"] + audio_maps + encoder_args(encoder, settings["fps"])
+    if audio_maps:
         cmd += ["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
     return cmd + segment_output(folder, settings["keep"])
 
