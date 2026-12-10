@@ -13,6 +13,8 @@
 - E-15b1：遊戲清單（內建常見的＋錄過的，`subtitle/gamewatch.py`）可以直接選；勾〔遊戲在前景就自動開始錄〕之後
   每 2 秒看一次前景程式，清單上的遊戲在前景就自動開始錄，自動開始的錄影在遊戲離開前景超過一分鐘後自動停
   （自己按開始的不自動停）。前景偵測只在 Windows 有；測試換 `FOREGROUND`、`CLOCK`。
+- E-15c1：〔聲音突然變大就自動存〕＋敏感度＋每場上限：錄影中每秒看一次新寫完的小段，量音量餵給
+  `gameloud.LoudTrigger`，觸發＝跟按熱鍵一樣存剛剛那段（`LOUD_COMPUTE` 測試可換）。
 - 熱鍵用 `hotkey_qt.QtHotkey`，Windows 上註冊用另一個編號（`HOTKEY_ID`），不跟框選翻譯的熱鍵打架。
 """
 import os
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
 from subtitle import autostart
 from subtitle import designtokens
 from subtitle import gameclip as gc
+from subtitle import gameloud as gl
 from subtitle import gamewatch as gw
 from subtitle import hotkey as hk
 
@@ -43,6 +46,9 @@ COMMAND_FOR = None              # 測試換成 (settings, folder) -> 命令；No
 FOREGROUND = None               # 測試換成 () -> 執行檔名；None＝gamewatch.foreground_exe
 CLOCK = time.monotonic          # 測試換成假時鐘（自動停要等一分鐘）
 PICK_TEXT = "從清單選…"
+LOUD_COMPUTE = None             # 測試可以換掉量音量的函式；None＝gameloud 預設（ffmpeg）
+LOUD_POLL_MS = 1000
+NO_MIC_LOUD = "（沒選麥克風：「聲音突然變大就自動存」聽不到聲音，不會動）"             # 多久看一次有沒有新寫完的小段
 RUN_KEY = None                  # 測試換成假的 Run 機碼；None＝Windows 的（autostart.WindowsRunKey）
 TRAY_STATES = {"recording": ("danger", "遊戲錄影：錄影中"), "watching": ("accent", "遊戲錄影：等遊戲出現"),
                "idle": ("text.muted", "遊戲錄影：沒在錄")}
@@ -80,6 +86,7 @@ class GameClipRecorder(QObject):
     stateChanged = Signal(str)
     clipSaved = Signal(str)
     failed = Signal(str)
+    loudTriggered = Signal(int)   # E-15c1：音量觸發了（這一場還能自動存幾支）
 
     def __init__(self, parent=None, run=_run):
         super().__init__(parent)
@@ -92,6 +99,11 @@ class GameClipRecorder(QObject):
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.timeout.connect(self._do_save)
+        self.loud = None             # 音量觸發（E-15c1）：錄影中、設定開著才有
+        self._seen = set()
+        self._loud_timer = QTimer(self)
+        self._loud_timer.setInterval(LOUD_POLL_MS)
+        self._loud_timer.timeout.connect(self.loud_tick)
         self.buffer = os.path.join(buffer_root(), "buffer")
         self.staging = os.path.join(buffer_root(), "clips")
 
@@ -129,8 +141,42 @@ class GameClipRecorder(QObject):
         self.process.start(cmd[0], cmd[1:])
         if not self.process.waitForStarted(5000):
             return False  # _on_error 已經講了
+        self._start_loud()
         self._set("recording")
         return True
+
+    # ---- 音量觸發（E-15c1）----
+    def _start_loud(self):
+        self._seen = set()
+        if self.settings["loud"]:
+            self.loud = gl.LoudTrigger(z=gl.SENSITIVITY_Z[self.settings["loud_level"]], cap=self.settings["loud_cap"])
+            self._loud_timer.start()
+        else:
+            self.loud = None
+
+    def _stop_loud(self):
+        self._loud_timer.stop()
+        self.loud = None
+
+    def loud_tick(self):
+        """看緩衝裡新寫完的小段（最後一段還在寫，不看），量音量、餵給觸發器；觸發了就存剛剛那段。回傳觸發幾次。"""
+        if self.loud is None or self.process is None:
+            return 0
+        hits = 0
+        for path, mtime, size in gc.segments(self.buffer)[:-1]:
+            key = (path, mtime)
+            if key in self._seen or size <= 0:
+                continue
+            self._seen.add(key)
+            levels = gl.segment_levels(path, mtime - gc.SEGMENT_SECONDS, compute=LOUD_COMPUTE)
+            if self.loud.feed(levels):
+                hits += 1
+        if len(self._seen) > 200:  # 檔名循環使用：舊的記錄留著沒用
+            self._seen = {k for k in self._seen if os.path.exists(k[0])}
+        if hits:
+            self.save_now()
+            self.loudTriggered.emit(self.loud.remaining)
+        return hits
 
     def stop(self):
         """停止錄影：先請 ffmpeg 自己收尾（送 q），等不到才砍掉。等著存的片段照存。"""
@@ -141,6 +187,7 @@ class GameClipRecorder(QObject):
             self._do_save()
         proc, self.process = self.process, None
         self._stopping = True
+        self._stop_loud()
         if proc.state() != QProcess.NotRunning:
             proc.write(b"q")
             if not proc.waitForFinished(3000):
@@ -185,6 +232,7 @@ class GameClipRecorder(QObject):
         text = bytes(proc.readAll()).decode("utf-8", "replace").strip().splitlines()
         self.process = None
         self._save_timer.stop()
+        self._stop_loud()
         self._triggers = []
         self._set("idle")
         self.failed.emit("錄影停了：" + (text[-1] if text else f"ffmpeg 結束（代碼 {code}）"))
@@ -312,6 +360,7 @@ class GameClipDialog(QDialog):
         self.recorder = GameClipRecorder(self, run=run)
         self.recorder.stateChanged.connect(self._on_state)
         self.recorder.clipSaved.connect(self._on_saved)
+        self.recorder.loudTriggered.connect(self._on_loud)
         self.recorder.failed.connect(self._on_failed)
         self._hotkey = None
         self.auto = gw.AutoRecord(self.games())
@@ -333,6 +382,15 @@ class GameClipDialog(QDialog):
         self.tray_box = QCheckBox("關掉剪輯器時縮到系統匣繼續（錄影中或開著自動錄的時候）")
         self.boot_box = QCheckBox("開機時自動開好遊戲錄影（縮在系統匣、遊戲在前景就錄）")
         self.boot_box.setToolTip("登入 Windows 時在背景叫起本程式，不開視窗；只寫目前使用者的開機啟動清單")
+        self.loud_box = QCheckBox("聲音突然變大就自動存")
+        self.loud_box.setToolTip("跟最近兩分鐘的音量比，突然大叫、爆笑就自動存剛剛那段（看麥克風那一軌，在這台電腦算）")
+        self.loud_level_combo = QComboBox()
+        for code, name, _z in gl.SENSITIVITY:
+            self.loud_level_combo.addItem(name, code)
+        self.loud_cap_spin = QSpinBox()
+        self.loud_cap_spin.setRange(*gl.CAP_RANGE)
+        self.loud_cap_spin.setPrefix("每場最多 ")
+        self.loud_cap_spin.setSuffix(" 支")
         self.monitor_spin = QSpinBox()
         self.monitor_spin.setRange(1, 16)
         self.monitor_spin.setPrefix("第 ")
@@ -364,6 +422,12 @@ class GameClipDialog(QDialog):
         form.addRow("", self.auto_box)
         form.addRow("", self.tray_box)
         form.addRow("", self.boot_box)
+        loud_row = QHBoxLayout()
+        loud_row.addWidget(self.loud_box)
+        loud_row.addWidget(self.loud_level_combo)
+        loud_row.addWidget(self.loud_cap_spin)
+        loud_row.addStretch(1)
+        form.addRow("自動存", loud_row)
         self._form = form
 
         self.start_btn = QPushButton("開始錄影")
@@ -416,6 +480,9 @@ class GameClipDialog(QDialog):
         self.set_mics([s["mic"]] if s["mic"] else [])
         self.hotkey_edit.setText(s["hotkey"])
         self.auto_box.setChecked(s["auto"])
+        self.loud_box.setChecked(s["loud"])
+        self.loud_level_combo.setCurrentIndex(max(0, self.loud_level_combo.findData(s["loud_level"])))
+        self.loud_cap_spin.setValue(s["loud_cap"])
         self.tray_box.setChecked(s["tray"])
         self.boot_box.setChecked(boot_supported() and autostart.is_enabled(run_key()))
         self.fill_games()
@@ -548,7 +615,8 @@ class GameClipDialog(QDialog):
         raw.update({"source": self.source_combo.currentData(), "window_exe": self.exe_edit.text(),
                     "monitor": self.monitor_spin.value() - 1, "fps": self.fps_combo.currentData(),
                     "keep": self.keep_spin.value(), "mic": self.mic_combo.currentData() or "", "hotkey": combo,
-                    "auto": self.auto_box.isChecked()})
+                    "auto": self.auto_box.isChecked(), "loud": self.loud_box.isChecked(),
+                    "loud_level": self.loud_level_combo.currentData(), "loud_cap": self.loud_cap_spin.value()})
         return gc.normalize_settings(raw)
 
     def _store(self):
@@ -667,16 +735,22 @@ class GameClipDialog(QDialog):
         self.auto_box.setEnabled(available())
         self.tray_box.setEnabled(available())
         self.boot_box.setEnabled(boot_supported())
-        for widget in (self.source_combo, self.exe_edit, self.exe_btn, self.game_combo, self.monitor_spin, self.fps_combo,
+        for widget in (self.loud_box, self.loud_level_combo, self.loud_cap_spin,
+                       self.source_combo, self.exe_edit, self.exe_btn, self.game_combo, self.monitor_spin, self.fps_combo,
                        self.keep_spin, self.mic_combo, self.hotkey_edit):
             widget.setEnabled(not rec)
 
     def _on_state(self, state):
         self._update_buttons()
         if state == "recording":
-            self.status_label.setText(f"{STATES[state]}。{getattr(self, '_hotkey_text', '')}")
+            note = NO_MIC_LOUD if self.settings["loud"] and not self.settings["mic"] else ""
+            self.status_label.setText(f"{STATES[state]}。{getattr(self, '_hotkey_text', '')}{note}")
         elif state == "saving":
             self.status_label.setText(STATES[state])
+
+    def _on_loud(self, remaining):
+        more = f"這一場還能自動存 {remaining} 支" if remaining else "這一場自動存的已經到上限"
+        self.status_label.setText(f"聲音突然變大，自動存剛剛那段（{more}）。")
 
     def _on_saved(self, path):
         self.status_label.setText(f"存好了：{os.path.basename(path)}")

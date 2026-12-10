@@ -521,6 +521,9 @@ if old_app_src is not None:
         # 剪輯器 E-15b2：開機自動開好遊戲錄影——組登入時要執行的命令（--game-clip）、讀寫目前使用者 Run 機碼裡
         # 自己那一個值（winreg 只在 Windows 用到時才匯入，測試換假的）。零 GUI 依賴、不 import config。test_autostart.py 驗。
         "subtitle/autostart.py",
+        # 剪輯器 E-15c1：遊戲錄影的音量觸發——每一小段的音量換成分貝、跟最近兩分鐘比 z 分數、冷卻與每場上限；
+        # 量音量沿用 review.compute_loudness（不加人聲帶通）。零 GUI 依賴、不 import config。test_gameloud.py 驗。
+        "subtitle/gameloud.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
