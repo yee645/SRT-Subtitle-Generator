@@ -734,7 +734,9 @@ def main(argv=None):
     data = config.load_config()
     from gui_qt import editor
     # 剪輯器版面（E 系列，docs/ROADMAP_EDITOR.md）3.1 起是預設；--tabs 或設定的 qt_layout 開四頁籤（E-7b）
-    if editor.editor_requested(argv, data.get(editorguide.LAYOUT_KEY)):
+    from subtitle import autostart
+    background = autostart.started_for_game_clip(argv)  # E-15b2：開機叫起來的，一定開剪輯器版面（遊戲錄影在那裡）
+    if background or editor.editor_requested(argv, data.get(editorguide.LAYOUT_KEY)):
         editor.apply_initial_theme(app, data.get("theme", "light"))
         win = editor.EditorWindow(data, persist=SELFTEST_FLAG not in argv)  # 自檢模式不碰使用者的設定檔
     else:
@@ -747,8 +749,11 @@ def main(argv=None):
             return 2
         from gui_qt import selftest
         return selftest.run(app, win, argv[at + 1], argv[at + 2])
-    win.show()
+    hidden = background and win.start_game_clip_background()  # 背景開成功＝不開視窗，只有系統匣
+    if not hidden:
+        win.show()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(UPDATE_CHECK_DELAY_MS, win.start_update_check)  # 啟動後再查，不拖慢開視窗
-    QTimer.singleShot(0, win.maybe_show_guide)  # 主視窗畫好再跳導覽（自檢模式上面已經 return，不會跳）
+    if not hidden:  # 開機在背景開的不跳導覽
+        QTimer.singleShot(0, win.maybe_show_guide)  # 主視窗畫好再跳導覽（自檢模式上面已經 return，不會跳）
     return app.exec()

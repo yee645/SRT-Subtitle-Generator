@@ -31,6 +31,8 @@ QT_FLAG = "--qt"
 TK_FLAG = "--tk"
 # 新介面的版面（3.1 起預設剪輯器版面，見 subtitle/editorguide.py）：單獨給也是「開新介面」，不能被當成影片檔名
 LAYOUT_FLAGS = ("--tabs", "--editor")
+# E-15b2：開機自動開好遊戲錄影（subtitle/autostart.py 寫進開機啟動的命令）：開新介面、不開視窗，不能被當成影片檔名
+GAME_CLIP_FLAG = "--game-clip"
 
 QT_MISSING_TEXT = (
     "新介面（--qt）需要 PySide6，這個環境沒有：\n"
@@ -90,7 +92,7 @@ def run_qt(argv):
 
 
 if __name__ == "__main__":
-    if QT_FLAG in sys.argv[1:] or any(a in LAYOUT_FLAGS for a in sys.argv[1:]):
+    if QT_FLAG in sys.argv[1:] or any(a in LAYOUT_FLAGS + (GAME_CLIP_FLAG,) for a in sys.argv[1:]):
         # 放在命令列批次判斷前面：否則 --qt（或 --tabs）會被當成影片檔名丟給 cli。
         sys.exit(run_qt([a for a in sys.argv if a != QT_FLAG]))
     if sys.argv[1:] == [TK_FLAG]:

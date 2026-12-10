@@ -292,7 +292,8 @@ FEATURE_MAP = (
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
      "player_panel.save_project_btn", "top"),
     ("遊戲錄影（E-15a 新增：檔案選單；背景一直錄最近幾十秒，玩遊戲時按熱鍵（預設 Ctrl+Alt+F10）存剛剛那段成 mp4，"
-     "放進全域素材庫的「遊戲精彩」；E-15b1 遊戲清單、遊戲在前景就自動開始錄；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
+     "放進全域素材庫的「遊戲精彩」；E-15b1 遊戲清單、遊戲在前景就自動開始錄；E-15b2 系統匣、關掉剪輯器照錄、"
+     "開機在背景開好；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
@@ -484,6 +485,8 @@ class EditorWindow(MainWindow):
     LAYOUT = editorguide.EDITOR
     gameClipAdded = Signal(dict)  # E-15a2：遊戲片段放進全域素材庫了（那一筆）
     game_clip_dialog = None
+    _quitting = False      # E-15b2：系統匣〔結束程式〕＝真的關，不再縮到系統匣
+    _tray_mode = False     # 縮到系統匣過或開機在背景開：最後一個視窗關掉時 Qt 不會自己結束，要自己叫
 
     def __init__(self, config_data=None, persist=None):
         super().__init__(config_data, persist)
@@ -1839,14 +1842,65 @@ class EditorWindow(MainWindow):
     def open_game_clip(self):
         """檔案 →〔遊戲錄影…〕。不擋住剪輯器；關掉對話框錄影照跑，再開是同一個。回傳對話框。"""
         from gui_qt import game_clip  # noqa: PLC0415 — 用到才載入
-        if self.game_clip_dialog is None:
-            self.game_clip_dialog = game_clip.GameClipDialog(self.config_data, self)
-            self.game_clip_dialog.clipSaved.connect(self._on_game_clip_saved)
-            self.game_clip_dialog.load_mics()
-        self.game_clip_dialog.show()
+        dlg = self._game_clip()
+        dlg.show()
         self.game_clip_dialog.raise_()
         self.game_clip_dialog.activateWindow()
         return self.game_clip_dialog
+
+    def _game_clip(self):
+        from gui_qt import game_clip  # noqa: PLC0415
+        if self.game_clip_dialog is None:
+            self.game_clip_dialog = game_clip.GameClipDialog(self.config_data, self)
+            self.game_clip_dialog.clipSaved.connect(self._on_game_clip_saved)
+            self.game_clip_dialog.tray.openEditorRequested.connect(self.show_from_tray)
+            self.game_clip_dialog.tray.quitRequested.connect(self.quit_from_tray)
+            self.game_clip_dialog.load_mics()
+        return self.game_clip_dialog
+
+    def start_game_clip_background(self):
+        """E-15b2：開機叫起來（--game-clip）：剪輯器不顯示，遊戲錄影縮在系統匣、遊戲在前景就錄。"""
+        from gui_qt import game_clip  # noqa: PLC0415
+        dlg = self._game_clip()
+        if not dlg.start_background():
+            return False
+        self._enter_tray_mode()
+        return True
+
+    def _enter_tray_mode(self):
+        from gui_qt import game_clip  # noqa: PLC0415
+        self._tray_mode = True
+        game_clip.set_quit_on_last_window(False)
+
+    def show_from_tray(self):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_from_tray(self):
+        """系統匣〔結束程式〕：走一般的關視窗（改過沒存的照樣問）；按取消就照舊縮在系統匣。"""
+        self._quitting = True
+        self.show()
+        if not self.close():
+            self._quitting = False
+            return False
+        return True
+
+    def closeEvent(self, event):  # noqa: N802 —— Qt 的命名
+        """E-15b2：錄影中或開著自動錄、又開著「縮到系統匣」：只把視窗藏起來，錄影照常。"""
+        dlg = self.game_clip_dialog
+        if dlg is not None and not self._quitting and dlg.keep_running():
+            event.ignore()
+            dlg.hide()
+            self.hide()
+            if not self._tray_mode:
+                self._enter_tray_mode()
+                dlg.tray.notify_hidden()
+            return
+        super().closeEvent(event)
+        if event.isAccepted() and self._tray_mode:
+            from gui_qt import game_clip  # noqa: PLC0415
+            game_clip.quit_app()
 
     def _on_game_clip_saved(self, path):
         """片段存好了：複製進全域素材庫的「遊戲精彩」，暫存的那份刪掉，狀態列講。"""

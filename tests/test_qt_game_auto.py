@@ -164,6 +164,7 @@ else:
     dlg.auto_box.setChecked(False)
     check("取消勾選：停止偵測、記進設定", not dlg.watch_timer.isActive() and win.config_data[gm.CONFIG_KEY]["auto"] is False)
     dlg.auto_box.setChecked(True)
+    dlg.tray_box.setChecked(False)  # E-15b2 起預設關剪輯器是縮到系統匣；這裡驗真的關
     fg["exe"] = "dota2.exe"
     dlg.watch_tick()
     proc = dlg.recorder.process
