@@ -46,6 +46,9 @@
 **畫面特效**（剪輯器 E-13e1）：主軌與畫面素材的每一段也可以帶 `"effects"`（黑白、懷舊、模糊、暈影…，
 格式見 `vfx.py`），在縮放之後、補黑邊之前套上去（模糊與暈影不會把黑邊算進去）。
 
+**主片縮放**（剪輯器 E-13g4b）：主軌每一段可以帶 `"keys": {"zoom": [...]}`（`keyframes.py` 的格式，時間是這一段裡的
+第幾秒，倍數 1～4），補好黑邊之後整個畫面以中心放大（慢慢推近、拉遠）。剪點切開時跟著挪。
+
 零 GUI 依賴。
 """
 from __future__ import annotations
@@ -163,6 +166,14 @@ def normalize(timeline: dict) -> dict:
         if volume != 1.0:
             entry["volume"] = round(volume, 2)  # 原本的大小不記（跟以前的時間軸一模一樣）
         _put_adjust(entry, clip, where)
+        try:
+            keys = main_keys(clip)  # E-13g4b：縮放（超出這一段的切掉，切點補那一刻的值）
+        except keyframes.KeyframeError as exc:
+            raise AssembleError(f"{where}的關鍵影格不對：{exc}") from None
+        keys = {p: keyframes.split(k, end - start)[0] for p, k in keys.items()}
+        keys = {p: k for p, k in keys.items() if k}
+        if keys:
+            entry["keys"] = keys
         out["main"].append(entry)
     for i, clip in enumerate(out["main"], 1):
         # 一段的頭尾都可能被轉場吃掉：兩邊加起來要比這一段短，中間至少留 MIN_CLIP 秒
@@ -280,6 +291,7 @@ def _music_fades(item: dict, total: float) -> str:
 OVERLAY_KEY_PROPS = ("x", "y", "opacity", "scale")  # E-13g2 位置、不透明度；E-13g4a 大小（倍數，以框的中心放大縮小）
 MUSIC_KEY_PROPS = ("volume",)               # E-13g3：音樂會變的值
 MUSIC_MAX_VOLUME = 2.0                      # 同音樂段 volume 的上限
+MAIN_KEY_PROPS = ("zoom",)                  # E-13g4b：主軌一段的縮放（倍數，以畫面中心放大；1＝原本）
 
 
 def music_keys(item: dict, length: Optional[float] = None) -> dict:
@@ -299,9 +311,64 @@ def music_keys(item: dict, length: Optional[float] = None) -> dict:
     return out
 
 
+def main_keys(item: dict, length: Optional[float] = None) -> dict:
+    """
+    E-13g4b：主軌一段的關鍵影格 {"zoom": [...]}（整理過）。時間是這一段裡的第幾秒（0＝這一段的開頭，
+    也就是原檔的 in）。不合理拋 KeyframeError。
+    """
+    raw = item.get("keys")
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise keyframes.KeyframeError("關鍵影格要是 {值: [...]}")
+    out = {}
+    for prop, value in raw.items():
+        if prop not in MAIN_KEY_PROPS:
+            raise keyframes.KeyframeError(f"主片不能打 {prop!r} 的關鍵影格")
+        keys = keyframes.normalize(value, prop, length)
+        if keys:
+            out[prop] = keys
+    return out
+
+
+def main_zoom_at(item: dict, local: float) -> float:
+    """E-13g4b：主軌一段第 local 秒的縮放倍數（沒有關鍵影格就是 1）。預覽用，跟輸出同一套補間。"""
+    keys = track_keys_safe("main", item)
+    return round(keyframes.value_at(keys["zoom"], local), 4) if keys.get("zoom") else 1.0
+
+
+def clip_keys(clip: dict, offset: float, length: float) -> dict:
+    """
+    E-13g4b：主軌一段的關鍵影格，只取第 offset 秒起、長 length 秒那一截（時間改成從那一截的開頭算；
+    兩端補那一刻的值，動作接得上、後面的關鍵影格被切掉也不會停住）。切片籃、剪點切段用。
+    """
+    out = {}
+    for prop, keys in track_keys_safe("main", clip).items():
+        piece = keyframes.split(keyframes.shift(keys, offset), length)[0] if keys else []
+        if piece:
+            out[prop] = piece
+    return out
+
+
+def zoom_filters(keys: list, width: int, height: int) -> list:
+    """
+    E-13g4b：整個畫面（補好黑邊、寬高 width×height）照關鍵影格以中心放大：scale 每一格照運算式放大（eval=frame），
+    crop 裁回 width×height、置中。裁的大小寫死數字、位置用同一個倍數算，第一格就放大也不會裁錯
+    （crop 的 in_w 停在第一格的大小）。時間是這一段裡的第幾秒（setpts 從 0 開始）。
+    """
+    z = f"max(1,{keyframes.expr(keys)})"
+    w = f"2*trunc({width}*{z}/2)"
+    h = f"2*trunc({height}*{z}/2)"
+    return [f"scale=w={keyframes.quoted(w)}:h={keyframes.quoted(h)}:eval=frame",
+            f"crop=w={width}:h={height}:x={keyframes.quoted(f'({w}-{width})/2')}"
+            f":y={keyframes.quoted(f'({h}-{height})/2')}"]
+
+
 def track_keys_safe(kind: str, item: dict) -> dict:
-    """疊加或音樂的關鍵影格（壞掉的當沒有）：預覽、屬性面板、時間軸用。"""
+    """疊加、音樂或主軌一段（kind＝"main"）的關鍵影格（壞掉的當沒有）：預覽、屬性面板、時間軸用。"""
     try:
+        if kind == "main":
+            return main_keys(item)
         if kind == "overlays":
             return overlay_keys(item)
         if kind == "music":
@@ -476,7 +543,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
         mono = "pan=stereo|c0=c0|c1=c0," if meta.get("mono") else ""
         return f"{mono}aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo"
 
-    def fit(label_in, label_out, w, h, pts_offset=0.0, adjust=None, effects=None, length=None):
+    def fit(label_in, label_out, w, h, pts_offset=0.0, adjust=None, effects=None, length=None, zoom=None):
         chain = [f"[{label_in}]"]
         parts = []
         parts.append("setpts=PTS-STARTPTS" + (f"+{_fmt(pts_offset)}/TB" if pts_offset else ""))
@@ -485,6 +552,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
         # 畫面特效：縮好之後、補黑邊之前；推近照這一段的長度與起點（E-13e3）
         parts.extend(vfx.filters(effects, h, length, pts_offset) if effects else [])
         parts.append(f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black")
+        parts.extend(zoom_filters(zoom, w, h) if zoom else [])  # E-13g4b：主片縮放（黑邊一起放大，同預覽）
         parts.append("setsar=1")
         parts.append(f"fps={_fmt(fps)}")
         filters.append("".join(chain) + ",".join(parts) + f"[{label_out}]")
@@ -496,14 +564,14 @@ def build_command(timeline: dict, output_path: str, media: dict,
         if is_image(clip["path"]):
             idx = add_input(clip["path"], image_seconds=length)
             fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"), effects=clip.get("effects"),
-                length=length)
+                length=length, zoom=(clip.get("keys") or {}).get("zoom"))
         else:
             idx = add_input(clip["path"], seek=(clip["in"], length))
             if not meta["video"]:
                 raise AssembleError(f"主軌第 {n + 1} 段沒有畫面：{os.path.basename(clip['path'])}"
                                     "（只有聲音的請放音樂軌）")
             fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"), effects=clip.get("effects"),
-                length=length)
+                length=length, zoom=(clip.get("keys") or {}).get("zoom"))
         if meta["audio"]:
             filters.append(f"[{idx}:a]asetpts=PTS-STARTPTS,{stereo(meta)},apad,atrim=duration={_fmt(length)}"
                            + (f",volume={_fmt(clip['volume'])}" if clip.get("volume", 1.0) != 1.0 else "")
@@ -1127,6 +1195,12 @@ def _cut_main(timeline: dict, keep) -> tuple:
             if b - a < MIN_CLIP - 1e-9:
                 continue
             piece = {key: v for key, v in clip.items() if key not in ("in", "out", "duration", "transition")}
+            if clip.get("keys"):  # E-13g4b：關鍵影格的時間是這一段裡的，跟著切出來的位置挪
+                keys = clip_keys(clip, a - start, b - a)
+                if keys:
+                    piece["keys"] = keys
+                else:
+                    piece.pop("keys")
             if is_image(clip["path"]):
                 piece["duration"] = round(b - a, 3)
             else:
