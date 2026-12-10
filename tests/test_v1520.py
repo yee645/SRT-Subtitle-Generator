@@ -527,6 +527,9 @@ if old_app_src is not None:
         # 剪輯器 E-15f1：遊戲事件觸發——CS2／Dota 2 Game State Integration 的設定檔（只推到 127.0.0.1、帶驗證碼）、
         # 本機 HTTP 請求解析、從遊戲狀態的變化找出擊殺／多殺／勝利。零 GUI 依賴、不 import config。test_gamestate.py 驗。
         "subtitle/gamestate.py",
+        # 剪輯器 E-15h1：畫面活躍度觸發——ffmpeg signalstats 逐格的亮度與畫面差、整理成每半秒一格、
+        # 畫面激烈的判斷、跟音量觸發投票。不用 numpy。零 GUI 依賴、不 import config。test_gamevisual.py 驗。
+        "subtitle/gamevisual.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
