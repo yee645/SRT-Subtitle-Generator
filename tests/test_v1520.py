@@ -536,6 +536,9 @@ if old_app_src is not None:
         # 剪輯器 E-15c2a：錄電腦播出的聲音——PyAudioWPatch（選用、只有 Windows）讀 WASAPI loopback，從本機 TCP
         # 餵給 ffmpeg、沒聲音時照時鐘補靜音；混音計畫。零 GUI 依賴、不 import config。test_sysaudio.py 驗。
         "subtitle/sysaudio.py",
+        # 剪輯器 E-15e1：笑聲辨識——模型第一次用才下載（確切網址＋sha256 對得上才用）、ffmpeg 轉 16 kHz 波形、
+        # 笑聲類分數、連續幾格才算的觸發器。推論套件選用。零 GUI 依賴、不 import config。test_gamelaugh.py 驗。
+        "subtitle/gamelaugh.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
