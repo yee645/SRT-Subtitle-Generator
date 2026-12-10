@@ -45,7 +45,7 @@ D3D11_ENCODERS = ("h264_nvenc", "h264_amf")
 
 SETTINGS_DEFAULTS = {"source": "window", "window_exe": "", "monitor": 0, "fps": DEFAULT_FPS,
                      "keep": KEEP_SECONDS, "mic": "", "hotkey": DEFAULT_HOTKEY, "encoder": "", "auto": False, "tray": True,
-                     "loud": False, "loud_level": "normal", "loud_cap": 20,
+                     "loud": False, "loud_level": "normal", "loud_cap": 20, "loud_visual": False,
                      "events": False, "events_level": "big", "events_port": 37157, "events_token": ""}
 
 

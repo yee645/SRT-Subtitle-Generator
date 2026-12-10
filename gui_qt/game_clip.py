@@ -15,6 +15,8 @@
   （自己按開始的不自動停）。前景偵測只在 Windows 有；測試換 `FOREGROUND`、`CLOCK`。
 - E-15c1：〔聲音突然變大就自動存〕＋敏感度＋每場上限：錄影中每秒看一次新寫完的小段，量音量餵給
   `gameloud.LoudTrigger`，觸發＝跟按熱鍵一樣存剛剛那段（`LOUD_COMPUTE` 測試可換）。
+- E-15h2：再勾〔畫面也要很激烈〕＝同一小段也量畫面（`gamevisual`），聲音與畫面幾秒內都觸發才存
+  （`gamevisual.Vote` 管冷卻與上限；`VISUAL_COMPUTE` 測試可換）。
 - E-15f2：〔遊戲事件自動存（CS2／Dota 2）〕：錄影中在 127.0.0.1 開一個小伺服器（`GameEventServer`），收遊戲
   Game State Integration 推來的狀態（驗證碼不對的丟掉），`gamestate.EventTracker` 找出擊殺／多殺／勝利就存剛剛
   那段（標籤「遊戲事件」）。〔裝到遊戲…〕把設定檔寫進遊戲資料夾（`INSTALL_DIR` 測試可換）。
@@ -41,6 +43,7 @@ from subtitle import designtokens
 from subtitle import gameclip as gc
 from subtitle import gameloud as gl
 from subtitle import gamestate as gs
+from subtitle import gamevisual as gv
 from subtitle import gamewatch as gw
 from subtitle import hotkey as hk
 
@@ -53,6 +56,7 @@ CLOCK = time.monotonic          # 測試換成假時鐘（自動停要等一分�
 PICK_TEXT = "從清單選…"
 LOUD_COMPUTE = None             # 測試可以換掉量音量的函式；None＝gameloud 預設（ffmpeg）
 LOUD_POLL_MS = 1000
+VISUAL_COMPUTE = None           # 測試換成 (path, start) -> [(時間, 動態, 閃光, 切畫面)]；None＝gamevisual（ffmpeg）
 NO_MIC_LOUD = "（沒選麥克風：「聲音突然變大就自動存」聽不到聲音，不會動）"             # 多久看一次有沒有新寫完的小段
 INSTALL_DIR = None              # 測試換成 () -> 遊戲資料夾；None＝問使用者
 RUN_KEY = None                  # 測試換成假的 Run 機碼；None＝Windows 的（autostart.WindowsRunKey）
@@ -174,6 +178,7 @@ class GameClipRecorder(QObject):
         self._save_timer.setSingleShot(True)
         self._save_timer.timeout.connect(self._do_save)
         self.loud = None             # 音量觸發（E-15c1）：錄影中、設定開著才有
+        self.visual = self.vote = None    # E-15h2：畫面活躍度與投票（勾了〔畫面也要很激烈〕才有）
         self.session = ""            # E-15d1：這一場的標籤（開始錄的時間）
         self._kinds = []             # 這一支片段是怎麼觸發的
         self.last_info = {}
@@ -252,15 +257,23 @@ class GameClipRecorder(QObject):
     # ---- 音量觸發（E-15c1）----
     def _start_loud(self):
         self._seen = set()
+        self.visual = self.vote = None
         if self.settings["loud"]:
-            self.loud = gl.LoudTrigger(z=gl.SENSITIVITY_Z[self.settings["loud_level"]], cap=self.settings["loud_cap"])
+            z = gl.SENSITIVITY_Z[self.settings["loud_level"]]
+            if self.settings["loud_visual"]:
+                # 投票：音量觸發器只負責「這一格大聲」，冷卻與上限交給投票（被畫面否決的不佔名額）
+                self.loud = gl.LoudTrigger(z=z, cap=10 ** 9, cooldown=0.0)
+                self.visual = gv.VisualTrigger()
+                self.vote = gv.Vote(cooldown=gl.COOLDOWN, cap=self.settings["loud_cap"])
+            else:
+                self.loud = gl.LoudTrigger(z=z, cap=self.settings["loud_cap"])
             self._loud_timer.start()
         else:
             self.loud = None
 
     def _stop_loud(self):
         self._loud_timer.stop()
-        self.loud = None
+        self.loud = self.visual = self.vote = None
         self.events.close()  # 停錄的地方都會叫這裡：遊戲事件也一起停
 
     def loud_tick(self):
@@ -273,14 +286,20 @@ class GameClipRecorder(QObject):
             if key in self._seen or size <= 0:
                 continue
             self._seen.add(key)
-            levels = gl.segment_levels(path, mtime - gc.SEGMENT_SECONDS, compute=LOUD_COMPUTE)
-            if self.loud.feed(levels):
+            start = mtime - gc.SEGMENT_SECONDS
+            levels = gl.segment_levels(path, start, compute=LOUD_COMPUTE)
+            loud = self.loud.feed(levels)
+            if self.vote is not None:
+                cells = (VISUAL_COMPUTE(path, start) if VISUAL_COMPUTE is not None
+                         else gv.segment_activity(ffmpeg_path(), path, start))
+                loud = self.vote.feed(loud, self.visual.feed(cells))
+            if loud:
                 hits += 1
         if len(self._seen) > 200:  # 檔名循環使用：舊的記錄留著沒用
             self._seen = {k for k in self._seen if os.path.exists(k[0])}
         if hits:
             self.save_now("loud")
-            self.loudTriggered.emit(self.loud.remaining)
+            self.loudTriggered.emit((self.vote or self.loud).remaining)
         return hits
 
     def stop(self):
@@ -510,6 +529,8 @@ class GameClipDialog(QDialog):
         self.loud_cap_spin.setRange(*gl.CAP_RANGE)
         self.loud_cap_spin.setPrefix("每場最多 ")
         self.loud_cap_spin.setSuffix(" 支")
+        self.loud_visual_box = QCheckBox("畫面也要很激烈才存（減少誤觸發）")
+        self.loud_visual_box.setToolTip("聲音變大的那幾秒，畫面也要動得很大、閃光或切畫面才存（只是有人講話、音樂變大就不存）")
         self.events_box = QCheckBox("擊殺、勝利就自動存（CS2／Dota 2）")
         self.events_box.setToolTip("遊戲自己會把狀態推給這台電腦（只收本機、要對得上驗證碼）；要先按〔裝到遊戲…〕")
         self.events_level_combo = QComboBox()
@@ -554,6 +575,7 @@ class GameClipDialog(QDialog):
         loud_row.addWidget(self.loud_cap_spin)
         loud_row.addStretch(1)
         form.addRow("自動存", loud_row)
+        form.addRow("", self.loud_visual_box)
         events_row = QHBoxLayout()
         events_row.addWidget(self.events_box)
         events_row.addWidget(self.events_level_combo)
@@ -597,6 +619,7 @@ class GameClipDialog(QDialog):
         self.tray = GameClipTray(self)
         self.recorder.stateChanged.connect(lambda _s: self.tray.refresh())
         self.keep_spin.valueChanged.connect(self._update_buttons)
+        self.loud_box.toggled.connect(lambda _on: self._update_buttons())
         self.start_btn.clicked.connect(self.toggle)
         self.save_btn.clicked.connect(lambda _c=False: self.save_now("button"))
         self.session_btn.clicked.connect(lambda _c=False: self.show_session())
@@ -626,6 +649,7 @@ class GameClipDialog(QDialog):
         self.loud_box.setChecked(s["loud"])
         self.loud_level_combo.setCurrentIndex(max(0, self.loud_level_combo.findData(s["loud_level"])))
         self.loud_cap_spin.setValue(s["loud_cap"])
+        self.loud_visual_box.setChecked(s["loud_visual"])
         self.events_box.setChecked(s["events"])
         self.events_level_combo.setCurrentIndex(max(0, self.events_level_combo.findData(s["events_level"])))
         self.tray_box.setChecked(s["tray"])
@@ -762,6 +786,7 @@ class GameClipDialog(QDialog):
                     "keep": self.keep_spin.value(), "mic": self.mic_combo.currentData() or "", "hotkey": combo,
                     "auto": self.auto_box.isChecked(), "loud": self.loud_box.isChecked(),
                     "loud_level": self.loud_level_combo.currentData(), "loud_cap": self.loud_cap_spin.value(),
+                    "loud_visual": self.loud_visual_box.isChecked(),
                     "events": self.events_box.isChecked(), "events_level": self.events_level_combo.currentData()})
         out = gc.normalize_settings(raw)
         if not out["events_token"]:
@@ -889,6 +914,7 @@ class GameClipDialog(QDialog):
         self.auto_box.setEnabled(available())
         self.tray_box.setEnabled(available())
         self.boot_box.setEnabled(boot_supported())
+        self.loud_visual_box.setEnabled(not rec and self.loud_box.isChecked())  # 只在看聲音時有意義
         for widget in (self.loud_box, self.loud_level_combo, self.loud_cap_spin,
                        self.events_box, self.events_level_combo, self.install_btn,
                        self.source_combo, self.exe_edit, self.exe_btn, self.game_combo, self.monitor_spin, self.fps_combo,
@@ -905,7 +931,8 @@ class GameClipDialog(QDialog):
 
     def _on_loud(self, remaining):
         more = f"這一場還能自動存 {remaining} 支" if remaining else "這一場自動存的已經到上限"
-        self.status_label.setText(f"聲音突然變大，自動存剛剛那段（{more}）。")
+        what = "聲音突然變大、畫面也很激烈" if self.recorder.vote is not None else "聲音突然變大"
+        self.status_label.setText(f"{what}，自動存剛剛那段（{more}）。")
 
     def _on_event(self, text):
         self.status_label.setText(f"遊戲事件：{text}，自動存剛剛那段。")

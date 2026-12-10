@@ -295,7 +295,7 @@ FEATURE_MAP = (
      "player_panel.save_project_btn", "top"),
     ("遊戲錄影（E-15a 新增：檔案選單；背景一直錄最近幾十秒，玩遊戲時按熱鍵（預設 Ctrl+Alt+F10）存剛剛那段成 mp4，"
      "放進全域素材庫的「遊戲精彩」；E-15b1 遊戲清單、遊戲在前景就自動開始錄；E-15b2 系統匣、關掉剪輯器照錄、E-15c1 聲音突然變大就自動存、E-15d1 片段標場次與觸發方式、"
-     "E-15d2 一場的片段接成精彩合輯、時間軸標觸發點、E-15f2 CS2／Dota 2 擊殺與勝利自動存、"
+     "E-15d2 一場的片段接成精彩合輯、時間軸標觸發點、E-15f2 CS2／Dota 2 擊殺與勝利自動存、E-15h2 聲音與畫面一起投票、"
      "開機在背景開好；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),

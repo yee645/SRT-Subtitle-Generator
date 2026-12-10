@@ -37,7 +37,10 @@ def to_db(rms):
 
 
 def normalize(raw):
-    """設定裡音量觸發的三個欄位（`gameclip.normalize_settings` 叫）：loud（開關）、loud_level（敏感度）、loud_cap。"""
+    """
+    設定裡音量觸發的欄位（`gameclip.normalize_settings` 叫）：loud（開關）、loud_level（敏感度）、loud_cap，
+    以及 E-15h2 的 loud_visual（畫面也要很激烈才存）。
+    """
     raw = raw if isinstance(raw, dict) else {}
     level = raw.get("loud_level")
     cap = raw.get("loud_cap")
@@ -45,7 +48,8 @@ def normalize(raw):
         cap = DEFAULT_CAP
     return {"loud": raw.get("loud") is True,
             "loud_level": level if level in SENSITIVITY_Z else DEFAULT_SENSITIVITY,
-            "loud_cap": max(CAP_RANGE[0], min(CAP_RANGE[1], int(round(cap))))}
+            "loud_cap": max(CAP_RANGE[0], min(CAP_RANGE[1], int(round(cap)))),
+            "loud_visual": raw.get("loud_visual") is True}
 
 
 class LoudTrigger:
