@@ -524,6 +524,9 @@ if old_app_src is not None:
         # 剪輯器 E-15c1：遊戲錄影的音量觸發——每一小段的音量換成分貝、跟最近兩分鐘比 z 分數、冷卻與每場上限；
         # 量音量沿用 review.compute_loudness（不加人聲帶通）。零 GUI 依賴、不 import config。test_gameloud.py 驗。
         "subtitle/gameloud.py",
+        # 剪輯器 E-15f1：遊戲事件觸發——CS2／Dota 2 Game State Integration 的設定檔（只推到 127.0.0.1、帶驗證碼）、
+        # 本機 HTTP 請求解析、從遊戲狀態的變化找出擊殺／多殺／勝利。零 GUI 依賴、不 import config。test_gamestate.py 驗。
+        "subtitle/gamestate.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
