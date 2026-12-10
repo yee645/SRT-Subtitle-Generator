@@ -11,7 +11,12 @@
 - 主片的畫面特效（E-13e1／e3）：整份換成模板的（模板沒有特效＝拿掉）。
 
 **不動使用者自己的內容**：字幕文字、剪點、素材軌、字型、重點字詞清單、水平位置
-（同 `styletemplates.KEEP`）。文字模板（E-13f）、畫面比例還沒有，E-13h2 再加。
+（同 `styletemplates.KEEP`）。
+
+E-13h2a 加第五件：**文字**——片頭／片尾放哪幾個文字模板（E-13f2，例如教學＝片頭「章節標題」、
+直式短片＝片尾「片尾感謝」）。模板放的那幾段帶 `TEXT_MARK`（"<片頭或片尾>:<文字模板代號>"）；
+換模板時拿掉上一個模板放的、**字沒改過的**那幾段，字改過的當成使用者自己的內容照留（拿掉記號），
+使用者自己加的文字一律不動。還沒開影片（沒有片長）不放文字。畫面比例（9:16 外框）另外排（E-13h2b）。
 
 自己的模板存在設定檔 `qt_project_templates`（清單，存讀由介面做）；這裡只管格式檢查與整理，
 壞掉的那一筆略過、不讓整份設定打不開。
@@ -24,12 +29,16 @@ from __future__ import annotations
 import copy
 from typing import Mapping
 
-from subtitle import assemble, cueanim, exporter, styletemplates, subbox, vfx
+from subtitle import assemble, cueanim, exporter, styletemplates, subbox, texttemplates, texttrack, vfx
 
 CONFIG_KEY = "qt_project_templates"
 MAX_USER = 30          # 自己的模板最多幾個
 MAX_NAME = 20          # 名稱最多幾個字
 USER_PREFIX = "user:"  # 自己的模板代號開頭（跟內建的分開）
+TEXT_MARK = "project_text"   # 專案模板放的文字段帶這個欄位："start:chapter"
+WHERE = (("start", "片頭"), ("end", "片尾"))
+WHERE_NAMES = dict(WHERE)
+MAX_TEXTS = 4          # 一個模板最多放幾段文字
 
 # 模板會換掉的字幕欄位：底條與動畫（沒寫＝關掉，不沿用套用前的）
 BOX_KEYS = ("box_enabled", "box_color", "box_opacity", "box_padding")
@@ -51,20 +60,25 @@ def _look(code, box=None, anim=None):
 BUILTIN = (
     {"code": "shorts", "name": "直式短片", "tip": "大字粗邊放高一點、字幕彈出、硬切、畫面高對比一點：抖音、Reels、Shorts",
      "look": _look("vertical", anim=("pop", "fade", 0.2)),
-     "seam": {"type": "", "duration": 0.5}, "effects": [{"kind": "punch", "amount": 30}]},
+     "seam": {"type": "", "duration": 0.5}, "effects": [{"kind": "punch", "amount": 30}],
+     "texts": [{"where": "end", "template": "thanks"}]},
     {"code": "talk", "name": "口播", "tip": "白字重點色、半透明底條、字幕淡入淡出、硬切：講解、開箱、知識型影片",
      "look": _look("talk", box={"color": "#000000", "opacity": 55, "padding": 12}, anim=("fade", "fade", 0.2)),
-     "seam": {"type": "", "duration": 0.5}, "effects": []},
+     "seam": {"type": "", "duration": 0.5}, "effects": [],
+     "texts": [{"where": "start", "template": "lower_third"}]},
     {"code": "tutorial", "name": "教學", "tip": "白字黑邊、字幕從下面浮出、段落之間溶接、畫面銳利一點：教學與操作示範",
      "look": _look("classic", anim=("rise", "fade", 0.3)),
-     "seam": {"type": "dissolve", "duration": 0.4}, "effects": [{"kind": "sharpen", "amount": 30}]},
+     "seam": {"type": "dissolve", "duration": 0.4}, "effects": [{"kind": "sharpen", "amount": 30}],
+     "texts": [{"where": "start", "template": "chapter"}]},
     {"code": "vlog", "name": "Vlog", "tip": "暖色加一點暈影、細白字、段落之間溶接、字幕淡入淡出：生活記錄、旅行",
      "look": _look("cinema", anim=("fade", "fade", 0.4)),
      "seam": {"type": "dissolve", "duration": 0.8},
-     "effects": [{"kind": "warm", "amount": 40}, {"kind": "vignette", "amount": 30}]},
+     "effects": [{"kind": "warm", "amount": 40}, {"kind": "vignette", "amount": 30}],
+     "texts": [{"where": "start", "template": "title"}]},
     {"code": "cinema", "name": "電影感", "tip": "細字壓低、段落之間黑場、暈影：短片、作品集",
      "look": _look("cinema", anim=("fade", "fade", 0.5)),
-     "seam": {"type": "fadeblack", "duration": 1.0}, "effects": [{"kind": "vignette", "amount": 50}]},
+     "seam": {"type": "fadeblack", "duration": 1.0}, "effects": [{"kind": "vignette", "amount": 50}],
+     "texts": [{"where": "start", "template": "title"}, {"where": "end", "template": "thanks"}]},
 )
 BUILTIN_CODES = tuple(t["code"] for t in BUILTIN)
 
@@ -101,6 +115,52 @@ def _seam(seam) -> dict:
     return {"type": kind, "duration": duration}
 
 
+def _texts(texts) -> list:
+    """模板的文字：[{"where": "start"|"end", "template": 內建文字模板代號}]（同一個位置同一個模板只算一次）。"""
+    if texts is None:
+        return []
+    if not isinstance(texts, list):
+        raise TemplateError("文字要是清單")
+    out = []
+    for entry in texts:
+        if not isinstance(entry, Mapping) or entry.get("where") not in WHERE_NAMES \
+                or entry.get("template") not in texttemplates.BUILTIN_CODES:
+            raise TemplateError(f"不認得的文字：{entry!r}（位置要是片頭／片尾、文字模板要是內建的）")
+        clean = {"where": entry["where"], "template": entry["template"]}
+        if clean not in out:
+            out.append(clean)
+    if len(out) > MAX_TEXTS:
+        raise TemplateError(f"文字最多 {MAX_TEXTS} 段")
+    return out
+
+
+def mark_of(entry) -> str:
+    return f"{entry['where']}:{entry['template']}"
+
+
+def text_item(entry, total: float) -> dict:
+    """模板的一段文字在這支片子上放成什麼（片頭＝0 秒起；片尾＝結束在片尾），帶 TEXT_MARK。"""
+    tpl = texttemplates.find(entry["template"])
+    total = float(total)
+    at = 0.0 if entry["where"] == "start" else max(0.0, total - tpl["duration"])
+    item = texttemplates.item_for(tpl, at, total)
+    item[TEXT_MARK] = mark_of(entry)
+    return item
+
+
+def _untouched(item, total) -> bool:
+    """專案模板放的這段字沒改過（字還是文字模板的預設字）：換模板時可以拿掉。"""
+    mark = item.get(TEXT_MARK)
+    if not isinstance(mark, str) or ":" not in mark:
+        return False
+    tpl = texttemplates.find(mark.split(":", 1)[1])
+    return tpl is not None and texttrack.clean_text(item.get("text")) == tpl["text"]
+
+
+def _marks(texts) -> list:
+    return sorted(i[TEXT_MARK] for i in texts or [] if isinstance(i, Mapping) and isinstance(i.get(TEXT_MARK), str))
+
+
 def normalize(template) -> dict:
     """檢查並整理一個模板（內建或自己的），回傳新的 dict；不合理拋 TemplateError。"""
     if not isinstance(template, Mapping):
@@ -121,7 +181,7 @@ def normalize(template) -> dict:
         raise TemplateError(f"「{name}」的畫面特效不對：{exc}") from None
     tip = template.get("tip") if isinstance(template.get("tip"), str) else ""
     return {"code": code, "name": name, "tip": tip, "look": look_of(look),
-            "seam": _seam(template.get("seam") or {}), "effects": effects}
+            "seam": _seam(template.get("seam") or {}), "effects": effects, "texts": _texts(template.get("texts"))}
 
 
 def normalize_user(items) -> list:
@@ -148,13 +208,15 @@ def all_templates(user_items=None) -> list:
 
 # ----- 套用、比對 -------------------------------------------------------------------
 
-def apply(template, style=None, seam=None, effects=None) -> dict:
+def apply(template, style=None, seam=None, effects=None, texts=None, total=None) -> dict:
     """
     把模板套上去。回傳 {"style", "seam", "effects"}：
     - style：使用者自己的內容（字型、重點字詞、水平位置）與不認得的欄位照留；外觀、底條、動畫換成模板的
       （模板沒有底條／動畫＝關掉）。
     - seam：整支的種類與長度換成模板的；個別接縫（"seams"）照留。
     - effects：整份換成模板的。
+    - texts（E-13h2a）：有片長（total）才換——上一個模板放的、字沒改過的拿掉；字改過的留著（拿掉記號，
+      從此是使用者自己的）；使用者自己加的不動；再放這個模板的片頭／片尾文字。沒片長：texts 原樣。
     """
     t = normalize(template)
     current = exporter.clean_style(dict(style or {}))
@@ -163,31 +225,45 @@ def apply(template, style=None, seam=None, effects=None) -> dict:
     new_seam = dict(t["seam"])
     if isinstance(seam, Mapping) and seam.get("seams"):
         new_seam["seams"] = copy.deepcopy(list(seam["seams"]))
-    return {"style": exporter.clean_style(merged), "seam": new_seam, "effects": list(t["effects"])}
+    new_texts = [dict(i) for i in texts or []]
+    if total and float(total) > 0:
+        kept = []
+        for item in new_texts:
+            if TEXT_MARK in item:
+                if _untouched(item, total):
+                    continue
+                item.pop(TEXT_MARK)
+            kept.append(item)
+        new_texts = kept + [text_item(e, total) for e in t["texts"]]
+    return {"style": exporter.clean_style(merged), "seam": new_seam, "effects": list(t["effects"]),
+            "texts": new_texts, "total": total}
 
 
-def matches(template, style=None, seam=None, effects=None) -> bool:
-    """現在的樣子是不是正好是這個模板（微調過任何一項就不算）。"""
+def matches(template, style=None, seam=None, effects=None, texts=None, total=None) -> bool:
+    """現在的樣子是不是正好是這個模板（微調過任何一項就不算；有片長時模板放的文字也要對得上）。"""
     t = normalize(template)
     try:
         now_seam = _seam(seam or {})
         now_effects = vfx.changes(effects or [])
     except (TemplateError, vfx.VfxError):
         return False
+    if total and float(total) > 0 and _marks(texts) != sorted(mark_of(e) for e in t["texts"]):
+        return False
     return look_of(style) == t["look"] and now_seam == t["seam"] and now_effects == t["effects"]
 
 
-def current(templates, style=None, seam=None, effects=None) -> str:
+def current(templates, style=None, seam=None, effects=None, texts=None, total=None) -> str:
     """現在正好是哪一個模板的代號；都不是回傳 ""。"""
-    return next((t["code"] for t in templates if matches(t, style, seam, effects)), "")
+    return next((t["code"] for t in templates if matches(t, style, seam, effects, texts, total)), "")
 
 
 # ----- 自己的模板 -------------------------------------------------------------------
 
-def capture(name, user_items=None, style=None, seam=None, effects=None) -> dict:
+def capture(name, user_items=None, style=None, seam=None, effects=None, texts=None, total=None) -> dict:
     """
     把目前的樣子存成自己的模板。name 跟已有的（自己的）同名就覆蓋那一個（沿用代號）；
     回傳新的整份清單（設定檔要存的）與這一個：{"items", "template"}。超過 MAX_USER 個拋 TemplateError。
+    文字：記下目前片子上「專案模板放的」那幾段是哪個位置、哪個文字模板（自己加的文字是內容，不算樣子）。
     """
     name = (name or "").strip()[:MAX_NAME] if isinstance(name, str) else ""
     if not name:
@@ -203,12 +279,22 @@ def capture(name, user_items=None, style=None, seam=None, effects=None) -> dict:
                                           if f"{USER_PREFIX}{n}" not in used)
     seam = _seam({k: v for k, v in (seam or {}).items() if k != "seams"} if isinstance(seam, Mapping) else {})
     template = normalize({"code": code, "name": name, "tip": "", "look": look_of(style),
-                          "seam": seam, "effects": effects or []})
+                          "seam": seam, "effects": effects or [], "texts": _captured_texts(texts)})
     if same:
         items = [template if t["code"] == code else t for t in items]
     else:
         items.append(template)
     return {"items": items, "template": template}
+
+
+def _captured_texts(texts) -> list:
+    out = []
+    for mark in _marks(texts):
+        where, _sep, code = mark.partition(":")
+        entry = {"where": where, "template": code}
+        if where in WHERE_NAMES and code in texttemplates.BUILTIN_CODES and entry not in out:
+            out.append(entry)
+    return out[:MAX_TEXTS]
 
 
 def remove(code, user_items=None) -> list:
@@ -236,4 +322,6 @@ def describe(template) -> list:
     lines.append("轉場：硬切" if not kind
                  else f"轉場：{assemble.TRANSITIONS[kind][0]} {t['seam']['duration']:g} 秒")
     lines.append(f"畫面特效：{vfx.describe(t['effects']) or '沒有'}")
+    names = [f"{WHERE_NAMES[e['where']]}「{texttemplates.find(e['template'])['name']}」" for e in t["texts"]]
+    lines.append(f"文字：{'、'.join(names) if names else '沒有'}")
     return lines
