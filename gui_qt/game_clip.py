@@ -100,6 +100,9 @@ class GameClipRecorder(QObject):
         self._save_timer.setSingleShot(True)
         self._save_timer.timeout.connect(self._do_save)
         self.loud = None             # 音量觸發（E-15c1）：錄影中、設定開著才有
+        self.session = ""            # E-15d1：這一場的標籤（開始錄的時間）
+        self._kinds = []             # 這一支片段是怎麼觸發的
+        self.last_info = {}
         self._seen = set()
         self._loud_timer = QTimer(self)
         self._loud_timer.setInterval(LOUD_POLL_MS)
@@ -142,6 +145,8 @@ class GameClipRecorder(QObject):
         if not self.process.waitForStarted(5000):
             return False  # _on_error 已經講了
         self._start_loud()
+        self.session = gc.session_tag(datetime.datetime.now())
+        self._kinds = []
         self._set("recording")
         return True
 
@@ -174,7 +179,7 @@ class GameClipRecorder(QObject):
         if len(self._seen) > 200:  # 檔名循環使用：舊的記錄留著沒用
             self._seen = {k for k in self._seen if os.path.exists(k[0])}
         if hits:
-            self.save_now()
+            self.save_now("loud")
             self.loudTriggered.emit(self.loud.remaining)
         return hits
 
@@ -195,27 +200,38 @@ class GameClipRecorder(QObject):
                 proc.waitForFinished(2000)
         self._set("idle")
 
-    def save_now(self):
-        """存剛剛 N 秒（熱鍵）：等目前那一段寫完；等的時候再按＝同一支往後延長。回傳 False＝沒在錄。"""
+    def save_now(self, kind="hotkey"):
+        """
+        存剛剛 N 秒：等目前那一段寫完；等的時候再按＝同一支往後延長。kind＝怎麼觸發的（gameclip.TRIGGERS：熱鍵、
+        聲音變大、手動存），記在片段的標籤上（E-15d1）。回傳 False＝沒在錄。
+        """
         if not self.recording:
             return False
         self._triggers.append(time.monotonic())
+        if kind not in self._kinds:
+            self._kinds.append(kind)
         self._save_timer.start(int(gc.ready_delay() * 1000))
         self._set("saving")
         return True
 
     def _do_save(self):
         seconds = self._merged_seconds()
+        kinds, self._kinds = self._kinds, []
         self._triggers = []
+        game = self.settings.get("window_exe", "") if self.settings.get("source") == "window" else ""
         try:
             path = gc.save_clip(ffmpeg_path(), self.buffer, self.staging, datetime.datetime.now(), self.run,
-                                seconds=seconds, game=self.settings.get("window_exe", ""))
+                                seconds=seconds, game=game)
         except gc.GameClipError as exc:
-            self.failed.emit(str(exc))
-        else:
-            self.clipSaved.emit(path)
+            path = None
+            message = str(exc)
         if self.process is not None:
-            self._set("recording")
+            self._set("recording")  # 先回到錄影中，下面講存好了／失敗的那一句才不會被「錄影中」蓋掉
+        if path is None:
+            self.failed.emit(message)
+        else:
+            self.last_info = {"session": self.session, "game": game, "triggers": kinds}
+            self.clipSaved.emit(path)
 
     def _merged_seconds(self):
         """連按的話：從第一下往前 N 秒存到最後一下（同一支，不存好幾支重複的），最多 KEEP_RANGE 的上限。"""
@@ -304,7 +320,7 @@ class GameClipTray(QObject):
         self.menu.addSeparator()
         self.quit_action = self.menu.addAction("結束程式")
         self.icon.setContextMenu(self.menu)
-        self.save_action.triggered.connect(dialog.save_now)
+        self.save_action.triggered.connect(lambda _c=False: dialog.save_now("button"))
         self.toggle_action.triggered.connect(dialog.toggle)
         self.settings_action.triggered.connect(dialog.show_settings)
         self.editor_action.triggered.connect(self.openEditorRequested.emit)
@@ -347,8 +363,9 @@ class GameClipTray(QObject):
 class GameClipDialog(QDialog):
     """檔案 →〔遊戲錄影…〕。不擋住剪輯器（非強制回應）；關掉對話框錄影照跑，要停按〔停止錄影〕。"""
 
-    clipSaved = Signal(str)
+    clipSaved = Signal(str, dict)         # 片段路徑、{"session", "game", "triggers"}（E-15d1）
     settingsChanged = Signal(dict)
+    sessionRequested = Signal(str)        # 〔看這一場的片段〕：場次標籤
 
     def __init__(self, config_data, parent=None, run=_run):
         super().__init__(parent)
@@ -431,6 +448,10 @@ class GameClipDialog(QDialog):
         self._form = form
 
         self.start_btn = QPushButton("開始錄影")
+        self.session_btn = QPushButton("看這一場的片段")
+        self.session_btn.setToolTip("在素材庫（全域）找這一場存下來的片段：每支都標著場次、遊戲、怎麼觸發的")
+        self.session_tag = ""        # 最近一場的標籤（停止錄影後也留著，還看得到）
+        self.session_count = 0
         self.save_btn = QPushButton()
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
@@ -440,6 +461,7 @@ class GameClipDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.addWidget(self.start_btn)
         buttons.addWidget(self.save_btn)
+        buttons.addWidget(self.session_btn)
         buttons.addStretch(1)
         lay = QVBoxLayout(self)
         lay.addLayout(form)
@@ -458,7 +480,8 @@ class GameClipDialog(QDialog):
         self.recorder.stateChanged.connect(lambda _s: self.tray.refresh())
         self.keep_spin.valueChanged.connect(self._update_buttons)
         self.start_btn.clicked.connect(self.toggle)
-        self.save_btn.clicked.connect(self.save_now)
+        self.save_btn.clicked.connect(lambda _c=False: self.save_now("button"))
+        self.session_btn.clicked.connect(lambda _c=False: self.show_session())
         self._on_source()
         self._update_buttons()
         self.tray.refresh()
@@ -682,8 +705,8 @@ class GameClipDialog(QDialog):
         self.disable_hotkey()
         self.status_label.setText("停止錄影了。")
 
-    def save_now(self):
-        if not self.recorder.save_now():
+    def save_now(self, kind="hotkey"):
+        if not self.recorder.save_now(kind):
             self.status_label.setText("還沒開始錄：先按〔開始錄影〕。")
             return False
         return True
@@ -696,7 +719,7 @@ class GameClipDialog(QDialog):
             if isinstance(backend, hk.WindowsBackend):
                 backend.hotkey_id = HOTKEY_ID
             self._hotkey = QtHotkey(window, backend=backend)
-            self._hotkey.triggered.connect(self.save_now)
+            self._hotkey.triggered.connect(lambda: self.save_now("hotkey"))
         try:
             status = self._hotkey.enable(self.settings["hotkey"])
         except hk.HotkeyError as exc:
@@ -732,6 +755,8 @@ class GameClipDialog(QDialog):
         self.start_btn.setEnabled(available())
         self.save_btn.setText(f"存剛剛 {self.keep_spin.value() if not rec else self.settings['keep']} 秒")
         self.save_btn.setEnabled(rec)
+        self.session_btn.setEnabled(bool(self.session_tag))
+        self.session_btn.setText(f"看這一場的片段（{self.session_count}）" if self.session_tag else "看這一場的片段")
         self.auto_box.setEnabled(available())
         self.tray_box.setEnabled(available())
         self.boot_box.setEnabled(boot_supported())
@@ -753,8 +778,20 @@ class GameClipDialog(QDialog):
         self.status_label.setText(f"聲音突然變大，自動存剛剛那段（{more}）。")
 
     def _on_saved(self, path):
-        self.status_label.setText(f"存好了：{os.path.basename(path)}")
-        self.clipSaved.emit(path)
+        info = dict(self.recorder.last_info)
+        if info.get("session") != self.session_tag:
+            self.session_tag, self.session_count = info.get("session", ""), 0
+        self.session_count += 1
+        self.status_label.setText(f"存好了：{os.path.basename(path)}（{self.session_tag} 第 {self.session_count} 支）")
+        self._update_buttons()
+        self.clipSaved.emit(path, info)
+
+    def show_session(self):
+        """〔看這一場的片段〕：請剪輯器在素材庫找這一場。回傳場次標籤（還沒存過片段回傳空字串）。"""
+        if not self.session_tag:
+            return ""
+        self.sessionRequested.emit(self.session_tag)
+        return self.session_tag
 
     def _on_failed(self, message):
         self.status_label.setText(message)

@@ -196,6 +196,19 @@ try:
     cc = gc.concat_command("ffmpeg", "/l.txt", "/o.mp4.part")
     check("接片段不重新壓縮、指定 mp4", cc[cc.index("-c") + 1] == "copy" and cc[cc.index("-f", cc.index("-c")) + 1] == "mp4")
 
+    # ---- 場次與觸發方式（E-15d1）----
+    check("場次標籤：沒有空白", gc.session_tag(when) == "場次12/09-23:14:05" and " " not in gc.session_tag(when))
+    check("遊戲標籤：拿掉路徑與 .exe、空白換底線", gc.game_tag(r"C:\Games\Apex Legends.EXE") == "Apex_Legends"
+          and gc.game_tag("") == "")
+    check("觸發方式：照順序、不重複、不認得的略過", gc.clip_tags("場次x", "a.exe", ["loud", "hotkey", "loud", "?"])
+          == ["場次x", "a", "聲音變大", "熱鍵"])
+    check("什麼都沒有：空的", gc.clip_tags() == [])
+    fake = [{"id": "2", "category": gc.CATEGORY, "tags": ["場次X"], "added": "2026-12-09", "name": "b"},
+            {"id": "1", "category": gc.CATEGORY, "tags": ["場次x"], "added": "2026-12-09", "name": "a"},
+            {"id": "3", "category": "video", "tags": ["場次x"], "added": "2026-12-09", "name": "c"},
+            {"id": "4", "category": gc.CATEGORY, "tags": ["場次xy"], "added": "2026-12-09", "name": "d"}]
+    check("這一場：不分大小寫、要完全相同、只算遊戲精彩、照順序", [i["id"] for i in gc.session_items(fake, "場次x")] == ["1", "2"])
+
     # ---- 8. 麥克風清單 ----
     dshow = '''[dshow @ 0x1] "HD Webcam" (video)
 [dshow @ 0x1]   Alternative name "@device_pnp_x"
@@ -258,6 +271,16 @@ try:
         check("放進素材庫：分類是遊戲精彩、來源是遊戲錄影", item is not None and item["category"] == gc.CATEGORY
               and item["source"] == gc.SOURCE and os.path.isfile(assetlib.path_of(lib, item)), why)
         check("分類名稱就是遊戲精彩", assetlib.category_name(item["category"]) == "遊戲精彩")
+        check("暫存資料夾名稱不當標籤", os.path.basename(out) not in item["tags"], str(item["tags"]))
+        lib2 = os.path.join(tmp, "lib2")
+        tags = gc.clip_tags(gc.session_tag(when), "C:\\g\\Apex Legends.exe", ["loud", "hotkey", "loud", "x"])
+        items3, item3, _ = gc.add_to_library(lib2, [], again, "2026-12-09", tags=tags)
+        check("加上場次、遊戲、觸發方式標籤", all(t in item3["tags"] for t in tags) and item3["category"] == gc.CATEGORY,
+              str(item3["tags"]))
+        found = assetlib.search(items3, gc.session_tag(when))
+        check("搜尋框打場次找得到", [i["id"] for i in found] == [item3["id"]])
+        check("這一場的片段", [i["id"] for i in gc.session_items(items3, gc.session_tag(when))] == [item3["id"]]
+              and gc.session_items(items3, "場次01/01-00:00:00") == [] and gc.session_items(items3, "") == [])
         items2, item2, why2 = gc.add_to_library(lib, items, clip, "2026-12-09")
         check("同一支再放：不重複、講原因", item2 is None and "已經有" in why2 and len(items2) == len(items))
 finally:

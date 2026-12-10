@@ -292,7 +292,7 @@ FEATURE_MAP = (
     ("把素材收進專案資料夾（E-13a1c 新增：檔案選單；專案用到的檔案複製到專案旁邊的「素材」資料夾，整個資料夾搬走也打得開）",
      "player_panel.save_project_btn", "top"),
     ("遊戲錄影（E-15a 新增：檔案選單；背景一直錄最近幾十秒，玩遊戲時按熱鍵（預設 Ctrl+Alt+F10）存剛剛那段成 mp4，"
-     "放進全域素材庫的「遊戲精彩」；E-15b1 遊戲清單、遊戲在前景就自動開始錄；E-15b2 系統匣、關掉剪輯器照錄、E-15c1 聲音突然變大就自動存、"
+     "放進全域素材庫的「遊戲精彩」；E-15b1 遊戲清單、遊戲在前景就自動開始錄；E-15b2 系統匣、關掉剪輯器照錄、E-15c1 聲音突然變大就自動存、E-15d1 片段標場次與觸發方式、"
      "開機在背景開好；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
@@ -1853,6 +1853,7 @@ class EditorWindow(MainWindow):
         if self.game_clip_dialog is None:
             self.game_clip_dialog = game_clip.GameClipDialog(self.config_data, self)
             self.game_clip_dialog.clipSaved.connect(self._on_game_clip_saved)
+            self.game_clip_dialog.sessionRequested.connect(self.show_game_session)
             self.game_clip_dialog.tray.openEditorRequested.connect(self.show_from_tray)
             self.game_clip_dialog.tray.quitRequested.connect(self.quit_from_tray)
             self.game_clip_dialog.load_mics()
@@ -1902,9 +1903,19 @@ class EditorWindow(MainWindow):
             from gui_qt import game_clip  # noqa: PLC0415
             game_clip.quit_app()
 
-    def _on_game_clip_saved(self, path):
-        """片段存好了：複製進全域素材庫的「遊戲精彩」，暫存的那份刪掉，狀態列講。"""
-        item, why = self.media_bin.add_game_clip(path)
+    def show_game_session(self, tag):
+        """E-15d1：在素材庫（全域）找這一場的片段：切到左邊「媒體」、全域、搜尋框打場次。"""
+        self.show_section("media")
+        self.media_bin.set_scope("global")
+        self.media_bin.search_box.setText(tag)
+        return self.media_bin.search_box.text()
+
+    def _on_game_clip_saved(self, path, info=None):
+        """片段存好了：複製進全域素材庫的「遊戲精彩」（標上場次、遊戲、觸發方式），暫存的那份刪掉，狀態列講。"""
+        from subtitle import gameclip  # noqa: PLC0415
+        info = info or {}
+        tags = gameclip.clip_tags(info.get("session", ""), info.get("game", ""), info.get("triggers", ()))
+        item, why = self.media_bin.add_game_clip(path, tags=tags)
         try:
             os.remove(path)
         except OSError:
