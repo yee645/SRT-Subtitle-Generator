@@ -23,12 +23,15 @@ import tempfile
 import time
 import datetime
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
+    QApplication, QCheckBox, QComboBox, QMenu, QSystemTrayIcon, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
     QVBoxLayout,
 )
 
+from subtitle import autostart
+from subtitle import designtokens
 from subtitle import gameclip as gc
 from subtitle import gamewatch as gw
 from subtitle import hotkey as hk
@@ -40,6 +43,10 @@ COMMAND_FOR = None              # 測試換成 (settings, folder) -> 命令；No
 FOREGROUND = None               # 測試換成 () -> 執行檔名；None＝gamewatch.foreground_exe
 CLOCK = time.monotonic          # 測試換成假時鐘（自動停要等一分鐘）
 PICK_TEXT = "從清單選…"
+RUN_KEY = None                  # 測試換成假的 Run 機碼；None＝Windows 的（autostart.WindowsRunKey）
+TRAY_STATES = {"recording": ("danger", "遊戲錄影：錄影中"), "watching": ("accent", "遊戲錄影：等遊戲出現"),
+               "idle": ("text.muted", "遊戲錄影：沒在錄")}
+HIDDEN_NOTE = "剪輯器縮到系統匣了，遊戲錄影照常。要結束程式：在系統匣的圖示按右鍵 →〔結束程式〕。"
 BUFFER_ROOT = ""                # 測試換成暫存資料夾；空的＝系統暫存資料夾底下
 NO_MIC = "不錄聲音"
 UNAVAILABLE_TEXT = "遊戲錄影只能在 Windows 上用（要擷取遊戲畫面）。"
@@ -189,6 +196,106 @@ class GameClipRecorder(QObject):
             self.failed.emit("開不了 ffmpeg：先到〔轉寫與金鑰〕裝好 ffmpeg 再試。")
 
 
+def set_quit_on_last_window(on):
+    """縮到系統匣時：最後一個視窗藏起來不能讓整個程式結束。"""
+    app = QApplication.instance()
+    if app is not None:
+        app.setQuitOnLastWindowClosed(on)
+
+
+def quit_app():
+    """縮到系統匣過的剪輯器真的關掉時：Qt 不會自己結束（上面關掉了），這裡叫它結束。測試換掉。"""
+    app = QApplication.instance()
+    if app is not None:
+        app.quit()
+
+
+def boot_supported():
+    """開機啟動只有 Windows 有（測試換了假的機碼也算）。"""
+    return available() and (autostart.supported() or RUN_KEY is not None)
+
+
+def run_key():
+    return RUN_KEY if RUN_KEY is not None else autostart.WindowsRunKey()
+
+
+def tray_icon(state):
+    """系統匣圖示：一個圓點，錄影中紅、等遊戲時主色、沒在錄灰（工作列多半是深色，用深色主題的色票）。"""
+    color = designtokens.token("dark", TRAY_STATES[state][0])
+    pix = QPixmap(32, 32)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawEllipse(QRectF(4, 4, 24, 24))
+    painter.end()
+    return QIcon(pix)
+
+
+class GameClipTray(QObject):
+    """
+    E-15b2：系統匣圖示。錄影中或開著自動錄時才出現；右鍵選單：存剛剛 N 秒、開始／停止錄影、遊戲錄影設定、
+    打開剪輯器、結束程式。點一下圖示＝打開剪輯器。
+    """
+
+    openEditorRequested = Signal()
+    quitRequested = Signal()
+
+    def __init__(self, dialog):
+        super().__init__(dialog)
+        self.dialog = dialog
+        self.state = ""
+        self.icon = QSystemTrayIcon(self)
+        self.menu = QMenu()
+        self.save_action = self.menu.addAction("存剛剛 30 秒")
+        self.toggle_action = self.menu.addAction("開始錄影")
+        self.menu.addSeparator()
+        self.settings_action = self.menu.addAction("遊戲錄影設定…")
+        self.editor_action = self.menu.addAction("打開剪輯器")
+        self.menu.addSeparator()
+        self.quit_action = self.menu.addAction("結束程式")
+        self.icon.setContextMenu(self.menu)
+        self.save_action.triggered.connect(dialog.save_now)
+        self.toggle_action.triggered.connect(dialog.toggle)
+        self.settings_action.triggered.connect(dialog.show_settings)
+        self.editor_action.triggered.connect(self.openEditorRequested.emit)
+        self.quit_action.triggered.connect(self.quitRequested.emit)
+        self.icon.activated.connect(self._on_activated)
+
+    def _on_activated(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.openEditorRequested.emit()
+
+    def refresh(self):
+        d = self.dialog
+        if d.recorder.recording:
+            state = "recording"
+        elif d.auto_box.isChecked():
+            state = "watching"
+        else:
+            state = "idle"
+        if state != self.state:
+            self.state = state
+            self.icon.setIcon(tray_icon(state))
+        self.icon.setToolTip(TRAY_STATES[state][1])
+        self.save_action.setText(f"存剛剛 {d.settings['keep']} 秒")
+        self.save_action.setEnabled(d.recorder.recording)
+        self.toggle_action.setText("停止錄影" if d.recorder.recording else "開始錄影")
+        self.toggle_action.setEnabled(available())
+        self.icon.setVisible(available() and state != "idle")
+
+    def visible(self):
+        return self.icon.isVisible()
+
+    def notify_hidden(self):
+        if QSystemTrayIcon.supportsMessages():
+            self.icon.showMessage("遊戲錄影", HIDDEN_NOTE, QSystemTrayIcon.Information, 5000)
+
+    def hide(self):
+        self.icon.hide()
+
+
 class GameClipDialog(QDialog):
     """檔案 →〔遊戲錄影…〕。不擋住剪輯器（非強制回應）；關掉對話框錄影照跑，要停按〔停止錄影〕。"""
 
@@ -223,6 +330,9 @@ class GameClipDialog(QDialog):
         self.game_combo.setToolTip("常見遊戲與錄過的遊戲：選一個就填好執行檔名")
         self.auto_box = QCheckBox("遊戲在前景就自動開始錄（離開超過 1 分鐘自動停）")
         self.auto_box.setToolTip("每 2 秒看一次前景是不是清單上的遊戲；只在這台電腦看，不送任何東西出去")
+        self.tray_box = QCheckBox("關掉剪輯器時縮到系統匣繼續（錄影中或開著自動錄的時候）")
+        self.boot_box = QCheckBox("開機時自動開好遊戲錄影（縮在系統匣、遊戲在前景就錄）")
+        self.boot_box.setToolTip("登入 Windows 時在背景叫起本程式，不開視窗；只寫目前使用者的開機啟動清單")
         self.monitor_spin = QSpinBox()
         self.monitor_spin.setRange(1, 16)
         self.monitor_spin.setPrefix("第 ")
@@ -252,6 +362,8 @@ class GameClipDialog(QDialog):
         form.addRow("麥克風", self.mic_combo)
         form.addRow("熱鍵", self.hotkey_edit)
         form.addRow("", self.auto_box)
+        form.addRow("", self.tray_box)
+        form.addRow("", self.boot_box)
         self._form = form
 
         self.start_btn = QPushButton("開始錄影")
@@ -276,11 +388,16 @@ class GameClipDialog(QDialog):
         self.exe_btn.clicked.connect(self.choose_exe)
         self.game_combo.activated.connect(self._on_game_picked)
         self.auto_box.toggled.connect(self._on_auto_toggled)
+        self.tray_box.toggled.connect(self._on_tray_toggled)
+        self.boot_box.toggled.connect(self._on_boot_toggled)
+        self.tray = GameClipTray(self)
+        self.recorder.stateChanged.connect(lambda _s: self.tray.refresh())
         self.keep_spin.valueChanged.connect(self._update_buttons)
         self.start_btn.clicked.connect(self.toggle)
         self.save_btn.clicked.connect(self.save_now)
         self._on_source()
         self._update_buttons()
+        self.tray.refresh()
         if available() and self.auto_box.isChecked():
             self.watch_timer.start()
         if not available():
@@ -299,6 +416,8 @@ class GameClipDialog(QDialog):
         self.set_mics([s["mic"]] if s["mic"] else [])
         self.hotkey_edit.setText(s["hotkey"])
         self.auto_box.setChecked(s["auto"])
+        self.tray_box.setChecked(s["tray"])
+        self.boot_box.setChecked(boot_supported() and autostart.is_enabled(run_key()))
         self.fill_games()
 
     # ---- 遊戲清單（E-15b1）----
@@ -336,6 +455,49 @@ class GameClipDialog(QDialog):
                 self.status_label.setText("等遊戲出現在前景就開始錄。")
         else:
             self.watch_timer.stop()
+        self.tray.refresh()
+
+    # ---- 系統匣與開機啟動（E-15b2）----
+    def _on_tray_toggled(self, on):
+        self.settings["tray"] = bool(on)
+        self._store()
+
+    def _on_boot_toggled(self, on):
+        """開機啟動：寫入／刪掉目前使用者 Run 機碼裡我們那一個值。開了順便打開自動錄（開機叫起來就是為了它）。"""
+        try:
+            ok = autostart.set_enabled(run_key(), on, autostart.current_command())
+        except autostart.AutostartError as exc:
+            ok, why = False, str(exc)
+        else:
+            why = ""
+        if not ok:
+            self.boot_box.blockSignals(True)
+            self.boot_box.setChecked(not on)
+            self.boot_box.blockSignals(False)
+            self.status_label.setText(why or "改不了開機啟動的設定。")
+            return False
+        if on and not self.auto_box.isChecked():
+            self.auto_box.setChecked(True)
+        self.status_label.setText("開機時會在背景開好遊戲錄影。" if on else "開機時不會自動開遊戲錄影了。")
+        return True
+
+    def keep_running(self):
+        """關剪輯器時要不要縮到系統匣：設定開著，而且錄影中或開著自動錄。"""
+        return available() and self.settings["tray"] and (self.recorder.recording or self.auto_box.isChecked())
+
+    def show_settings(self):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def start_background(self):
+        """開機叫起來（--game-clip）：不開視窗、打開自動錄、系統匣出現。回傳自動錄有沒有開。"""
+        if not available():
+            return False
+        if not self.auto_box.isChecked():
+            self.auto_box.setChecked(True)
+        self.tray.refresh()
+        return self.auto_box.isChecked()
 
     def watch_tick(self):
         """每 2 秒：前景是清單上的遊戲就開始錄；自動開始的、遊戲離開太久就停。"""
@@ -489,9 +651,10 @@ class GameClipDialog(QDialog):
             self._hotkey.disable()
 
     def shutdown(self):
-        """關剪輯器：停自動偵測、停錄影（等著存的照存）、取消熱鍵。"""
+        """關剪輯器：停自動偵測、停錄影（等著存的照存）、取消熱鍵、收掉系統匣圖示。"""
         self.watch_timer.stop()
         self.recorder.stop()
+        self.tray.hide()
         self.disable_hotkey()
 
     # ---- 狀態 ----
@@ -502,6 +665,8 @@ class GameClipDialog(QDialog):
         self.save_btn.setText(f"存剛剛 {self.keep_spin.value() if not rec else self.settings['keep']} 秒")
         self.save_btn.setEnabled(rec)
         self.auto_box.setEnabled(available())
+        self.tray_box.setEnabled(available())
+        self.boot_box.setEnabled(boot_supported())
         for widget in (self.source_combo, self.exe_edit, self.exe_btn, self.game_combo, self.monitor_spin, self.fps_combo,
                        self.keep_spin, self.mic_combo, self.hotkey_edit):
             widget.setEnabled(not rec)

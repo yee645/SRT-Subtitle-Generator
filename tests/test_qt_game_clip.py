@@ -189,6 +189,7 @@ else:
     check("深淺主題切換後對話框照舊", dlg.start_btn.text() == "開始錄影")
 
     # ----- 9 關剪輯器 -----
+    dlg.tray_box.setChecked(False)  # E-15b2 起預設關剪輯器是縮到系統匣；這裡驗真的關（縮到系統匣在 test_qt_game_tray.py）
     check("關之前再開始", dlg.start())
     proc = dlg.recorder.process
     win.close()
