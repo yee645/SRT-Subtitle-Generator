@@ -15,6 +15,8 @@
   （自己按開始的不自動停）。前景偵測只在 Windows 有；測試換 `FOREGROUND`、`CLOCK`。
 - E-15c1：〔聲音突然變大就自動存〕＋敏感度＋每場上限：錄影中每秒看一次新寫完的小段，量音量餵給
   `gameloud.LoudTrigger`，觸發＝跟按熱鍵一樣存剛剛那段（`LOUD_COMPUTE` 測試可換）。
+- E-15e2：勾〔有人笑就存〕＝每一小段寫完就用本機小模型聽有沒有笑聲（`gamelaugh`）；模型第一次用才下載
+  （確切網址、sha256 對得上才用），推論套件與模型都沒有就講原因、勾不起來。
 - E-15h2：再勾〔畫面也要很激烈〕＝同一小段也量畫面（`gamevisual`），聲音與畫面幾秒內都觸發才存
   （`gamevisual.Vote` 管冷卻與上限；`VISUAL_COMPUTE` 測試可換）。
 - E-15f2：〔遊戲事件自動存（CS2／Dota 2）〕：錄影中在 127.0.0.1 開一個小伺服器（`GameEventServer`），收遊戲
@@ -33,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
 import time
 import datetime
 
@@ -46,7 +49,9 @@ from PySide6.QtWidgets import (
 
 from subtitle import autostart
 from subtitle import designtokens
+from subtitle import ffmpeg_setup
 from subtitle import gameclip as gc
+from subtitle import gamelaugh as glh
 from subtitle import gameloud as gl
 from subtitle import gamestate as gs
 from subtitle import gamevisual as gv
@@ -70,6 +75,12 @@ SYSAUDIO_AVAILABLE = None       # 測試換成 True／False；None＝看有沒�
 OPEN_LOOPBACK = None            # 測試換成 () -> (pa, stream, 取樣率, 聲道)；None＝sysaudio.open_loopback
 SYSTEM_AUDIO_WARNING = ("會錄到電腦播出的所有聲音：遊戲、音樂，還有語音聊天（Discord 等）裡別人的聲音。"
                         "片段要分享出去前，記得確認別人同意。")
+LAUGH_AVAILABLE = None          # 測試換成 True／False；None＝看有沒有裝 onnxruntime
+LAUGH_MODEL = None              # 測試換成假的模型來源；None＝gamelaugh.MODEL
+LAUGH_FETCH = None              # 測試換成 (網址, 存到哪, progress) 假下載；None＝真的下載
+LAUGH_INFER = None              # 測試換成 (模型檔) -> infer(波形)；None＝gamelaugh.onnx_infer
+LAUGH_RUN = None                # 測試換成 (命令) -> (結束碼, 位元組)；None＝真的跑 ffmpeg
+MODEL_DIR = ""                  # 測試換成暫存資料夾；空的＝使用者資料夾底下的 models
 TRANSCRIBE = None               # 測試換成 (path, config) -> 逐字稿；None＝transcriber.transcribe（只走本機）
 INSTALL_DIR = None              # 測試換成 () -> 遊戲資料夾；None＝問使用者
 RUN_KEY = None                  # 測試換成假的 Run 機碼；None＝Windows 的（autostart.WindowsRunKey）
@@ -89,6 +100,32 @@ def available():
 
 def system_audio_available():
     return sa.available() if SYSAUDIO_AVAILABLE is None else bool(SYSAUDIO_AVAILABLE)
+
+
+def laugh_model():
+    return LAUGH_MODEL or glh.MODEL
+
+
+def model_dir():
+    return MODEL_DIR or os.path.join(ffmpeg_setup._user_data_dir(), "models")  # noqa: SLF001 —— 同一個使用者資料夾
+
+
+def laugh_available():
+    return glh.available() if LAUGH_AVAILABLE is None else bool(LAUGH_AVAILABLE)
+
+
+def laugh_problem():
+    """不能開〔有人笑就存〕的原因（給人看）；能開回傳空字串。"""
+    if not laugh_available():
+        return glh.INSTALL_HINT
+    model = laugh_model()
+    if not model.get("url") or not model.get("sha256"):
+        return glh.NOT_CONFIGURED
+    return ""
+
+
+def model_host():
+    return urllib.parse.urlsplit(laugh_model().get("url", "")).hostname or ""
 
 
 def ffmpeg_path():
@@ -143,6 +180,34 @@ class HighlightScorer(QObject):
                 results[path] = (None, [])
         self.busy = False
         self.finished.emit(tag, results)
+
+
+class LaughDownloader(QObject):
+    """E-15e2：背景執行緒下載笑聲模型（gamelaugh.download：確切網址、雜湊對才用）。finished(路徑, 錯誤)。"""
+
+    progress = Signal(str)
+    finished = Signal(str, str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.busy = False
+
+    def start(self):
+        if self.busy:
+            return False
+        self.busy = True
+        threading.Thread(target=self._run, daemon=True).start()
+        return True
+
+    def _run(self):
+        def tell(frac):
+            self.progress.emit(f"正在下載笑聲辨識模型…{int(frac * 100)}%")
+        try:
+            path, error = glh.download(model_dir(), laugh_model(), fetch=LAUGH_FETCH, progress=tell), ""
+        except glh.LaughError as exc:
+            path, error = "", str(exc)
+        self.busy = False
+        self.finished.emit(path, error)
 
 
 class GameEventServer(QObject):
@@ -220,6 +285,7 @@ class GameClipRecorder(QObject):
     failed = Signal(str)
     loudTriggered = Signal(int)   # E-15c1：音量觸發了（這一場還能自動存幾支）
     eventTriggered = Signal(str)  # E-15f2：遊戲事件觸發了（說明，例如「三殺」）
+    laughTriggered = Signal(int)  # E-15e2：聽到笑聲觸發了（這一場還能自動存幾支）
 
     def __init__(self, parent=None, run=_run):
         super().__init__(parent)
@@ -234,6 +300,9 @@ class GameClipRecorder(QObject):
         self._save_timer.timeout.connect(self._do_save)
         self.loud = None             # 音量觸發（E-15c1）：錄影中、設定開著才有
         self.visual = self.vote = None    # E-15h2：畫面活躍度與投票（勾了〔畫面也要很激烈〕才有）
+        self.laugh = None            # E-15e2：笑聲觸發器（勾了〔有人笑就存〕、模型開得起來才有）
+        self._infer = None
+        self.laugh_error = ""
         self.session = ""            # E-15d1：這一場的標籤（開始錄的時間）
         self._kinds = []             # 這一支片段是怎麼觸發的
         self.last_info = {}
@@ -370,27 +439,54 @@ class GameClipRecorder(QObject):
                 self.vote = gv.Vote(cooldown=gl.COOLDOWN, cap=self.settings["loud_cap"])
             else:
                 self.loud = gl.LoudTrigger(z=z, cap=self.settings["loud_cap"])
-            self._loud_timer.start()
         else:
             self.loud = None
+        self._start_laugh()
+        if self.loud is not None or self.laugh is not None:
+            self._loud_timer.start()
+
+    def _start_laugh(self):
+        """勾了〔有人笑就存〕：開模型。開不了不擋錄影：原因放 laugh_error，對話框接在狀態後面講。"""
+        self.laugh = self._infer = None
+        self.laugh_error = ""
+        if not self.settings["laugh"]:
+            return
+        problem = laugh_problem()
+        if not problem and not glh.model_ready(model_dir(), laugh_model()):
+            problem = "笑聲辨識的模型還沒下載好：在設定裡重勾一次〔有人笑就存〕"
+        if problem:
+            self.laugh_error = problem.rstrip("。")
+            return
+        try:
+            self._infer = (LAUGH_INFER or glh.onnx_infer)(glh.model_path(model_dir(), laugh_model()))
+        except Exception as exc:  # noqa: BLE001 —— 模型壞了、套件版本不合：不擋錄影
+            self.laugh_error = f"笑聲辨識開不了（{exc}）"
+            return
+        self.laugh = glh.LaughTrigger(cap=self.settings["loud_cap"])
 
     def _stop_loud(self):
         self._loud_timer.stop()
         self.loud = self.visual = self.vote = None
+        self.laugh = self._infer = None
         self.events.close()
         self._close_system()  # 停錄的地方都會叫這裡：遊戲事件也一起停
 
     def loud_tick(self):
         """看緩衝裡新寫完的小段（最後一段還在寫，不看），量音量、餵給觸發器；觸發了就存剛剛那段。回傳觸發幾次。"""
-        if self.loud is None or self.process is None:
+        if (self.loud is None and self.laugh is None) or self.process is None:
             return 0
-        hits = 0
+        hits = laughs = 0
         for path, mtime, size in gc.segments(self.buffer)[:-1]:
             key = (path, mtime)
             if key in self._seen or size <= 0:
                 continue
             self._seen.add(key)
             start = mtime - gc.SEGMENT_SECONDS
+            if self.laugh is not None and self.laugh.feed(
+                    glh.segment_laughs(ffmpeg_path(), path, start, self._infer, run=LAUGH_RUN)):
+                laughs += 1
+            if self.loud is None:
+                continue
             levels = gl.segment_levels(path, start, compute=LOUD_COMPUTE)
             loud = self.loud.feed(levels)
             if self.vote is not None:
@@ -404,7 +500,10 @@ class GameClipRecorder(QObject):
         if hits:
             self.save_now("loud")
             self.loudTriggered.emit((self.vote or self.loud).remaining)
-        return hits
+        if laughs:
+            self.save_now("laugh")
+            self.laughTriggered.emit(self.laugh.remaining)
+        return hits + laughs
 
     def stop(self):
         """停止錄影：先請 ffmpeg 自己收尾（送 q），等不到才砍掉。等著存的片段照存。"""
@@ -603,6 +702,7 @@ class GameClipDialog(QDialog):
         self.recorder.clipSaved.connect(self._on_saved)
         self.recorder.loudTriggered.connect(self._on_loud)
         self.recorder.eventTriggered.connect(self._on_event)
+        self.recorder.laughTriggered.connect(self._on_laugh)
         self.recorder.failed.connect(self._on_failed)
         self._hotkey = None
         self.auto = gw.AutoRecord(self.games())
@@ -635,6 +735,9 @@ class GameClipDialog(QDialog):
         self.loud_cap_spin.setSuffix(" 支")
         self.loud_visual_box = QCheckBox("畫面也要很激烈才存（減少誤觸發）")
         self.loud_visual_box.setToolTip("聲音變大的那幾秒，畫面也要動得很大、閃光或切畫面才存（只是有人講話、音樂變大就不存）")
+        self.laugh_box = QCheckBox("有人笑就自動存（笑聲辨識）")
+        self.laugh_box.setToolTip("每一小段錄完就用這台電腦上的小模型聽有沒有笑聲；第一次用要下載一次模型，聲音不送出去")
+        self.downloader = LaughDownloader(self)
         self.events_box = QCheckBox("擊殺、勝利就自動存（CS2／Dota 2）")
         self.events_box.setToolTip("遊戲自己會把狀態推給這台電腦（只收本機、要對得上驗證碼）；要先按〔裝到遊戲…〕")
         self.events_level_combo = QComboBox()
@@ -683,6 +786,7 @@ class GameClipDialog(QDialog):
         loud_row.addStretch(1)
         form.addRow("自動存", loud_row)
         form.addRow("", self.loud_visual_box)
+        form.addRow("", self.laugh_box)
         events_row = QHBoxLayout()
         events_row.addWidget(self.events_box)
         events_row.addWidget(self.events_level_combo)
@@ -739,6 +843,9 @@ class GameClipDialog(QDialog):
         self.install_btn.clicked.connect(lambda _c=False: self.install_to_game())
         self.rank_box.toggled.connect(self._on_rank_toggled)
         self.system_box.toggled.connect(self._on_system_toggled)
+        self.laugh_box.toggled.connect(self._on_laugh_toggled)
+        self.downloader.progress.connect(self.status_label_set)
+        self.downloader.finished.connect(self._on_model_downloaded)
         self.highlight_btn.clicked.connect(lambda _c=False: self.make_highlight())
         self._on_source()
         self._update_buttons()
@@ -767,6 +874,9 @@ class GameClipDialog(QDialog):
         self.loud_visual_box.setChecked(s["loud_visual"])
         self.rank_box.setChecked(s["highlight_rank"])
         self.system_box.setChecked(s["system_audio"])
+        self.laugh_box.blockSignals(True)
+        self.laugh_box.setChecked(s["laugh"])
+        self.laugh_box.blockSignals(False)
         self.events_box.setChecked(s["events"])
         self.events_level_combo.setCurrentIndex(max(0, self.events_level_combo.findData(s["events_level"])))
         self.tray_box.setChecked(s["tray"])
@@ -904,7 +1014,7 @@ class GameClipDialog(QDialog):
                     "auto": self.auto_box.isChecked(), "loud": self.loud_box.isChecked(),
                     "loud_level": self.loud_level_combo.currentData(), "loud_cap": self.loud_cap_spin.value(),
                     "loud_visual": self.loud_visual_box.isChecked(), "highlight_rank": self.rank_box.isChecked(),
-                    "system_audio": self.system_box.isChecked(),
+                    "system_audio": self.system_box.isChecked(), "laugh": self.laugh_box.isChecked(),
                     "events": self.events_box.isChecked(), "events_level": self.events_level_combo.currentData()})
         out = gc.normalize_settings(raw)
         if not out["events_token"]:
@@ -966,7 +1076,7 @@ class GameClipDialog(QDialog):
             self.auto.started_by_user()  # 自己按開始的：遊戲切走也不自動停
         self._remember_game()
         self.enable_hotkey()
-        for note in (self.recorder.system_error, self.recorder.events_error):
+        for note in (self.recorder.system_error, self.recorder.laugh_error, self.recorder.events_error):
             if note:
                 self.status_label.setText(f"{self.status_label.text()}{note}。")
         return True
@@ -1037,6 +1147,7 @@ class GameClipDialog(QDialog):
         self.system_box.setEnabled(not rec and system_audio_available())
         if not system_audio_available():
             self.system_box.setToolTip(sa.INSTALL_HINT)
+        self.laugh_box.setEnabled(not rec and not self.downloader.busy)
         for widget in (self.loud_box, self.loud_level_combo, self.loud_cap_spin,
                        self.events_box, self.events_level_combo, self.install_btn,
                        self.source_combo, self.exe_edit, self.exe_btn, self.game_combo, self.monitor_spin, self.fps_combo,
@@ -1047,7 +1158,7 @@ class GameClipDialog(QDialog):
         self._update_buttons()
         if state == "recording":
             hears = self.settings["mic"] or self.recorder.system is not None
-            note = NO_MIC_LOUD if self.settings["loud"] and not hears else ""
+            note = NO_MIC_LOUD if (self.settings["loud"] or self.settings["laugh"]) and not hears else ""
             self.status_label.setText(f"{STATES[state]}。{getattr(self, '_hotkey_text', '')}{note}")
         elif state == "saving":
             self.status_label.setText(STATES[state])
@@ -1077,6 +1188,58 @@ class GameClipDialog(QDialog):
             self.settings["system_audio_warned"] = True
         self.settings["system_audio"] = bool(on)
         self._store()
+
+    def _uncheck_laugh(self, why):
+        self.laugh_box.blockSignals(True)
+        self.laugh_box.setChecked(False)
+        self.laugh_box.blockSignals(False)
+        self.settings["laugh"] = False
+        self._store()
+        if why:
+            self.status_label.setText(why)
+
+    def _confirm_laugh_download(self):
+        """第一次勾〔有人笑就存〕：問要不要下載模型、從哪裡下載（測試換掉）。回傳 True＝下載。"""
+        box = QMessageBox(self)
+        box.setWindowTitle("下載笑聲辨識模型")
+        box.setText(f"第一次用要下載一次笑聲辨識的小模型（從 {model_host()}）。"
+                    "之後聽笑聲都在這台電腦算，錄到的聲音不會送出去。")
+        ok = box.addButton("下載", QMessageBox.AcceptRole)
+        box.addButton("先不要", QMessageBox.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def _on_laugh_toggled(self, on):
+        if not on:
+            self._uncheck_laugh("")
+            return
+        problem = laugh_problem()
+        if problem:
+            self._uncheck_laugh(problem)
+            return
+        if not glh.model_ready(model_dir(), laugh_model()):
+            if not self._confirm_laugh_download():
+                self._uncheck_laugh("")
+                return
+            self.downloader.start()
+            self._update_buttons()
+            self.status_label.setText("正在下載笑聲辨識模型…")
+            return  # 下載好才記成開著
+        self.settings["laugh"] = True
+        self._store()
+
+    def _on_model_downloaded(self, path, error):
+        self._update_buttons()
+        if error or not path:
+            self._uncheck_laugh(f"笑聲辨識模型沒下載成：{error}" if error else "笑聲辨識模型沒下載成。")
+            return
+        self.settings["laugh"] = True
+        self._store()
+        self.status_label.setText("笑聲辨識模型下載好了：下次開始錄影就會聽笑聲。")
+
+    def _on_laugh(self, remaining):
+        more = f"這一場還能自動存 {remaining} 支" if remaining else "這一場聽笑聲自動存的已經到上限"
+        self.status_label.setText(f"聽到有人在笑，自動存剛剛那段（{more}）。")
 
     def status_label_set(self, text):
         self.status_label.setText(text)

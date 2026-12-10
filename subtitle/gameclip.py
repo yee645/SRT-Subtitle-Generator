@@ -47,7 +47,7 @@ SETTINGS_DEFAULTS = {"source": "window", "window_exe": "", "monitor": 0, "fps": 
                      "keep": KEEP_SECONDS, "mic": "", "hotkey": DEFAULT_HOTKEY, "encoder": "", "auto": False, "tray": True,
                      "loud": False, "loud_level": "normal", "loud_cap": 20, "loud_visual": False,
                      "events": False, "events_level": "big", "events_port": 37157, "events_token": "",
-                     "highlight_rank": False, "system_audio": False, "system_audio_warned": False}
+                     "highlight_rank": False, "system_audio": False, "system_audio_warned": False, "laugh": False}
 
 
 class GameClipError(Exception):
@@ -82,6 +82,7 @@ def normalize_settings(raw):
     out["highlight_rank"] = raw.get("highlight_rank") is True  # E-15i2：精彩合輯照興奮程度排
     out["system_audio"] = raw.get("system_audio") is True  # E-15c2b：錄電腦播出的聲音
     out["system_audio_warned"] = raw.get("system_audio_warned") is True  # 提醒過會錄到別人的聲音
+    out["laugh"] = raw.get("laugh") is True  # E-15e2：有人笑就存
     from subtitle import gameloud  # noqa: PLC0415 — E-15c1：音量觸發的三個欄位
     out.update(gameloud.normalize(raw))
     from subtitle import gamestate  # noqa: PLC0415 — E-15f1：遊戲事件的四個欄位
@@ -392,7 +393,7 @@ def save_clip(ffmpeg, buffer_folder, out_folder, when, run, seconds=KEEP_SECONDS
 
 
 # ---- 場次與觸發方式（E-15d1）-------------------------------------------------------------------------
-TRIGGERS = (("hotkey", "熱鍵"), ("loud", "聲音變大"), ("button", "手動存"), ("event", "遊戲事件"))
+TRIGGERS = (("hotkey", "熱鍵"), ("loud", "聲音變大"), ("button", "手動存"), ("event", "遊戲事件"), ("laugh", "有人笑"))
 TRIGGER_NAMES = dict(TRIGGERS)
 SESSION_PREFIX = "場次"
 
