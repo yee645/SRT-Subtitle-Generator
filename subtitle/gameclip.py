@@ -380,7 +380,7 @@ def save_clip(ffmpeg, buffer_folder, out_folder, when, run, seconds=KEEP_SECONDS
 
 
 # ---- 場次與觸發方式（E-15d1）-------------------------------------------------------------------------
-TRIGGERS = (("hotkey", "熱鍵"), ("loud", "聲音變大"), ("button", "手動存"))
+TRIGGERS = (("hotkey", "熱鍵"), ("loud", "聲音變大"), ("button", "手動存"), ("event", "遊戲事件"))
 TRIGGER_NAMES = dict(TRIGGERS)
 SESSION_PREFIX = "場次"
 
