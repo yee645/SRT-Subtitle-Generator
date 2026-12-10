@@ -244,6 +244,7 @@ FEATURE_MAP = (
     ("素材屬性：不透明度（E-12b 新增，四頁籤也有）", "player_panel.opacity_spin", "inspector"),
     ("素材屬性：關鍵影格（E-13g2 新增：疊加的位置、不透明度在時間上變化，E-13g4a 加大小；◆ 打、◀ ▶ 跳、緩入緩出）", "player_panel.overlay_keys_box", "inspector"),
     ("素材屬性：音量關鍵影格（E-13g3 新增：音樂的音量在時間上變化，講話前壓低、片尾拉高）", "player_panel.music_keys_box", "inspector"),
+    ("主片縮放（E-13g4b 新增：整支主片慢慢推近、拉遠；◆ 縮放打關鍵影格）", "player_panel.main_keys_box", "inspector"),
     ("素材屬性：淡入淡出（E-12c 新增，四頁籤也有）", "player_panel.fade_in_spin", "inspector"),
     ("素材屬性：音樂的淡入淡出（E-12f 新增，四頁籤也有）", "player_panel.music_fade_in_spin", "inspector"),
     ("疊加素材的畫面調整（E-8d 攤在屬性面板）", "overlay_picture", "inspector"),
@@ -996,6 +997,10 @@ class EditorWindow(MainWindow):
         self.main_effects.setObjectName("mainEffects")
         self._main_effects_mirror = _EnabledMirror(p.picture_btn, self.main_effects)
         col.addWidget(self.main_effects)
+        # E-13g4b2：主片縮放（關鍵影格）：框改這一刻的倍數，〔◆ 縮放〕打或拿掉
+        col.addWidget(_title("縮放", "sectionTitle"))
+        col.addWidget(p.main_zoom_spin)
+        col.addWidget(p.main_keys_box)
         col.addWidget(p.proxy_box)
         col.addWidget(_title("剪點", "sectionTitle"))
         col.addWidget(p.talk_btn)

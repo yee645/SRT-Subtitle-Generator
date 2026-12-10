@@ -415,6 +415,8 @@ class PlayerPanel(QWidget):
         # 畫面調整（3.0 第 9 項第二階段）：主片的亮度、對比、飽和度、旋轉、翻轉，播放器即時預覽
         self.main_adjust = {}
         self.main_effects = []  # E-13e1：主片的畫面特效（subtitle/vfx.py 的清單）
+        self.main_keys = {}  # E-13g4b2：主片的關鍵影格（縮放；時間是原檔的第幾秒）
+        self._video_base = None  # 影片那一項沒縮放時的變換（_layout 算好，縮放照它疊上去）
         self.picture_effect = None
         self.picture_dialog = None
         self.picture_btn = QPushButton("畫面調整…")
@@ -438,6 +440,21 @@ class PlayerPanel(QWidget):
         self.main_mute_btn.setCheckable(True)
         self.main_mute_btn.setToolTip(MAIN_MUTE_TIPS[False])
         self.main_mute_btn.setEnabled(False)
+        # E-13g4b2：主片縮放（整支主片慢慢推近、拉遠）：框改的是播放頭這一刻的倍數（沒有就打一個）
+        self.main_zoom_spin = QSpinBox()
+        self.main_zoom_spin.setRange(100, int(keyframes_mod.PROPS["zoom"][2] * 100))
+        self.main_zoom_spin.setSingleStep(5)
+        self.main_zoom_spin.setValue(100)
+        self.main_zoom_spin.setPrefix("縮放 ")
+        self.main_zoom_spin.setSuffix("%")
+        self.main_zoom_spin.setToolTip(MAIN_ZOOM_TIP)
+        self.main_zoom_spin.setEnabled(False)
+        self.main_keys_box = KeyBar((
+            ("zoom", "◆ 縮放", "在播放頭這一刻打（或拿掉）主片縮放的關鍵影格：打兩個以上，畫面就會在中間慢慢推近或拉遠"
+                               "（以畫面中心放大）；打了之後改上面的縮放＝改這一刻的"),),
+            "拿掉主片所有的縮放關鍵影格（回到原本的大小）")
+        self.main_keys_box.setObjectName("mainKeys")
+        self.main_keys_box.setEnabled(False)
         for w in (self.zoom_out_btn, self.zoom_in_btn, self.fit_btn):
             w.setToolTip("時間軸縮放（也可以按住 Ctrl 轉滾輪）")
 
@@ -811,6 +828,13 @@ class PlayerPanel(QWidget):
         self.overlay_audio_box.toggled.connect(lambda on: self.set_track_props(audio=bool(on)))
         # 不透明度同音量：按住上下鍵、滾輪的一連串只記一筆復原；100% 不記（跟沒調過的一樣）
         self.opacity_spin.valueChanged.connect(self._on_opacity_spin)
+        self.main_zoom_spin.valueChanged.connect(self._on_main_zoom_spin)
+        bar = self.main_keys_box  # E-13g4b2：主片縮放
+        bar.buttons["zoom"].clicked.connect(lambda _c=False: self.toggle_main_key())
+        bar.prev_btn.clicked.connect(lambda _c=False: self.jump_main_key(-1))
+        bar.next_btn.clicked.connect(lambda _c=False: self.jump_main_key(1))
+        bar.ease_box.toggled.connect(self.set_main_key_ease)
+        bar.clear_btn.clicked.connect(lambda _c=False: self.set_main_keys({}))
         for bar in (self.overlay_keys_box, self.music_keys_box):
             for group, btn in bar.buttons.items():
                 btn.clicked.connect(lambda _c=False, g=group: self.toggle_key(g))
@@ -870,6 +894,7 @@ class PlayerPanel(QWidget):
         # 畫面調整是這一支的，換片子就還原
         self.main_adjust = {}
         self.main_effects = []  # 畫面特效也是（E-13e1）
+        self.set_main_keys({}, force=True)  # 縮放的關鍵影格也是（E-13g4b2）
         self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
         self.set_main_muted(False, force=True)  # 靜音也是（E-12l）
         if self.picture_dialog is not None:  # 疊加素材都清掉了：小視窗回到調主片
@@ -1272,6 +1297,8 @@ class PlayerPanel(QWidget):
         if hasattr(self, "overlay_handles"):
             self._sync_overlay_handles(seconds)
         self._sync_key_values()
+        self._apply_main_zoom(seconds)
+        self._sync_main_zoom(seconds)
 
     def _sync_key_values(self):
         """
@@ -1652,6 +1679,127 @@ class PlayerPanel(QWidget):
         bar.label.setText("、".join(parts).replace("左右位置", "位置") if parts
                           else "還沒有關鍵影格：移到想要的時間按〔◆〕打一個")
 
+    # ---- 主片縮放（E-13g4b2）----
+    def set_main_keys(self, keys, force=False):
+        """
+        換主片的關鍵影格（{"zoom": [...]}，時間是原檔的第幾秒）：預覽、框、時間軸小菱形跟著變。沒開影片、輸出中、
+        不合理就不改（force：換片子、開專案時）。跟畫面特效一樣不進復原。回傳之後的關鍵影格。
+        """
+        if not force and (not self.media_path or self.exporter.busy or self.track_exporter.busy):
+            return copy.deepcopy(self.main_keys)
+        try:
+            wanted = assemble_mod.main_keys({"keys": keys})
+        except (keyframes_mod.KeyframeError, TypeError, ValueError) as exc:
+            self._show_track_error(f"主片的關鍵影格不對：{exc}")
+            return copy.deepcopy(self.main_keys)
+        if wanted != self.main_keys:
+            self.main_keys = wanted
+            self._apply_main_zoom()
+            self.timeline.set_main_key_times(sorted({k["t"] for v in wanted.values() for k in v}))
+            self._update_export_button()
+            if hasattr(self, "track_label"):
+                self.refresh_tracks()
+        self._sync_main_zoom()
+        return copy.deepcopy(self.main_keys)
+
+    def _main_seconds(self, seconds=None):
+        seconds = self.player.position() / 1000.0 if seconds is None else seconds
+        return round(min(max(seconds, 0.0), self.media_duration()), 3)
+
+    def main_zoom_now(self, seconds=None):
+        """主片此刻的縮放倍數（沒有關鍵影格＝1）。"""
+        return assemble_mod.main_zoom_at({"keys": self.main_keys}, self._main_seconds(seconds))
+
+    def _apply_main_zoom(self, seconds=None):
+        """預覽：影片那一項在原本的變換上，再以畫面中心放大（外面那一層框照樣只露出畫面，同輸出的裁回畫布）。"""
+        if self._video_base is None:
+            return
+        transform, center = self._video_base
+        z = self.main_zoom_now(seconds) if self.main_keys else 1.0
+        if z != 1.0:
+            transform = transform * QTransform().translate(center.x(), center.y()).scale(z, z).translate(
+                -center.x(), -center.y())
+        self.video_item.setTransform(transform)
+        self.preview_zoom = z  # 測試用
+
+    def _sync_main_zoom(self, seconds=None):
+        """縮放框照此刻的倍數、〔◆ 縮放〕那一塊照此刻有沒有關鍵影格（能不能改跟畫面調整一樣）。"""
+        if not hasattr(self, "main_keys_box"):
+            return
+        ready = bool(self.media_path) and not self.exporter.busy and not self.track_exporter.busy
+        self.main_zoom_spin.setEnabled(ready)
+        self.main_keys_box.setEnabled(ready)
+        value = int(round(self.main_zoom_now(seconds) * 100))
+        if self.main_zoom_spin.value() != value:
+            self.main_zoom_spin.blockSignals(True)
+            self.main_zoom_spin.setValue(value)
+            self.main_zoom_spin.blockSignals(False)
+        bar, keys = self.main_keys_box, self.main_keys.get("zoom", [])
+        now = self._main_seconds(seconds)
+        here = [k for k in keys if abs(k["t"] - now) < keyframes_mod.NEAR]
+        btn = bar.buttons["zoom"]
+        btn.blockSignals(True)
+        btn.setChecked(bool(here))
+        btn.blockSignals(False)
+        bar.prev_btn.setEnabled(ready and any(k["t"] < now - 0.005 for k in keys))
+        bar.next_btn.setEnabled(ready and any(k["t"] > now + 0.005 for k in keys))
+        bar.ease_box.blockSignals(True)
+        bar.ease_box.setChecked(bool(here) and all(k["ease"] == "ease" for k in here))
+        bar.ease_box.blockSignals(False)
+        bar.ease_box.setEnabled(ready and bool(here))
+        bar.clear_btn.setEnabled(ready and bool(keys))
+        bar.label.setText(keyframes_mod.describe(keys, "zoom") if keys
+                          else "還沒有關鍵影格：移到想要的時間按〔◆ 縮放〕打一個，或直接改縮放")
+
+    def toggle_main_key(self):
+        """〔◆ 縮放〕：這一刻有就拿掉，沒有就用這一刻的倍數打一個。回傳有沒有改。"""
+        if not self.media_path:
+            return False
+        now = self._main_seconds()
+        keys = self.main_keys.get("zoom", [])
+        if any(abs(k["t"] - now) < keyframes_mod.NEAR for k in keys):
+            new, note = keyframes_mod.remove_key(keys, now), f"拿掉了 {now:.2f} 秒的縮放關鍵影格"
+        else:
+            new = keyframes_mod.set_key(keys, now, self.main_zoom_now(), "zoom")
+            note = f"在 {now:.2f} 秒打了縮放的關鍵影格"
+        before = self.main_keys
+        if self.set_main_keys({"zoom": new} if new else {}) == before:
+            return False
+        self._status(note, 5000)
+        return True
+
+    def _on_main_zoom_spin(self, percent):
+        """縮放框：改的是播放頭這一刻的倍數（這一刻沒有關鍵影格就打一個）。"""
+        keys = self.main_keys.get("zoom", [])
+        self.set_main_keys({"zoom": keyframes_mod.set_key(keys, self._main_seconds(), percent / 100.0, "zoom")})
+
+    def jump_main_key(self, direction):
+        """◀ ▶：跳到上一個／下一個縮放關鍵影格。回傳跳到的秒數（沒有就 None）。"""
+        now = self.player.position() / 1000.0
+        times = sorted(k["t"] for k in self.main_keys.get("zoom", []))
+        if direction > 0:
+            target = next((t for t in times if t > now + 0.005), None)
+        else:
+            target = next((t for t in reversed(times) if t < now - 0.005), None)
+        if target is None:
+            return None
+        ms = int(round(target * 1000))
+        self.player.setPosition(ms)
+        self.timeline.set_position(ms)
+        self.refresh_overlays(ms)
+        return target
+
+    def set_main_key_ease(self, on):
+        """〔緩入緩出〕：這一刻的縮放關鍵影格到下一個用緩入緩出。回傳有沒有改。"""
+        now = self._main_seconds()
+        keys = [dict(k, ease="ease" if on else "linear") if abs(k["t"] - now) < keyframes_mod.NEAR else dict(k)
+                for k in self.main_keys.get("zoom", [])]
+        if keys == self.main_keys.get("zoom", []):
+            self._sync_main_zoom()
+            return False
+        self.set_main_keys({"zoom": keys})
+        return True
+
     def selected_overlay(self):
         """選了第幾段疊加畫面（沒選、選的是音樂回傳 -1）。"""
         selected = self.timeline.track_selected
@@ -2011,6 +2159,8 @@ class PlayerPanel(QWidget):
             clip["effects"] = [dict(i) for i in self.main_effects]  # E-13e1
         if self.effective_main_volume() != 1.0:
             clip["volume"] = self.effective_main_volume()  # E-12g；靜音時是 0（E-12l）
+        if self.main_keys:
+            clip["keys"] = copy.deepcopy(self.main_keys)  # E-13g4b2：整支原檔，時間就是原檔的秒數
         return clip
 
     def _with_main_volume(self, timeline):
@@ -2021,11 +2171,17 @@ class PlayerPanel(QWidget):
         if self.effective_main_volume() != 1.0:
             for clip in timeline["main"]:
                 clip["volume"] = self.effective_main_volume()  # 靜音時是 0（E-12l）
+        if self.main_keys:  # E-13g4b2：只取這一段那一截的縮放（時間改成從這一段的開頭算）
+            for clip in timeline["main"]:
+                start = float(clip.get("in", 0.0))
+                keys = assemble_mod.clip_keys({"keys": self.main_keys}, start, float(clip.get("out", start)) - start)
+                if keys:
+                    clip["keys"] = keys
         return timeline
 
     def main_changed(self):
         """主片調過畫面或音量（E-12g）：這樣輸出要走多軌（濾鏡、volume），不能直接複製。"""
-        return bool(self.main_adjust or self.main_effects) or self.effective_main_volume() != 1.0
+        return bool(self.main_adjust or self.main_effects or self.main_keys) or self.effective_main_volume() != 1.0
 
     def effective_main_volume(self):
         """輸出與預覽實際用的主片音量（E-12l）：靜音時是 0，不然是主片音量。"""
@@ -2721,6 +2877,7 @@ class PlayerPanel(QWidget):
             "media": self.media_path,
             "adjust": dict(self.main_adjust),
             **({"effects": [dict(i) for i in self.main_effects]} if self.main_effects else {}),
+            **({"keys": copy.deepcopy(self.main_keys)} if self.main_keys else {}),  # E-13g4b2
             **({"volume": self.main_volume} if self.main_volume != 1.0 else {}),
             **({"muted": True} if self.main_muted else {}),
             "subtitles": self._subtitle_path,
@@ -2847,6 +3004,7 @@ class PlayerPanel(QWidget):
         self.tracks = dict(copy.deepcopy(state["tracks"]), texts=copy.deepcopy(state.get("texts") or []))
         self.set_main_adjust(state["adjust"])
         self.set_main_effects(state.get("effects") or [])
+        self.set_main_keys(state.get("keys") or {}, force=True)
         self.set_main_volume(state.get("volume", 1.0), force=True)
         self.set_main_muted(state.get("muted", False), force=True)
         self.set_tracks_off(state.get("tracks_off") or [])
@@ -3601,12 +3759,14 @@ class PlayerPanel(QWidget):
             self.video_clip.setRect(QRectF(0, 0, view.width(), view.height()))
             self.video_item.setSize(view)
             self.video_item.setTransform(QTransform())
+            self._video_base = None
         else:
             # 裁、轉、翻：整張畫面放大到裁切範圍剛好填滿 rect，外面那一層框只露出 rect
             self.video_clip.setRect(rect)
             size, transform = picture_preview.item_geometry(self.main_adjust, native, rect)
             self.video_item.setSize(size)
-            self.video_item.setTransform(transform)
+            self._video_base = (transform, rect.center())
+            self._apply_main_zoom()
         self._place_subtitle()
         self.refresh_overlays()
         self._place_vertical_frame()
@@ -4096,6 +4256,8 @@ SPEC_TIPS = {  # E-11f：輸出規格四個選單的提示
     "audio": "聲音的位元率（AAC）：192k 照以前；256k 音樂多的片子比較好，128k 檔案小",
 }
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
+MAIN_ZOOM_TIP = ("主片放大幾倍（以畫面中心；100%＝原本）：改的是播放頭這一刻的，這一刻沒有關鍵影格就打一個。"
+                 "在不同時間各打一個，畫面就會慢慢推近或拉遠（E-13g4b）")
 def seam_label(plan, seams):
     """E-13c2：真的有轉場的接縫用了什麼：都一樣就是那一種的名字，不一樣就是「轉場」，沒有就是空的。"""
     kinds = {plan[k]["type"] for k, d in enumerate(seams) if d and plan[k]}
