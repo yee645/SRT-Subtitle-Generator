@@ -295,7 +295,7 @@ FEATURE_MAP = (
      "player_panel.save_project_btn", "top"),
     ("遊戲錄影（E-15a 新增：檔案選單；背景一直錄最近幾十秒，玩遊戲時按熱鍵（預設 Ctrl+Alt+F10）存剛剛那段成 mp4，"
      "放進全域素材庫的「遊戲精彩」；E-15b1 遊戲清單、遊戲在前景就自動開始錄；E-15b2 系統匣、關掉剪輯器照錄、E-15c1 聲音突然變大就自動存、E-15d1 片段標場次與觸發方式、"
-     "E-15d2 一場的片段接成精彩合輯、時間軸標觸發點、E-15f2 CS2／Dota 2 擊殺與勝利自動存、E-15h2 聲音與畫面一起投票、"
+     "E-15d2 一場的片段接成精彩合輯、時間軸標觸發點、E-15f2 CS2／Dota 2 擊殺與勝利自動存、E-15h2 聲音與畫面一起投票、E-15i2 精彩合輯照興奮程度排、"
      "開機在背景開好；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
@@ -1858,6 +1858,8 @@ class EditorWindow(MainWindow):
             self.game_clip_dialog.clipSaved.connect(self._on_game_clip_saved)
             self.game_clip_dialog.sessionRequested.connect(self.show_game_session)
             self.game_clip_dialog.highlightRequested.connect(self.make_game_highlight)
+            self.game_clip_dialog.scorer.finished.connect(self._on_highlight_scored)
+            self.game_clip_dialog.scorer.progress.connect(lambda text: self.statusBar().showMessage(text, 10000))
             self.game_clip_dialog.tray.openEditorRequested.connect(self.show_from_tray)
             self.game_clip_dialog.tray.quitRequested.connect(self.quit_from_tray)
             self.game_clip_dialog.load_mics()
@@ -1914,13 +1916,17 @@ class EditorWindow(MainWindow):
         self.media_bin.search_box.setText(tag)
         return self.media_bin.search_box.text()
 
-    def make_game_highlight(self, tag):
+    def make_game_highlight(self, tag, scores=None):
         """
+        E-15i2：對話框勾了〔照興奮程度排〕又還沒有分數（scores 是 None）：先在背景轉寫每支片段（只走本機），
+        回傳 ""；轉好了 `_on_highlight_scored` 再叫一次，帶著 {路徑: (分數, [詞])}，分數高的排前面、
+        標記的備註多寫興奮詞。
+
         E-15d2〔做成精彩合輯〕：素材庫裡這一場的片段照順序直接接成一支（不重新壓縮），放進全域素材庫
         （標上場次與「精彩合輯」），開成主片，時間軸上每次觸發的地方加標記。只有一支就直接開那一支。
         回傳開的檔案路徑；沒開成（沒片段、接失敗、使用者不放棄改到一半的專案）回傳 ""。
         """
-        from subtitle import concatcopy, gameclip  # noqa: PLC0415
+        from subtitle import concatcopy, gameclip, gamewords  # noqa: PLC0415
         mb = self.media_bin
         mb._load_library()
         items = [i for i in gameclip.highlight_sources(mb.library, tag)
@@ -1929,6 +1935,17 @@ class EditorWindow(MainWindow):
             self.statusBar().showMessage(f"素材庫裡找不到 {tag} 的片段（刪掉了？）", 10000)
             return ""
         paths = [assetlib_mod.path_of(mb.library_root, i) for i in items]
+        dlg = self.game_clip_dialog
+        if scores is None and dlg is not None and dlg.rank_box.isChecked():
+            if dlg.scorer.start(tag, paths, self.config_data):
+                dlg._update_buttons()
+            return ""
+        unheard = 0
+        if scores is not None:
+            values = [scores.get(p, (None, []))[0] for p in paths]
+            unheard = sum(v is None for v in values)
+            order = gamewords.rank(list(range(len(items))), values)
+            items, paths = [items[k] for k in order], [paths[k] for k in order]
         seconds = [i.get("seconds") if i.get("seconds") is not None else concatcopy.duration(p)
                    for i, p in zip(items, paths)]
         try:
@@ -1937,6 +1954,12 @@ class EditorWindow(MainWindow):
         except gameclip.GameClipError as exc:
             self.statusBar().showMessage(f"做不了精彩合輯：{exc}", 10000)
             return ""
+        if scores is not None:
+            for mark, path in zip(markers, paths):
+                score, words = scores.get(path, (None, []))
+                if score:
+                    shown = "、".join(dict.fromkeys(words))
+                    mark["note"] += f"（興奮 {score:g}：{shown}）"
         if not self.player_panel._maybe_drop_project():  # 換主片會清掉素材軌與畫面調整：同〔開啟影片〕
             return ""
         target = paths[0]
@@ -1962,9 +1985,17 @@ class EditorWindow(MainWindow):
         p.open_video(target)
         p._set_markers(markers)
         self.show_from_tray()
-        self.statusBar().showMessage(
-            f"精彩合輯：{len(paths)} 支、{total:.0f} 秒，時間軸上標了 {len(markers)} 個觸發點", 10000)
+        ranked = "，照興奮程度排" if scores is not None else ""
+        unheard_text = f"（{unheard} 支聽不出來，放後面）" if unheard else ""
+        message = f"精彩合輯：{len(paths)} 支、{total:.0f} 秒{ranked}{unheard_text}，時間軸上標了 {len(markers)} 個觸發點"
+        self.statusBar().showMessage(message, 10000)
+        if dlg is not None:
+            dlg.status_label.setText(message + "。")
         return target
+
+    def _on_highlight_scored(self, tag, results):
+        """E-15i2：背景轉寫好了：照分數做合輯。"""
+        return self.make_game_highlight(tag, scores=dict(results))
 
     def _concat_highlight(self, paths, out, total):
         """接合輯（測試換掉）。失敗丟 RuntimeError。"""

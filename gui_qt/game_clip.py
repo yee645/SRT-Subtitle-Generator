@@ -20,6 +20,8 @@
 - E-15f2：〔遊戲事件自動存（CS2／Dota 2）〕：錄影中在 127.0.0.1 開一個小伺服器（`GameEventServer`），收遊戲
   Game State Integration 推來的狀態（驗證碼不對的丟掉），`gamestate.EventTracker` 找出擊殺／多殺／勝利就存剛剛
   那段（標籤「遊戲事件」）。〔裝到遊戲…〕把設定檔寫進遊戲資料夾（`INSTALL_DIR` 測試可換）。
+- E-15i2：〔做成精彩合輯〕旁的〔照興奮程度排〕：背景用本機 Whisper 轉寫每支片段（`HighlightScorer`，
+  `TRANSCRIBE` 測試可換），`gamewords` 找興奮詞算分數，分數高的排前面。
 - 熱鍵用 `hotkey_qt.QtHotkey`，Windows 上註冊用另一個編號（`HOTKEY_ID`），不跟框選翻譯的熱鍵打架。
 """
 import os
@@ -27,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import datetime
 
@@ -44,6 +47,7 @@ from subtitle import gameclip as gc
 from subtitle import gameloud as gl
 from subtitle import gamestate as gs
 from subtitle import gamevisual as gv
+from subtitle import gamewords as gwd
 from subtitle import gamewatch as gw
 from subtitle import hotkey as hk
 
@@ -58,6 +62,7 @@ LOUD_COMPUTE = None             # 測試可以換掉量音量的函式；None＝
 LOUD_POLL_MS = 1000
 VISUAL_COMPUTE = None           # 測試換成 (path, start) -> [(時間, 動態, 閃光, 切畫面)]；None＝gamevisual（ffmpeg）
 NO_MIC_LOUD = "（沒選麥克風：「聲音突然變大就自動存」聽不到聲音，不會動）"             # 多久看一次有沒有新寫完的小段
+TRANSCRIBE = None               # 測試換成 (path, config) -> 逐字稿；None＝transcriber.transcribe（只走本機）
 INSTALL_DIR = None              # 測試換成 () -> 遊戲資料夾；None＝問使用者
 RUN_KEY = None                  # 測試換成假的 Run 機碼；None＝Windows 的（autostart.WindowsRunKey）
 TRAY_STATES = {"recording": ("danger", "遊戲錄影：錄影中"), "watching": ("accent", "遊戲錄影：等遊戲出現"),
@@ -88,6 +93,44 @@ def _run(cmd):
 
 def buffer_root():
     return BUFFER_ROOT or os.path.join(tempfile.gettempdir(), "srt_gameclip")
+
+
+class HighlightScorer(QObject):
+    """
+    E-15i2：背景執行緒轉寫每支片段（一定走本機 Whisper：`gamewords.local_config`），算興奮詞分數。
+    finished(場次標籤, {路徑: (分數或 None, [找到的詞])})；轉寫失敗的那支分數是 None（排序當 0）。
+    """
+
+    progress = Signal(str)
+    finished = Signal(str, object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.busy = False
+
+    def start(self, tag, paths, config):
+        if self.busy:
+            return False
+        self.busy = True
+        threading.Thread(target=self._run, args=(tag, list(paths), gwd.local_config(config)), daemon=True).start()
+        return True
+
+    def _run(self, tag, paths, config):
+        results = {}
+        for n, path in enumerate(paths, 1):
+            self.progress.emit(f"正在聽第 {n}／{len(paths)} 支片段找興奮詞（本機轉寫）…")
+            try:
+                if TRANSCRIBE is not None:
+                    words = TRANSCRIBE(path, config)
+                else:
+                    from subtitle import transcriber  # noqa: PLC0415 — 用到才載入（whisper 很大）
+                    words = transcriber.transcribe(path, config)
+                score, hits = gwd.score(words)
+                results[path] = (score, [h[1] for h in hits])
+            except Exception:  # noqa: BLE001 —— 轉寫不了（沒裝 whisper、沒有聲音軌）就當沒分數
+                results[path] = (None, [])
+        self.busy = False
+        self.finished.emit(tag, results)
 
 
 class GameEventServer(QObject):
@@ -587,8 +630,13 @@ class GameClipDialog(QDialog):
         self.start_btn = QPushButton("開始錄影")
         self.session_btn = QPushButton("看這一場的片段")
         self.session_btn.setToolTip("在素材庫（全域）找這一場存下來的片段：每支都標著場次、遊戲、怎麼觸發的")
+        self.rank_box = QCheckBox("照興奮程度排")
+        self.rank_box.setToolTip("做合輯前先在這台電腦轉寫每支片段的麥克風，有「笑死、OMG、太神了」這類詞的排前面（要裝本機 Whisper；聲音不送出去）")
         self.highlight_btn = QPushButton("做成精彩合輯")
         self.highlight_btn.setToolTip("把這一場存下來的片段照順序接成一支（不重新壓縮），開進剪輯器，時間軸上標出每次觸發的地方")
+        self.scorer = HighlightScorer(self)   # E-15i2：照興奮程度排
+        self.scorer.progress.connect(self.status_label_set)
+        self.scorer.finished.connect(lambda *_a: self._update_buttons())
         self.session_tag = ""        # 最近一場的標籤（停止錄影後也留著，還看得到）
         self.session_count = 0
         self.save_btn = QPushButton()
@@ -602,6 +650,7 @@ class GameClipDialog(QDialog):
         buttons.addWidget(self.save_btn)
         buttons.addWidget(self.session_btn)
         buttons.addWidget(self.highlight_btn)
+        buttons.addWidget(self.rank_box)
         buttons.addStretch(1)
         lay = QVBoxLayout(self)
         lay.addLayout(form)
@@ -624,6 +673,7 @@ class GameClipDialog(QDialog):
         self.save_btn.clicked.connect(lambda _c=False: self.save_now("button"))
         self.session_btn.clicked.connect(lambda _c=False: self.show_session())
         self.install_btn.clicked.connect(lambda _c=False: self.install_to_game())
+        self.rank_box.toggled.connect(self._on_rank_toggled)
         self.highlight_btn.clicked.connect(lambda _c=False: self.make_highlight())
         self._on_source()
         self._update_buttons()
@@ -650,6 +700,7 @@ class GameClipDialog(QDialog):
         self.loud_level_combo.setCurrentIndex(max(0, self.loud_level_combo.findData(s["loud_level"])))
         self.loud_cap_spin.setValue(s["loud_cap"])
         self.loud_visual_box.setChecked(s["loud_visual"])
+        self.rank_box.setChecked(s["highlight_rank"])
         self.events_box.setChecked(s["events"])
         self.events_level_combo.setCurrentIndex(max(0, self.events_level_combo.findData(s["events_level"])))
         self.tray_box.setChecked(s["tray"])
@@ -786,7 +837,7 @@ class GameClipDialog(QDialog):
                     "keep": self.keep_spin.value(), "mic": self.mic_combo.currentData() or "", "hotkey": combo,
                     "auto": self.auto_box.isChecked(), "loud": self.loud_box.isChecked(),
                     "loud_level": self.loud_level_combo.currentData(), "loud_cap": self.loud_cap_spin.value(),
-                    "loud_visual": self.loud_visual_box.isChecked(),
+                    "loud_visual": self.loud_visual_box.isChecked(), "highlight_rank": self.rank_box.isChecked(),
                     "events": self.events_box.isChecked(), "events_level": self.events_level_combo.currentData()})
         out = gc.normalize_settings(raw)
         if not out["events_token"]:
@@ -910,7 +961,7 @@ class GameClipDialog(QDialog):
         self.save_btn.setEnabled(rec)
         self.session_btn.setEnabled(bool(self.session_tag))
         self.session_btn.setText(f"看這一場的片段（{self.session_count}）" if self.session_tag else "看這一場的片段")
-        self.highlight_btn.setEnabled(bool(self.session_tag) and self.recorder.state != "saving")
+        self.highlight_btn.setEnabled(bool(self.session_tag) and self.recorder.state != "saving" and not self.scorer.busy)
         self.auto_box.setEnabled(available())
         self.tray_box.setEnabled(available())
         self.boot_box.setEnabled(boot_supported())
@@ -933,6 +984,13 @@ class GameClipDialog(QDialog):
         more = f"這一場還能自動存 {remaining} 支" if remaining else "這一場自動存的已經到上限"
         what = "聲音突然變大、畫面也很激烈" if self.recorder.vote is not None else "聲音突然變大"
         self.status_label.setText(f"{what}，自動存剛剛那段（{more}）。")
+
+    def status_label_set(self, text):
+        self.status_label.setText(text)
+
+    def _on_rank_toggled(self, on):
+        self.settings["highlight_rank"] = bool(on)
+        self._store()
 
     def _on_event(self, text):
         self.status_label.setText(f"遊戲事件：{text}，自動存剛剛那段。")
