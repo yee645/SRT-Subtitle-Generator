@@ -15,6 +15,9 @@
   （自己按開始的不自動停）。前景偵測只在 Windows 有；測試換 `FOREGROUND`、`CLOCK`。
 - E-15c1：〔聲音突然變大就自動存〕＋敏感度＋每場上限：錄影中每秒看一次新寫完的小段，量音量餵給
   `gameloud.LoudTrigger`，觸發＝跟按熱鍵一樣存剛剛那段（`LOUD_COMPUTE` 測試可換）。
+- E-15f2：〔遊戲事件自動存（CS2／Dota 2）〕：錄影中在 127.0.0.1 開一個小伺服器（`GameEventServer`），收遊戲
+  Game State Integration 推來的狀態（驗證碼不對的丟掉），`gamestate.EventTracker` 找出擊殺／多殺／勝利就存剛剛
+  那段（標籤「遊戲事件」）。〔裝到遊戲…〕把設定檔寫進遊戲資料夾（`INSTALL_DIR` 測試可換）。
 - 熱鍵用 `hotkey_qt.QtHotkey`，Windows 上註冊用另一個編號（`HOTKEY_ID`），不跟框選翻譯的熱鍵打架。
 """
 import os
@@ -26,6 +29,7 @@ import time
 import datetime
 
 from PySide6.QtCore import QObject, QProcess, QRectF, Qt, QTimer, Signal
+from PySide6.QtNetwork import QHostAddress, QTcpServer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QMenu, QSystemTrayIcon, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
@@ -36,6 +40,7 @@ from subtitle import autostart
 from subtitle import designtokens
 from subtitle import gameclip as gc
 from subtitle import gameloud as gl
+from subtitle import gamestate as gs
 from subtitle import gamewatch as gw
 from subtitle import hotkey as hk
 
@@ -49,6 +54,7 @@ PICK_TEXT = "從清單選…"
 LOUD_COMPUTE = None             # 測試可以換掉量音量的函式；None＝gameloud 預設（ffmpeg）
 LOUD_POLL_MS = 1000
 NO_MIC_LOUD = "（沒選麥克風：「聲音突然變大就自動存」聽不到聲音，不會動）"             # 多久看一次有沒有新寫完的小段
+INSTALL_DIR = None              # 測試換成 () -> 遊戲資料夾；None＝問使用者
 RUN_KEY = None                  # 測試換成假的 Run 機碼；None＝Windows 的（autostart.WindowsRunKey）
 TRAY_STATES = {"recording": ("danger", "遊戲錄影：錄影中"), "watching": ("accent", "遊戲錄影：等遊戲出現"),
                "idle": ("text.muted", "遊戲錄影：沒在錄")}
@@ -80,6 +86,73 @@ def buffer_root():
     return BUFFER_ROOT or os.path.join(tempfile.gettempdir(), "srt_gameclip")
 
 
+class GameEventServer(QObject):
+    """
+    E-15f2：收遊戲 Game State Integration 推來的狀態。只聽 127.0.0.1；每個連線收完一個 POST 就回應、關掉。
+    驗證碼對的才發 stateReceived；壞的請求回 400、驗證碼不對回 403。
+    """
+
+    stateReceived = Signal(dict)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.server = None
+        self.token = ""
+        self._buffers = {}
+
+    @property
+    def listening(self):
+        return self.server is not None and self.server.isListening()
+
+    def listen(self, port, token):
+        """開始聽；回傳 "" 或給使用者看的原因（埠被占用之類）。"""
+        self.close()
+        self.token = token
+        server = QTcpServer(self)
+        if not server.listen(QHostAddress(QHostAddress.LocalHost), int(port)):
+            reason = server.errorString()
+            server.deleteLater()
+            return f"收不到遊戲事件：本機埠 {port} 開不了（{reason}）"
+        server.newConnection.connect(self._accept)
+        self.server = server
+        return ""
+
+    def close(self):
+        if self.server is not None:
+            self.server.close()
+            self.server.deleteLater()
+            self.server = None
+        for sock in list(self._buffers):
+            sock.abort()
+        self._buffers = {}
+
+    def _accept(self):
+        while self.server is not None and self.server.hasPendingConnections():
+            sock = self.server.nextPendingConnection()
+            self._buffers[sock] = b""
+            sock.readyRead.connect(lambda s=sock: self._read(s))
+            sock.disconnected.connect(lambda s=sock: self._drop(s))
+
+    def _drop(self, sock):
+        self._buffers.pop(sock, None)
+        sock.deleteLater()
+
+    def _read(self, sock):
+        if sock not in self._buffers:
+            return
+        self._buffers[sock] += bytes(sock.readAll())
+        status, result = gs.parse_request(self._buffers[sock])
+        if status == "more":
+            return
+        payload = gs.read_payload(result[1], self.token) if status == "ok" else None
+        code = 400 if status == "bad" else 403 if payload is None else 200
+        self._buffers.pop(sock, None)
+        sock.write(gs.response(code))
+        sock.disconnectFromHost()
+        if payload is not None:
+            self.stateReceived.emit(payload)
+
+
 class GameClipRecorder(QObject):
     """背景錄影＋存片段。stateChanged(狀態)；clipSaved(片段路徑)；failed(給人看的原因)。"""
 
@@ -87,6 +160,7 @@ class GameClipRecorder(QObject):
     clipSaved = Signal(str)
     failed = Signal(str)
     loudTriggered = Signal(int)   # E-15c1：音量觸發了（這一場還能自動存幾支）
+    eventTriggered = Signal(str)  # E-15f2：遊戲事件觸發了（說明，例如「三殺」）
 
     def __init__(self, parent=None, run=_run):
         super().__init__(parent)
@@ -107,6 +181,10 @@ class GameClipRecorder(QObject):
         self._loud_timer = QTimer(self)
         self._loud_timer.setInterval(LOUD_POLL_MS)
         self._loud_timer.timeout.connect(self.loud_tick)
+        self.events = GameEventServer(self)   # E-15f2：遊戲事件
+        self.events.stateReceived.connect(self.on_game_state)
+        self.tracker = gs.EventTracker()
+        self.events_error = ""
         self.buffer = os.path.join(buffer_root(), "buffer")
         self.staging = os.path.join(buffer_root(), "clips")
 
@@ -148,7 +226,28 @@ class GameClipRecorder(QObject):
         self.session = gc.session_tag(datetime.datetime.now())
         self._kinds = []
         self._set("recording")
+        self._start_events()
         return True
+
+    # ---- 遊戲事件（E-15f2）----
+    def _start_events(self):
+        """錄影開始時開伺服器（設定開著才開）。開不了不擋錄影：原因放 events_error，對話框接在狀態後面講。"""
+        self.tracker = gs.EventTracker(self.settings["events_level"])
+        self.events_error = ""
+        if not self.settings["events"]:
+            return
+        if not self.settings["events_token"]:
+            self.events_error = "收不到遊戲事件：還沒按〔裝到遊戲…〕"
+            return
+        self.events_error = self.events.listen(self.settings["events_port"], self.settings["events_token"])
+
+    def on_game_state(self, payload):
+        """遊戲推來一次狀態：有新的事件就存剛剛那段。回傳這次的事件。"""
+        found = self.tracker.feed(payload)
+        if found and self.recording:
+            self.save_now("event")
+            self.eventTriggered.emit("、".join(text for _kind, text in found))
+        return found
 
     # ---- 音量觸發（E-15c1）----
     def _start_loud(self):
@@ -162,6 +261,7 @@ class GameClipRecorder(QObject):
     def _stop_loud(self):
         self._loud_timer.stop()
         self.loud = None
+        self.events.close()  # 停錄的地方都會叫這裡：遊戲事件也一起停
 
     def loud_tick(self):
         """看緩衝裡新寫完的小段（最後一段還在寫，不看），量音量、餵給觸發器；觸發了就存剛剛那段。回傳觸發幾次。"""
@@ -379,6 +479,7 @@ class GameClipDialog(QDialog):
         self.recorder.stateChanged.connect(self._on_state)
         self.recorder.clipSaved.connect(self._on_saved)
         self.recorder.loudTriggered.connect(self._on_loud)
+        self.recorder.eventTriggered.connect(self._on_event)
         self.recorder.failed.connect(self._on_failed)
         self._hotkey = None
         self.auto = gw.AutoRecord(self.games())
@@ -409,6 +510,13 @@ class GameClipDialog(QDialog):
         self.loud_cap_spin.setRange(*gl.CAP_RANGE)
         self.loud_cap_spin.setPrefix("每場最多 ")
         self.loud_cap_spin.setSuffix(" 支")
+        self.events_box = QCheckBox("擊殺、勝利就自動存（CS2／Dota 2）")
+        self.events_box.setToolTip("遊戲自己會把狀態推給這台電腦（只收本機、要對得上驗證碼）；要先按〔裝到遊戲…〕")
+        self.events_level_combo = QComboBox()
+        for code, name in gs.LEVELS:
+            self.events_level_combo.addItem(name, code)
+        self.install_btn = QPushButton("裝到遊戲…")
+        self.install_btn.setToolTip("選 CS2 或 Dota 2 的安裝資料夾，把設定檔放進去（遊戲重開才會讀到）")
         self.monitor_spin = QSpinBox()
         self.monitor_spin.setRange(1, 16)
         self.monitor_spin.setPrefix("第 ")
@@ -446,6 +554,12 @@ class GameClipDialog(QDialog):
         loud_row.addWidget(self.loud_cap_spin)
         loud_row.addStretch(1)
         form.addRow("自動存", loud_row)
+        events_row = QHBoxLayout()
+        events_row.addWidget(self.events_box)
+        events_row.addWidget(self.events_level_combo)
+        events_row.addWidget(self.install_btn)
+        events_row.addStretch(1)
+        form.addRow("遊戲事件", events_row)
         self._form = form
 
         self.start_btn = QPushButton("開始錄影")
@@ -486,6 +600,7 @@ class GameClipDialog(QDialog):
         self.start_btn.clicked.connect(self.toggle)
         self.save_btn.clicked.connect(lambda _c=False: self.save_now("button"))
         self.session_btn.clicked.connect(lambda _c=False: self.show_session())
+        self.install_btn.clicked.connect(lambda _c=False: self.install_to_game())
         self.highlight_btn.clicked.connect(lambda _c=False: self.make_highlight())
         self._on_source()
         self._update_buttons()
@@ -511,6 +626,8 @@ class GameClipDialog(QDialog):
         self.loud_box.setChecked(s["loud"])
         self.loud_level_combo.setCurrentIndex(max(0, self.loud_level_combo.findData(s["loud_level"])))
         self.loud_cap_spin.setValue(s["loud_cap"])
+        self.events_box.setChecked(s["events"])
+        self.events_level_combo.setCurrentIndex(max(0, self.events_level_combo.findData(s["events_level"])))
         self.tray_box.setChecked(s["tray"])
         self.boot_box.setChecked(boot_supported() and autostart.is_enabled(run_key()))
         self.fill_games()
@@ -644,8 +761,12 @@ class GameClipDialog(QDialog):
                     "monitor": self.monitor_spin.value() - 1, "fps": self.fps_combo.currentData(),
                     "keep": self.keep_spin.value(), "mic": self.mic_combo.currentData() or "", "hotkey": combo,
                     "auto": self.auto_box.isChecked(), "loud": self.loud_box.isChecked(),
-                    "loud_level": self.loud_level_combo.currentData(), "loud_cap": self.loud_cap_spin.value()})
-        return gc.normalize_settings(raw)
+                    "loud_level": self.loud_level_combo.currentData(), "loud_cap": self.loud_cap_spin.value(),
+                    "events": self.events_box.isChecked(), "events_level": self.events_level_combo.currentData()})
+        out = gc.normalize_settings(raw)
+        if not out["events_token"]:
+            out["events_token"] = gs.new_token()  # 第一次用：產生一組，之後一直用同一組（遊戲裡的設定檔寫的就是它）
+        return out
 
     def _store(self):
         self.config_data[CONFIG_KEY] = dict(self.settings)
@@ -702,6 +823,8 @@ class GameClipDialog(QDialog):
             self.auto.started_by_user()  # 自己按開始的：遊戲切走也不自動停
         self._remember_game()
         self.enable_hotkey()
+        if self.recorder.events_error:
+            self.status_label.setText(f"{self.status_label.text()}{self.recorder.events_error}。")
         return True
 
     def stop(self):
@@ -767,6 +890,7 @@ class GameClipDialog(QDialog):
         self.tray_box.setEnabled(available())
         self.boot_box.setEnabled(boot_supported())
         for widget in (self.loud_box, self.loud_level_combo, self.loud_cap_spin,
+                       self.events_box, self.events_level_combo, self.install_btn,
                        self.source_combo, self.exe_edit, self.exe_btn, self.game_combo, self.monitor_spin, self.fps_combo,
                        self.keep_spin, self.mic_combo, self.hotkey_edit):
             widget.setEnabled(not rec)
@@ -782,6 +906,36 @@ class GameClipDialog(QDialog):
     def _on_loud(self, remaining):
         more = f"這一場還能自動存 {remaining} 支" if remaining else "這一場自動存的已經到上限"
         self.status_label.setText(f"聲音突然變大，自動存剛剛那段（{more}）。")
+
+    def _on_event(self, text):
+        self.status_label.setText(f"遊戲事件：{text}，自動存剛剛那段。")
+
+    def install_to_game(self, folder=None):
+        """〔裝到遊戲…〕：把設定檔寫進 CS2／Dota 2 的資料夾。回傳寫好的路徑，沒裝成回傳 ""。"""
+        if folder is None:
+            folder = INSTALL_DIR() if INSTALL_DIR is not None else QFileDialog.getExistingDirectory(
+                self, "選 CS2 或 Dota 2 的安裝資料夾（裡面有 game 資料夾的那一層）")
+        if not folder:
+            return ""
+        game = gs.guess_game(folder)
+        if not game:
+            self.status_label.setText("這個資料夾不像 CS2 或 Dota 2 的安裝資料夾：要選裡面有 game 資料夾的那一層"
+                                      "（Steam → 遊戲按右鍵 → 管理 → 瀏覽本機檔案）。")
+            return ""
+        try:
+            self.settings = self.read_settings()
+        except hk.HotkeyError as exc:
+            self.status_label.setText(f"熱鍵不能用：{exc}")
+            return ""
+        try:
+            path = gs.install(folder, game, self.settings["events_port"], self.settings["events_token"])
+        except gs.GameStateError as exc:
+            self.status_label.setText(str(exc))
+            return ""
+        self._store()
+        more = "；Dota 2 還要在 Steam 的啟動選項加上 -gamestateintegration" if game == "dota2" else ""
+        self.status_label.setText(f"裝好了（{gs.GAME_NAMES[game]}）：重開遊戲才會讀到{more}。")
+        return path
 
     def _on_saved(self, path):
         info = dict(self.recorder.last_info)
