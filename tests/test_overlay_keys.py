@@ -53,7 +53,7 @@ check("位置夾在畫布裡（x ≤ 1−寬）", ov[0]["keys"]["x"][1]["v"] == 
 check("沒有：不記", "keys" not in ov[1])
 check("空的：不記", "keys" not in assemble.normalize(tl({"keys": {"x": []}}))["overlays"][0])
 check("超出這一段的丟掉", assemble.normalize(tl({"keys": {"opacity": [{"t": 9, "v": 0.5}]}}))["overlays"][0].get("keys") is None)
-for bad, word in (({"scale": [{"t": 0, "v": 1}]}, "scale"), ({"x": [{"t": -1, "v": 0}]}, "≥ 0"),
+for bad, word in (({"zoom": [{"t": 0, "v": 1}]}, "zoom"), ({"x": [{"t": -1, "v": 0}]}, "≥ 0"),
                   ({"x": "abc"}, "清單"), ([1, 2], "{值")):
     err = error_of(assemble.normalize, tl({"keys": bad}))
     check(f"擋掉並說清楚：{str(bad)[:24]}", err is not None and "疊加軌第 1 段的關鍵影格" in err and word in err, err)
@@ -118,6 +118,23 @@ back = project.from_document(project.to_document(project.normalize_state(state),
 back = back[0] if isinstance(back, tuple) else back
 check("專案：存進去讀回來關鍵影格一樣", back["tracks"]["overlays"][0].get("keys") == move, str(back["tracks"]["overlays"][0]))
 
+# ----- 6a：大小（E-13g4a）-----
+big = {"path": "o.png", "at": 1.0, "duration": 4.0, "rect": [0.25, 0.25, 0.5, 0.5],
+       "keys": {"scale": [{"t": 0, "v": 0.5}, {"t": 2, "v": 1.5}]}}
+check("大小：以中心放大縮小（開始一半大）", assemble.overlay_rect_at(big, 1.0, 10) == [0.375, 0.375, 0.25, 0.25],
+      str(assemble.overlay_rect_at(big, 1.0, 10)))
+check("大小：中間正常大小、最後 1.5 倍（可以超出畫布）", assemble.overlay_rect_at(big, 2.0, 10) == [0.25, 0.25, 0.5, 0.5]
+      and assemble.overlay_rect_at(big, 4.0, 10) == [0.125, 0.125, 0.75, 0.75])
+both = dict(big, keys={"scale": [{"t": 0, "v": 2.0}], "x": [{"t": 0, "v": 0.0}, {"t": 2, "v": 0.5}]})
+check("大小＋位置：先照位置、再以那個中心放大", assemble.overlay_rect_at(both, 2.0, 10) == [-0.0, 0.0, 1.0, 1.0]
+      or assemble.overlay_rect_at(both, 2.0, 10) == [0.0, 0.0, 1.0, 1.0], str(assemble.overlay_rect_at(both, 2.0, 10)))
+check("大小夾在 0.05～4 倍", assemble.normalize(tl({"keys": {"scale": [{"t": 0, "v": 9}]}}))["overlays"][0]["keys"]["scale"][0]["v"] == 4.0)
+g = graph(tl({"rect": [0.25, 0.25, 0.5, 0.5], "keys": {"scale": [{"t": 0, "v": 0.5}, {"t": 2, "v": 1.5}]}}))
+check("指令：scale eval=frame、x／y 照這一格的大小置中", ":eval=frame[ovs0]" in g and "overlay='160+(320-w)/2':'90+(180-h)/2'" in g
+      and "max(2,2*trunc(320*(" in g, g)
+g = graph(tl({"rect": [0.25, 0.25, 0.5, 0.5], "opacity": 0.5, "keys": {"scale": [{"t": 0, "v": 0.5}], "x": [{"t": 0, "v": 0.1}]}}))
+check("指令：先淡化再縮放；位置運算式也置中", "[ovo0]scale=" in g and "overlay='640*(0.1)+(320-w)/2'" in g, g)
+
 # ----- 6 -----
 if not shutil.which("ffmpeg"):
     print("SKIP 這個環境沒有 ffmpeg：略過真的輸出")
@@ -157,6 +174,23 @@ else:
     assemble.render(timeline, out)
     reds = [row(out, t)[160][0] for t in (0.6, 1.5, 2.6)]
     check("真的輸出：不透明度照關鍵影格淡掉", reds[0] > 200 and 80 < reds[1] < 180 and reds[2] < 40, str(reds))
+    run("-f", "lavfi", "-i", "color=c=red:size=320x180", "-frames:v", "1", p("red169.png"))  # 跟框一樣比例：紅色填滿框
+    timeline["overlays"][0].update(path=p("red169.png"), rect=[0.25, 0.25, 0.5, 0.5],
+                                   keys={"scale": [{"t": 0, "v": 0.5}, {"t": 2, "v": 1.0}]})
+    out = p("size.mp4")
+    assemble.render(timeline, out)
+
+    def red_span(t):
+        xs = [x for x, c in enumerate(row(out, t)) if c[0] > 150 and c[2] < 100]
+        return (xs[0], xs[-1]) if xs else None
+    spans = [red_span(t) for t in (0.6, 1.5, 2.6)]
+    want = []
+    for t in (0.6, 1.5, 2.6):
+        r = assemble.overlay_rect_at(timeline["overlays"][0], t, 4)
+        want.append((int(round(320 * r[0])), int(round(320 * (r[0] + r[2]))) - 1))
+    check("真的輸出：紅框照關鍵影格從中心放大（跟預覽一樣，差 6 像素內）",
+          all(s and abs(s[0] - w[0]) <= 6 and abs(s[1] - w[1]) <= 6 for s, w in zip(spans, want))
+          and spans[0][1] - spans[0][0] < spans[2][1] - spans[2][0], str((spans, want)))
     shutil.rmtree(tmp, ignore_errors=True)
 
 print()

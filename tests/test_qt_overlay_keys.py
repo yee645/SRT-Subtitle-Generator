@@ -188,6 +188,40 @@ else:
     check("播放頭不在素材裡：不打、講原因", not p.toggle_overlay_key("position") and item() == before
           and "播放頭要在這段素材裡面" in win.statusBar().currentMessage())
 
+    # ----- 6b：大小（E-13g4a）-----
+    p.position_combo.setCurrentIndex(p.position_combo.findData("top_right"))
+    p.clear_keys()
+    base = list(item()["rect"])
+    seek(0.5)
+    p.overlay_keys_box.buttons["size"].click()
+    check("打大小：1 倍", item().get("keys") == {"scale": [{"t": 0.5, "v": 1.0, "ease": "linear"}]}, str(item().get("keys")))
+    seek(2.5)
+    cx, cy = base[0] + base[2] / 2, base[1] + base[3] / 2
+    p._on_overlay_rect([cx - base[2] * 0.75, cy - base[3] * 0.75, base[2] * 1.5, base[3] * 1.5])
+    sk = item()["keys"]["scale"]
+    check("拉角：在這一刻打大小（1.5 倍）、框本來的大小與位置不變", len(sk) == 2 and abs(sk[1]["v"] - 1.5) < 0.02
+          and item()["rect"] == base and "x" not in item()["keys"], str(item()))
+    check("狀態列講大小", "打了大小的關鍵影格" in win.statusBar().currentMessage(), win.statusBar().currentMessage())
+    seek(2.0)
+    p._on_overlay_rect([cx - base[2] * 1.5, cy - base[3] * 1.5, base[2] * 3, base[3] * 3])
+    check("拉到比畫面還大：照拉的大小（3 倍、不被夾小）", abs(item()["keys"]["scale"][1]["v"] - 3.0) < 0.02
+          and item()["rect"] == base, str(item()))
+    p.undo()
+    seek(1.5)
+    r = assemble_mod.overlay_rect_at(item(), 1.5, p.media_duration())
+    check("1.5 秒：以中心放大到一半（1.25 倍）", abs(r[2] - base[2] * 1.25) < 0.01 and abs(r[0] + r[2] / 2 - cx) < 1e-3, str(r))
+    video = p._video_rect()
+    check("把手跟著放大後的框", abs(h.box().width() - r[2] * video.width()) < 3, (h.box(), r))
+    check("說明寫大小", "大小 2 個關鍵影格" in p.key_label.text(), p.key_label.text())
+    seek(0.5)
+    p.key_pos_btn.click()
+    seek(2.5)
+    p._on_overlay_rect([0.1 - base[2] * 0.25, 0.3 - base[3] * 0.25, base[2] * 1.5, base[3] * 1.5])
+    check("大小、位置都打了：拖＝兩個都打在這一刻（位置是放大前的框）", abs(item()["keys"]["x"][-1]["v"] - 0.1) < 0.002
+          and abs(item()["keys"]["y"][-1]["v"] - 0.3) < 0.002 and abs(item()["keys"]["scale"][-1]["v"] - 1.5) < 0.02,
+          str(item()["keys"]))
+    p.clear_keys()
+
     # ----- 1b：四頁籤 -----
     four = player_mod.PlayerPanel(config=copy.deepcopy(config.DEFAULT_CONFIG))
     if four is not None:
