@@ -376,12 +376,55 @@ def save_clip(ffmpeg, buffer_folder, out_folder, when, run, seconds=KEEP_SECONDS
     return final
 
 
-def add_to_library(root, items, path, today, info_of=None):
-    """片段放進全域素材庫、分類設成「遊戲精彩」。回傳 (新的清單, 那一筆或 None, 略過原因或 "")。"""
+# ---- 場次與觸發方式（E-15d1）-------------------------------------------------------------------------
+TRIGGERS = (("hotkey", "熱鍵"), ("loud", "聲音變大"), ("button", "手動存"))
+TRIGGER_NAMES = dict(TRIGGERS)
+SESSION_PREFIX = "場次"
+
+
+def session_tag(started):
+    """一場錄影的標籤：場次12/10-21:05:33（沒有空白：搜尋框照空白拆詞，整個標籤才找得到；到秒，連著兩場不會撞）。"""
+    return f"{SESSION_PREFIX}{started.strftime('%m/%d-%H:%M:%S')}"
+
+
+def game_tag(game):
+    """遊戲名稱的標籤（執行檔名就拿掉 .exe；空白換底線）。"""
+    name = re.split(r"[\\/]", str(game or "").strip())[-1]
+    if name.lower().endswith(".exe"):
+        name = name[:-4]
+    return re.sub(r"\s+", "_", name.strip())[:40]
+
+
+def clip_tags(session="", game="", triggers=()):
+    """片段要加的標籤：場次、遊戲、觸發方式（照第一次出現的順序、不重複；不認得的觸發方式略過）。"""
+    tags = [t for t in (session, game_tag(game)) if t]
+    for kind in triggers:
+        name = TRIGGER_NAMES.get(kind)
+        if name and name not in tags:
+            tags.append(name)
+    return tags
+
+
+def session_items(items, tag):
+    """素材庫裡這一場的片段（標籤完全相同、不分大小寫），照加進來的順序（檔名有時間，同一天照名稱排）。"""
+    key = str(tag or "").strip().lower()
+    if not key:
+        return []
+    hits = [i for i in items if i.get("category") == CATEGORY and key in [t.lower() for t in i.get("tags", ())]]
+    return sorted(hits, key=lambda i: (i.get("added", ""), i.get("name", "")))
+
+
+def add_to_library(root, items, path, today, info_of=None, tags=()):
+    """
+    片段放進全域素材庫、分類設成「遊戲精彩」、加上 tags（場次、遊戲、觸發方式；E-15d1）；暫存資料夾的名稱
+    不當標籤。回傳 (新的清單, 那一筆或 None, 略過原因或 "")。
+    """
     from subtitle import assetlib
     items, added, skipped = assetlib.import_files(root, items, [path], today, info_of=info_of, source=SOURCE)
     if not added:
         return items, None, (skipped[0][1] if skipped else "沒有加進去")
     items, _ = assetlib.set_category(items, [added[0]["id"]], CATEGORY)
+    staging = os.path.basename(os.path.dirname(os.path.abspath(path)))
+    items, _ = assetlib.edit_tags(items, [added[0]["id"]], add=list(tags), remove=[staging] if staging else [])
     item = next(i for i in items if i["id"] == added[0]["id"])
     return items, item, ""
