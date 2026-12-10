@@ -539,6 +539,9 @@ if old_app_src is not None:
         # 剪輯器 E-15e1：笑聲辨識——模型第一次用才下載（確切網址＋sha256 對得上才用）、ffmpeg 轉 16 kHz 波形、
         # 笑聲類分數、連續幾格才算的觸發器。推論套件選用。零 GUI 依賴、不 import config。test_gamelaugh.py 驗。
         "subtitle/gamelaugh.py",
+        # 剪輯器 E-13g1：關鍵影格——整理、某一刻的值（直線／緩入緩出）、打刪拖、轉成 ffmpeg 時間運算式
+        # （overlay x／y、volume eval=frame、geq 不透明度）。零 GUI 依賴、不 import config。test_keyframes.py 驗。
+        "subtitle/keyframes.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
