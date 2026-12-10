@@ -533,6 +533,9 @@ if old_app_src is not None:
         # 剪輯器 E-15i1：興奮詞評分——遊戲片段麥克風逐字稿裡的「笑死、OMG、太神了」等詞、算分數、精彩合輯排序；
         # 轉寫設定一定走本機（雲端 API 關掉）。零 GUI 依賴、不 import config。test_gamewords.py 驗。
         "subtitle/gamewords.py",
+        # 剪輯器 E-15c2a：錄電腦播出的聲音——PyAudioWPatch（選用、只有 Windows）讀 WASAPI loopback，從本機 TCP
+        # 餵給 ffmpeg、沒聲音時照時鐘補靜音；混音計畫。零 GUI 依賴、不 import config。test_sysaudio.py 驗。
+        "subtitle/sysaudio.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
