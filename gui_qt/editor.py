@@ -247,6 +247,7 @@ FEATURE_MAP = (
     ("素材屬性：關鍵影格（E-13g2 新增：疊加的位置、不透明度在時間上變化，E-13g4a 加大小；◆ 打、◀ ▶ 跳、緩入緩出）", "player_panel.overlay_keys_box", "inspector"),
     ("素材屬性：音量關鍵影格（E-13g3 新增：音樂的音量在時間上變化，講話前壓低、片尾拉高）", "player_panel.music_keys_box", "inspector"),
     ("專案畫面比例（E-13h2b 新增：16:9／9:16／1:1／4:5，主片縮進畫布補黑邊，預覽與輸出一樣）", "player_panel.aspect_combo", "inspector"),
+    ("縮放中心（E-13g7 新增：主片往哪裡放大，左上到右下九個位置）", "player_panel.zoom_anchor_combo", "inspector"),
     ("主片縮放（E-13g4b 新增：整支主片慢慢推近、拉遠；◆ 縮放打關鍵影格）", "player_panel.main_keys_box", "inspector"),
     ("素材屬性：淡入淡出（E-12c 新增，四頁籤也有）", "player_panel.fade_in_spin", "inspector"),
     ("素材屬性：音樂的淡入淡出（E-12f 新增，四頁籤也有）", "player_panel.music_fade_in_spin", "inspector"),
@@ -1006,6 +1007,7 @@ class EditorWindow(MainWindow):
         # E-13g4b2：主片縮放（關鍵影格）：框改這一刻的倍數，〔◆ 縮放〕打或拿掉
         col.addWidget(_title("縮放", "sectionTitle"))
         col.addWidget(p.main_zoom_spin)
+        col.addWidget(p.zoom_anchor_combo)  # E-13g7：往哪裡放大
         col.addWidget(p.main_keys_box)
         col.addWidget(p.proxy_box)
         col.addWidget(_title("剪點", "sectionTitle"))

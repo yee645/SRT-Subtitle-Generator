@@ -417,6 +417,7 @@ class PlayerPanel(QWidget):
         self.main_adjust = {}
         self.main_effects = []  # E-13e1：主片的畫面特效（subtitle/vfx.py 的清單）
         self.main_keys = {}  # E-13g4b2：主片的關鍵影格（縮放；時間是原檔的第幾秒）
+        self.main_zoom_anchor = "center"  # E-13g7：主片往哪裡放大（assemble.ZOOM_ANCHORS）
         self.aspect = canvasaspect.DEFAULT  # E-13h2b2：專案畫面比例（照原片／16:9／9:16／1:1／4:5）
         self._canvas_edge = theme_mod.tokens("dark")["border"]  # 畫布的虛線邊（黑邊外面也是黑的，要看得出畫布多大）
         self._video_base = None  # 影片那一項沒縮放時的變換（_layout 算好，縮放照它疊上去）
@@ -457,6 +458,15 @@ class PlayerPanel(QWidget):
                                "（以畫面中心放大）；打了之後改上面的縮放＝改這一刻的"),),
             "拿掉主片所有的縮放關鍵影格（回到原本的大小）")
         self.main_keys_box.setObjectName("mainKeys")
+        # E-13g7：縮放中心（往哪裡放大；那一點放大前後不動）
+        self.zoom_anchor_combo = QComboBox()
+        self.zoom_anchor_combo.setObjectName("zoomAnchorCombo")
+        for key, name, _point in assemble_mod.ZOOM_ANCHORS:
+            self.zoom_anchor_combo.addItem(f"往{name}放大", key)
+        self.zoom_anchor_combo.setToolTip("主片縮放往哪裡放大：選的那一點放大前後不動（例如講者在左邊就選「往左邊放大」）")
+        self.zoom_anchor_combo.setEnabled(False)
+        self.zoom_anchor_combo.currentIndexChanged.connect(
+            lambda _i: self.set_zoom_anchor(self.zoom_anchor_combo.currentData()))
         # E-13h2b2：專案畫面比例（剪映、Premiere 開專案先選的那個）：主片縮進畫布、補黑邊，預覽與輸出一樣
         self.aspect_combo = QComboBox()
         self.aspect_combo.setObjectName("aspectCombo")
@@ -909,6 +919,7 @@ class PlayerPanel(QWidget):
         self.main_effects = []  # 畫面特效也是（E-13e1）
         self.set_main_keys({}, force=True)  # 縮放的關鍵影格也是（E-13g4b2）
         self.set_aspect(canvasaspect.DEFAULT, force=True)  # 畫面比例是專案的（E-13h2b2）
+        self.set_zoom_anchor("center", force=True)  # 縮放中心也是（E-13g7）
         self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
         self.set_main_muted(False, force=True)  # 靜音也是（E-12l）
         if self.picture_dialog is not None:  # 疊加素材都清掉了：小視窗回到調主片
@@ -1739,7 +1750,9 @@ class PlayerPanel(QWidget):
         """預覽：影片那一項在原本的變換上，再以畫面中心放大（外面那一層框照樣只露出畫面，同輸出的裁回畫布）。"""
         if self._video_base is None:
             return
-        transform, center = self._video_base
+        transform, frame = self._video_base
+        ax, ay = assemble_mod.ZOOM_ANCHOR_POINTS[self.main_zoom_anchor]  # E-13g7：往哪裡放大（那一點不動）
+        center = QPointF(frame.x() + ax * frame.width(), frame.y() + ay * frame.height())
         z = self.main_zoom_now(seconds) if self.main_keys else 1.0
         if z != 1.0:
             transform = transform * QTransform().translate(center.x(), center.y()).scale(z, z).translate(
@@ -1754,6 +1767,7 @@ class PlayerPanel(QWidget):
         ready = bool(self.media_path) and not self.exporter.busy and not self.track_exporter.busy
         self.main_zoom_spin.setEnabled(ready)
         self.aspect_combo.setEnabled(ready)
+        self.zoom_anchor_combo.setEnabled(ready)
         self.main_keys_box.setEnabled(ready)
         value = int(round(self.main_zoom_now(seconds) * 100))
         if self.main_zoom_spin.value() != value:
@@ -2187,6 +2201,8 @@ class PlayerPanel(QWidget):
             clip["volume"] = self.effective_main_volume()  # E-12g；靜音時是 0（E-12l）
         if self.main_keys:
             clip["keys"] = copy.deepcopy(self.main_keys)  # E-13g4b2：整支原檔，時間就是原檔的秒數
+        if self.main_zoom_anchor != "center":
+            clip["zoom_anchor"] = self.main_zoom_anchor  # E-13g7
         return clip
 
     def _with_main_volume(self, timeline):
@@ -2203,6 +2219,8 @@ class PlayerPanel(QWidget):
                 keys = assemble_mod.clip_keys({"keys": self.main_keys}, start, float(clip.get("out", start)) - start)
                 if keys:
                     clip["keys"] = keys
+                if self.main_zoom_anchor != "center":
+                    clip["zoom_anchor"] = self.main_zoom_anchor  # E-13g7
         return timeline
 
     def main_changed(self):
@@ -2913,6 +2931,7 @@ class PlayerPanel(QWidget):
             "tracks": {kind: copy.deepcopy(self.tracks[kind]) for kind in assemble_mod.TRACK_KINDS},
             **({"texts": copy.deepcopy(self.tracks["texts"])} if self.tracks["texts"] else {}),  # E-13f1b
             **({"aspect": self.aspect} if self.aspect != canvasaspect.DEFAULT else {}),  # E-13h2b2
+            **({"zoom_anchor": self.main_zoom_anchor} if self.main_zoom_anchor != "center" else {}),  # E-13g7
             **({"tracks_off": sorted(self.tracks_off)} if self.tracks_off else {}),
             **({"tracks_locked": sorted(self.tracks_locked)} if self.tracks_locked else {}),
             "cuts": dict({"source": self.cut_combo.currentData() or "",
@@ -3035,6 +3054,7 @@ class PlayerPanel(QWidget):
         self.set_main_effects(state.get("effects") or [])
         self.set_main_keys(state.get("keys") or {}, force=True)
         self.set_aspect(state.get("aspect") or canvasaspect.DEFAULT, force=True)  # E-13h2b2
+        self.set_zoom_anchor(state.get("zoom_anchor") or "center", force=True)  # E-13g7
         self.set_main_volume(state.get("volume", 1.0), force=True)
         self.set_main_muted(state.get("muted", False), force=True)
         self.set_tracks_off(state.get("tracks_off") or [])
@@ -3820,6 +3840,27 @@ class PlayerPanel(QWidget):
         return QRectF(frame.x() + x * frame.width(), frame.y() + y * frame.height(),
                       w * frame.width(), h * frame.height())
 
+    def set_zoom_anchor(self, key, force=False):
+        """
+        E-13g7：主片往哪裡放大（assemble.ZOOM_ANCHORS 的代號）：預覽、輸出一起。跟主片縮放一樣不進復原。沒開影片、
+        輸出中、不認得就不改（force：換片子、開專案時）。回傳之後的代號。
+        """
+        if key not in assemble_mod.ZOOM_ANCHOR_POINTS or (
+                not force and (not self.media_path or self.exporter.busy or self.track_exporter.busy)):
+            key = self.main_zoom_anchor
+        changed = key != self.main_zoom_anchor
+        self.main_zoom_anchor = key
+        at = self.zoom_anchor_combo.findData(key)
+        if self.zoom_anchor_combo.currentIndex() != at:
+            self.zoom_anchor_combo.blockSignals(True)
+            self.zoom_anchor_combo.setCurrentIndex(at)
+            self.zoom_anchor_combo.blockSignals(False)
+        if changed:
+            self._apply_main_zoom()
+            self._update_export_button()
+            self._refresh_info()
+        return self.main_zoom_anchor
+
     def set_canvas_theme(self, name):
         """E-13h2b2：畫布虛線邊照主題的邊框色。"""
         self._canvas_edge = theme_mod.tokens(name)["border"]
@@ -3868,7 +3909,7 @@ class PlayerPanel(QWidget):
             self.video_clip.setPen(QPen(QColor(self._canvas_edge), 1, Qt.DashLine) if canvas_on else QPen(Qt.NoPen))
             size, transform = picture_preview.item_geometry(self.main_adjust, native, rect)
             self.video_item.setSize(size)
-            self._video_base = (transform, rect.center())
+            self._video_base = (transform, self._frame_rect())  # 縮放照輸出的畫面（含黑邊）算中心（E-13g7）
             self._apply_main_zoom()
         self._place_subtitle()
         self.refresh_overlays()

@@ -320,6 +320,7 @@ OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off", "tracks_locked",  
                  "effects",  # E-13e1 主片的畫面特效（沒有不寫）
                  "keys",  # E-13g4b 主片的關鍵影格（縮放；沒有不寫）
                  "aspect",  # E-13h2b1 專案畫面比例（照原片不寫）
+                 "zoom_anchor",  # E-13g7 主片往哪裡放大（中間不寫）
                  "texts"}  # E-13f1a 文字軌（沒有不寫）
 
 
@@ -381,6 +382,11 @@ def normalize_state(state) -> dict:
         raise ProjectError(f"主片的關鍵影格不對：{exc}") from None
     if keys:
         out["keys"] = keys
+    anchor = state.get("zoom_anchor", "center")  # E-13g7：主片往哪裡放大（中間不寫）
+    if not isinstance(anchor, str) or anchor not in assemble.ZOOM_ANCHOR_POINTS:
+        raise ProjectError("縮放中心要是 " + "、".join(assemble.ZOOM_ANCHOR_POINTS) + " 其中一個")
+    if anchor != "center":
+        out["zoom_anchor"] = anchor
     off = _tracks_off(state.get("tracks_off") or [])
     if off:
         out["tracks_off"] = off
@@ -419,7 +425,7 @@ def normalize_state(state) -> dict:
     if basket:  # 選填（E-11e1）：切片籃空的就不寫，舊專案與舊程式都照舊
         out["basket"] = basket
     if (out["tracks"]["overlays"] or out["tracks"]["music"] or out["adjust"] or "volume" in out or "muted" in out
-         or "effects" in out or "texts" in out or "keys" in out) and not out["media"]:
+         or "effects" in out or "texts" in out or "keys" in out or "zoom_anchor" in out) and not out["media"]:
         raise ProjectError("有素材軌或畫面調整，卻沒有主片")
     return out
 
@@ -470,7 +476,8 @@ def to_document(state, project_path) -> dict:
                   "adjust": state["adjust"], **({"volume": state["volume"]} if "volume" in state else {}),
                   **({"muted": True} if state.get("muted") else {}),
                   **({"effects": state["effects"]} if state.get("effects") else {}),
-                  **({"keys": state["keys"]} if state.get("keys") else {})},
+                  **({"keys": state["keys"]} if state.get("keys") else {}),
+                  **({"zoom_anchor": state["zoom_anchor"]} if state.get("zoom_anchor") else {})},
         "subtitles": {"file": _portable(state["subtitles"], base) if state["subtitles"] else None,
                       "cues": state["cues"]},
         "tracks": tracks,
@@ -539,6 +546,7 @@ def from_document(doc, project_path):
         "muted": media.get("muted", False),
         "effects": media.get("effects") or [],
         "keys": media.get("keys") or {},
+        "zoom_anchor": media.get("zoom_anchor") or "center",
         "subtitles": _resolve(subtitles["file"], base, "字幕檔", missing) if subtitles.get("file") else "",
         "cues": subtitles.get("cues") or [],
         "tracks": resolved,

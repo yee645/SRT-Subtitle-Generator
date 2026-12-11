@@ -48,6 +48,7 @@
 
 **主片縮放**（剪輯器 E-13g4b）：主軌每一段可以帶 `"keys": {"zoom": [...]}`（`keyframes.py` 的格式，時間是這一段裡的
 第幾秒，倍數 1～4），補好黑邊之後整個畫面以中心放大（慢慢推近、拉遠）。剪點切開時跟著挪。
+E-13g7：`"zoom_anchor"` 選往哪裡放大（`ZOOM_ANCHORS`：中間、左上、上面…右下；中間不寫）。
 
 零 GUI 依賴。
 """
@@ -179,6 +180,11 @@ def normalize(timeline: dict) -> dict:
         keys = {p: k for p, k in keys.items() if k}
         if keys:
             entry["keys"] = keys
+        anchor = clip.get("zoom_anchor", "center")  # E-13g7：往哪裡放大（中間不寫）
+        if anchor not in ZOOM_ANCHOR_POINTS:
+            raise AssembleError(f"{where}的縮放中心要是 " + "、".join(ZOOM_ANCHOR_POINTS) + " 其中一個")
+        if anchor != "center":
+            entry["zoom_anchor"] = anchor
         out["main"].append(entry)
     for i, clip in enumerate(out["main"], 1):
         # 一段的頭尾都可能被轉場吃掉：兩邊加起來要比這一段短，中間至少留 MIN_CLIP 秒
@@ -355,18 +361,37 @@ def clip_keys(clip: dict, offset: float, length: float) -> dict:
     return out
 
 
-def zoom_filters(keys: list, width: int, height: int) -> list:
+ZOOM_ANCHORS = (("center", "中間", (0.5, 0.5)), ("top_left", "左上", (0.0, 0.0)), ("top", "上面", (0.5, 0.0)),
+                ("top_right", "右上", (1.0, 0.0)), ("left", "左邊", (0.0, 0.5)), ("right", "右邊", (1.0, 0.5)),
+                ("bottom_left", "左下", (0.0, 1.0)), ("bottom", "下面", (0.5, 1.0)),
+                ("bottom_right", "右下", (1.0, 1.0)))  # E-13g7：放大往哪裡（那一點放大前後不動）
+ZOOM_ANCHOR_POINTS = {key: point for key, _name, point in ZOOM_ANCHORS}
+ZOOM_ANCHOR_NAMES = {key: name for key, name, _point in ZOOM_ANCHORS}
+
+
+def zoom_anchor(item: dict) -> tuple:
+    """E-13g7：主軌一段往哪裡放大 (x, y)（0～1，畫面的比例；不認得、沒給是中間）。"""
+    return ZOOM_ANCHOR_POINTS.get((item or {}).get("zoom_anchor"), (0.5, 0.5))
+
+
+def zoom_filters(keys: list, width: int, height: int, anchor: tuple = (0.5, 0.5)) -> list:
     """
     E-13g4b：整個畫面（補好黑邊、寬高 width×height）照關鍵影格以中心放大：scale 每一格照運算式放大（eval=frame），
     crop 裁回 width×height、置中。裁的大小寫死數字、位置用同一個倍數算，第一格就放大也不會裁錯
     （crop 的 in_w 停在第一格的大小）。時間是這一段裡的第幾秒（setpts 從 0 開始）。
+    anchor（E-13g7）：往哪裡放大 (x, y)——裁的位置是多出來的寬高乘上它（中間＝一半，跟以前一模一樣）。
     """
     z = f"max(1,{keyframes.expr(keys)})"
     w = f"2*trunc({width}*{z}/2)"
     h = f"2*trunc({height}*{z}/2)"
+
+    def part(big, size, at):
+        return f"({big}-{size})/2" if at == 0.5 else f"({big}-{size})*{_fmt(at)}"
+
+    ax, ay = anchor
     return [f"scale=w={keyframes.quoted(w)}:h={keyframes.quoted(h)}:eval=frame",
-            f"crop=w={width}:h={height}:x={keyframes.quoted(f'({w}-{width})/2')}"
-            f":y={keyframes.quoted(f'({h}-{height})/2')}"]
+            f"crop=w={width}:h={height}:x={keyframes.quoted(part(w, width, ax))}"
+            f":y={keyframes.quoted(part(h, height, ay))}"]
 
 
 def track_keys_safe(kind: str, item: dict) -> dict:
@@ -565,7 +590,8 @@ def build_command(timeline: dict, output_path: str, media: dict,
         mono = "pan=stereo|c0=c0|c1=c0," if meta.get("mono") else ""
         return f"{mono}aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo"
 
-    def fit(label_in, label_out, w, h, pts_offset=0.0, adjust=None, effects=None, length=None, zoom=None):
+    def fit(label_in, label_out, w, h, pts_offset=0.0, adjust=None, effects=None, length=None, zoom=None,
+            anchor=(0.5, 0.5)):
         chain = [f"[{label_in}]"]
         parts = []
         parts.append("setpts=PTS-STARTPTS" + (f"+{_fmt(pts_offset)}/TB" if pts_offset else ""))
@@ -574,7 +600,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
         # 畫面特效：縮好之後、補黑邊之前；推近照這一段的長度與起點（E-13e3）
         parts.extend(vfx.filters(effects, h, length, pts_offset) if effects else [])
         parts.append(f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black")
-        parts.extend(zoom_filters(zoom, w, h) if zoom else [])  # E-13g4b：主片縮放（黑邊一起放大，同預覽）
+        parts.extend(zoom_filters(zoom, w, h, anchor) if zoom else [])  # E-13g4b：主片縮放（黑邊一起放大，同預覽）
         parts.append("setsar=1")
         parts.append(f"fps={_fmt(fps)}")
         filters.append("".join(chain) + ",".join(parts) + f"[{label_out}]")
@@ -586,14 +612,14 @@ def build_command(timeline: dict, output_path: str, media: dict,
         if is_image(clip["path"]):
             idx = add_input(clip["path"], image_seconds=length)
             fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"), effects=clip.get("effects"),
-                length=length, zoom=(clip.get("keys") or {}).get("zoom"))
+                length=length, zoom=(clip.get("keys") or {}).get("zoom"), anchor=zoom_anchor(clip))
         else:
             idx = add_input(clip["path"], seek=(clip["in"], length))
             if not meta["video"]:
                 raise AssembleError(f"主軌第 {n + 1} 段沒有畫面：{os.path.basename(clip['path'])}"
                                     "（只有聲音的請放音樂軌）")
             fit(f"{idx}:v", f"mv{n}", width, height, adjust=clip.get("adjust"), effects=clip.get("effects"),
-                length=length, zoom=(clip.get("keys") or {}).get("zoom"))
+                length=length, zoom=(clip.get("keys") or {}).get("zoom"), anchor=zoom_anchor(clip))
         if meta["audio"]:
             filters.append(f"[{idx}:a]asetpts=PTS-STARTPTS,{stereo(meta)},apad,atrim=duration={_fmt(length)}"
                            + (f",volume={_fmt(clip['volume'])}" if clip.get("volume", 1.0) != 1.0 else "")
