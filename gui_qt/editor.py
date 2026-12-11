@@ -97,6 +97,7 @@ MENUS = (
               ("把素材收進專案資料夾…", "@collect_assets", ""),
               ("專案模板…", "@open_project_templates", ""),
               ("AI 助手設定…", "@open_ai_settings", ""), ("AI 產生發佈資訊…", "@open_ai_publish", ""),
+              ("設定包匯出…", "@open_settings_pack_export", ""), ("設定包匯入…", "@open_settings_pack_import", ""),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
               ("匯出…", "export_button", "Ctrl+E"), ("時間軸匯出 EDL…", "player_panel.timeline_edl_btn", ""), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
               ("審片標記匯出 EDL…", "marker_list.edl_btn", ""), ("審片標記複製成 YouTube 章節", "marker_list.chapters_btn", ""),
@@ -2094,6 +2095,34 @@ class EditorWindow(MainWindow):
         dlg.show()
         dlg.raise_()
         return dlg
+
+    def open_settings_pack_export(self):
+        """檔案 →〔設定包匯出…〕（E-16h2）：勾幾組、存成一個檔給同事。回傳小視窗。"""
+        from gui_qt.settings_pack import SettingsPackDialog  # noqa: PLC0415 — 用到才載
+        dialog = SettingsPackDialog(self.config_data, "export", parent=self)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.show()
+        self.settings_pack_dialog = dialog
+        return dialog
+
+    def open_settings_pack_import(self, path=None):
+        """
+        檔案 →〔設定包匯入…〕（E-16h2）：先選檔（path 省略時問），讀得出來才開小視窗勾要套哪幾組。
+        讀不了在狀態列講原因。回傳小視窗（取消或讀不了是 None）。
+        """
+        from gui_qt import settings_pack  # noqa: PLC0415 — 用到才載
+        path = path or settings_pack.ask_open_path(self)
+        if not path:
+            return None
+        pack, problem, error = settings_pack.read_pack(path)
+        if error:
+            self.statusBar().showMessage(f"設定包沒有匯入：{error}", 8000)
+            return None
+        dialog = settings_pack.SettingsPackDialog(self.config_data, "import", pack, problem, self)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.show()
+        self.settings_pack_dialog = dialog
+        return dialog
 
     def open_ai_publish(self):
         """檔案 →〔AI 產生發佈資訊…〕（E-14c3b）。不擋住剪輯器；再開是同一個。回傳對話框。"""
