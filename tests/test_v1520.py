@@ -572,6 +572,9 @@ if old_app_src is not None:
         # 剪輯器 E-16b：輸出完〔打開資料夾〕——各平台的檔案總管指令（Windows 選中那個檔）、檔案不在了的退路。
         # 零 GUI 依賴、不 import config、不連網。test_reveal.py 驗。
         "subtitle/reveal.py",
+        # 剪輯器 E-16g：IT 放在程式旁的 policy.json——讀檔、整理（寫錯照最嚴的辦）、那一句「由管理員設定」。
+        # 零 GUI 依賴、不 import config、不連網；套在 netpolicy 與 aiassist。test_itpolicy.py 驗。
+        "subtitle/itpolicy.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

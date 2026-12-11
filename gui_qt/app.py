@@ -732,6 +732,11 @@ def main(argv=None):
     app = QApplication.instance() or QApplication(argv[:1])
     _cleanup_previous_update()
     data = config.load_config()
+    # E-16g：IT 放在程式旁邊的 policy.json（只限本機、停用的連外功能與 AI 服務）——開任何視窗前先套
+    from subtitle import itpolicy, netpolicy
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    netpolicy.set_policy(*itpolicy.load(itpolicy.policy_path(getattr(sys, "frozen", False), sys.executable,
+                                                              os.path.join(root, "main.py"))))
     from gui_qt import editor
     # 剪輯器版面（E 系列，docs/ROADMAP_EDITOR.md）3.1 起是預設；--tabs 或設定的 qt_layout 開四頁籤（E-7b）
     from subtitle import autostart

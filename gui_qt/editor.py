@@ -52,7 +52,7 @@ from subtitle import assemble as assemble_mod
 from subtitle import cueanim
 from subtitle import assetlib as assetlib_mod
 from subtitle import collect as collect_mod
-from subtitle import aiassist, designtokens, editorguide, freeassets, netpolicy, plainterms
+from subtitle import aiassist, designtokens, editorguide, freeassets, itpolicy, netpolicy, plainterms
 from subtitle import effectdrop, projtemplates, texttemplates, vfx
 from subtitle import playhead
 from updater import APP_VERSION
@@ -604,6 +604,8 @@ class EditorWindow(MainWindow):
         self.statusBar().showMessage(STATUS_INTRO)
         if netpolicy.local_only(self.config_data):  # E-11h1：開著只限本機，一開窗就講
             self.statusBar().showMessage(netpolicy.status_text(self.config_data))
+        if netpolicy.policy_note():  # E-16g：管理員的政策
+            self.statusBar().showMessage(netpolicy.policy_note())
         self._quiet_panel_notes()  # 要在換成剪輯器的說法之後：分頁的提示 relabel_tree 不管
         self.explain_terms()  # E-11g：提示裡的術語補一行白話（要在提示都定好之後）
         # E-11g 右上角四顆加了字，名字仍照提示（「切換為淺色」比「深淺色」清楚）
@@ -3248,11 +3250,17 @@ class EditorWindow(MainWindow):
 
     def set_privacy(self, key, on):
         """E-11h1：改「只限本機」或「啟動時查新版」：寫進設定（關掉時存回 config.json）、狀態列講現在的狀態。"""
+        if key not in netpolicy.DEFAULT:
+            return netpolicy.settings_of(self.config_data)
+        if netpolicy.locked(key):  # E-16g：管理員鎖住的不改
+            self._sync_privacy_actions()
+            self.statusBar().showMessage(netpolicy.policy_note())
+            return netpolicy.settings_of(self.config_data)
+        # 存使用者自己的那一份（不是套過政策的）：政策拿掉後回到使用者原本的選擇
+        own = netpolicy.normalize(self.config_data.get(netpolicy.CONFIG_KEY))
+        own[key] = bool(on)
+        self.config_data[netpolicy.CONFIG_KEY] = own
         data = netpolicy.settings_of(self.config_data)
-        if key not in data:
-            return data
-        data[key] = bool(on)
-        self.config_data[netpolicy.CONFIG_KEY] = data
         self._sync_privacy_actions()
         self.media_bin.refresh_ai()  # 只限本機開著時雲端 AI 不能用
         self.media_bin._update_buttons()  # E-13a3a：〔找免費素材…〕跟著只限本機停用
@@ -3269,7 +3277,18 @@ class EditorWindow(MainWindow):
                 action.blockSignals(False)
         if getattr(self, "update_check_action", None) is not None:
             # 只限本機開著時查新版本來就不會查：勾選留著（關掉只限本機後照它），但灰掉免得以為會查
-            self.update_check_action.setEnabled(not data["local_only"])
+            self.update_check_action.setEnabled(not data["local_only"] and not netpolicy.locked("update_check"))
+        # E-16g：管理員鎖住的開關灰掉、寫「由管理員設定」
+        for action, key, label in ((getattr(self, "local_only_action", None), "local_only", netpolicy.LOCAL_ONLY_LABEL),
+                                   (getattr(self, "update_check_action", None), "update_check", netpolicy.UPDATE_LABEL)):
+            if action is None:
+                continue
+            if netpolicy.locked(key):
+                action.setEnabled(False)
+                action.setText(f"{label}（{itpolicy.LOCKED_NOTE}）")
+            elif action.text() != label:
+                action.setText(label)
+                action.setEnabled(key != "update_check" or not data["local_only"])
 
     def _fit_font_scale(self):
         """
