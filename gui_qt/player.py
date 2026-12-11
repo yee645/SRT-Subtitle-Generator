@@ -496,6 +496,7 @@ class PlayerPanel(QWidget):
         self.preview_cut_box.setEnabled(False)
         self._preview_keep = []  # 預覽剪後要播的保留片段（cutmarks.kept_segments）
         self.seam_overrides = {}  # E-13c2：個別改過的接縫 {下一段在原片從哪一秒開始: 轉場或 ""＝硬切}
+        self.seam_lengths = {}  # E-13c3b2：個別接縫自己的長度 {同上: 秒}（只給 seam_overrides 裡有的接縫）
         # 接縫轉場（第 8 項第二階段）：剪點剪掉之後，前後兩段怎麼接
         self.seam_combo = QComboBox()
         self.seam_combo.addItem("接縫硬切", "")
@@ -932,6 +933,7 @@ class PlayerPanel(QWidget):
         self.main_splits = []
         self.segment_order = []
         self.seam_overrides = {}  # E-13c2：個別接縫也是上一支的秒數
+        self.seam_lengths = {}
         self.history.forget("cuts")
         self.clear_in_out()
         self._set_markers([])  # 標記是上一支的時間
@@ -1099,8 +1101,14 @@ class PlayerPanel(QWidget):
             return None
         out = {"type": kind, "duration": round(self.seam_spin.value(), 3)}
         if self.seam_overrides:
-            out["seams"] = [{"at": at, "type": self.seam_overrides[at]} for at in sorted(self.seam_overrides)]
+            out["seams"] = self.seam_items()
         return out
+
+    def seam_items(self):
+        """個別改過的接縫 [{"at", "type"(, "duration")}]（E-13c3b2：有自己的長度才帶 duration）。"""
+        return [dict({"at": at, "type": self.seam_overrides[at]},
+                     **({"duration": self.seam_lengths[at]} if at in self.seam_lengths else {}))
+                for at in sorted(self.seam_overrides)]
 
     def _planned_seam_label(self):
         """E-13c2：照現在的剪點，接縫用了什麼（seam_label；個別改成硬切的不算）。算不出來回傳空的。"""
@@ -1141,8 +1149,38 @@ class PlayerPanel(QWidget):
         at = assemble_mod.seam_key(at)
         if kind is None:
             self.seam_overrides.pop(at, None)
+            self.seam_lengths.pop(at, None)  # 跟著整支＝長度也跟著整支
         else:
             self.seam_overrides[at] = kind
+        self._on_seam_changed()
+        return True
+
+    def seam_length_at(self, at):
+        """E-13c3b2：這個接縫的長度（秒）、是不是它自己的。"""
+        at = assemble_mod.seam_key(at)
+        if at in self.seam_lengths:
+            return self.seam_lengths[at], True
+        return round(self.seam_spin.value(), 3), False
+
+    def set_seam_length(self, at, seconds):
+        """
+        E-13c3b2：這個接縫用自己的長度（None＝跟著整支那一格）。這個接縫要有轉場（硬切沒有長度）；
+        還沒個別改過的，種類固定成現在用的那一種。回傳有沒有改。
+        """
+        at = assemble_mod.seam_key(at)
+        if seconds is None:
+            if self.seam_lengths.pop(at, None) is None:
+                return False
+            self._on_seam_changed()
+            return True
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) \
+                or not assemble_mod.MIN_TRANSITION <= seconds <= assemble_mod.MAX_TRANSITION:
+            return False
+        kind, _own = self.seam_kind_at(at)
+        if not kind:
+            return False
+        self.seam_overrides[at] = kind
+        self.seam_lengths[at] = round(float(seconds), 3)
         self._on_seam_changed()
         return True
 
@@ -2940,8 +2978,7 @@ class PlayerPanel(QWidget):
                          **({"splits": list(self.main_splits)} if self.main_splits else {}),
                          **({"order": list(self.segment_order)} if self.segment_order else {})),
             "seam": {"type": self.seam_combo.currentData() or "", "duration": round(self.seam_spin.value(), 3),
-                     **({"seams": [{"at": at, "type": self.seam_overrides[at]} for at in sorted(self.seam_overrides)]}
-                        if self.seam_overrides else {})},
+                     **({"seams": self.seam_items()} if self.seam_overrides else {})},
             "style": clean_style(self._style),
             "bin": list(self.bin_paths),
             **({"markers": [dict(m) for m in self.markers]} if self.markers else {}),
@@ -3070,6 +3107,8 @@ class PlayerPanel(QWidget):
         self.seam_spin.setMaximum(max(self.seam_spin.maximum(), seam["duration"]))
         self.seam_spin.setValue(seam["duration"])
         self.seam_overrides = {assemble_mod.seam_key(s["at"]): s["type"] for s in seam.get("seams") or []}
+        self.seam_lengths = {assemble_mod.seam_key(s["at"]): s["duration"]  # E-13c3b2
+                             for s in seam.get("seams") or [] if "duration" in s}
         self.set_seam_type(seam["type"])
         self._on_seam_changed()  # 種類沒變時下拉不會通知：個別接縫與長度欄照樣要跟上
         self.show_cut_marks(state["cuts"]["source"])

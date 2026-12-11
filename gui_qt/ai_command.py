@@ -194,8 +194,8 @@ class AICommandDialog(QDialog):
         if action == "seams":
             if not p.media_path:
                 raise StepError("還沒開影片")
-            before = (p.seam_combo.currentData() or "", dict(p.seam_overrides))
-            self._set_seams(args["type"], {})
+            before = (p.seam_combo.currentData() or "", dict(p.seam_overrides), dict(p.seam_lengths))
+            self._set_seams(args["type"], {}, {})
             return lambda: self._set_seams(*before)
         if action == "main_volume":
             if not p.media_path:
@@ -233,10 +233,12 @@ class AICommandDialog(QDialog):
         self.player.set_style(style)
         self.player.styleApplied.emit()  # 字幕樣式的小視窗開著就跟著換
 
-    def _set_seams(self, kind, overrides):
+    def _set_seams(self, kind, overrides, lengths):
         p = self.player
         p.seam_overrides.clear()
         p.seam_overrides.update(overrides)
+        p.seam_lengths.clear()  # E-13c3b2：個別接縫的長度跟著清掉／還原
+        p.seam_lengths.update(lengths)
         p.set_seam_type(kind)
         p._on_seam_changed()  # 種類沒變時下拉不會通知
 
