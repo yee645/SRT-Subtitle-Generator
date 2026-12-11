@@ -293,6 +293,8 @@ FEATURE_MAP = (
     ("效果區（E-13c3a 新增：左側圖示列「效果」；轉場清單拖到時間軸兩段之間的接縫＝只改那一個接縫，"
      "或〔套到播放頭這一段〕〔整支都用這個〕；同時間軸右鍵〔這一段怎麼接進來〕與屬性面板接縫那一列）",
      "effects_panel", "left:effects"),
+    ("預覽這個轉場（E-13c3b2b 新增：時間軸右鍵〔預覽這個轉場（第 N 段）〕，用 ffmpeg 只產生那個接縫前後一小段，"
+     "在小視窗播、可重播）", "player_panel.timeline", "timeline"),
     ("每個接縫自己的轉場長度（E-13c3b2 新增：播放頭在有轉場的接縫後，時間軸右鍵〔這個接縫的長度〕；"
      "跟著整支或 0.3～2 秒，專案檔記得）", "player_panel.timeline", "timeline"),
     ("AI 找素材（E-14b1 新增：素材庫搜尋框旁〔AI 找〕；開了 AI 助手才出現，只送那句話，在本機照標籤與名稱排序）",
@@ -707,6 +709,7 @@ class EditorWindow(MainWindow):
             name, theme.tokens(getattr(self, "_theme", "light"))["text.secondary"], size=40))
         p.timeline.durationChanged.connect(lambda _d: self.media_bin._update_buttons())
         self.source_monitor = None  # E-10f：第一次〔看素材〕才建
+        self.seam_preview = None  # E-13c3b2b：第一次〔預覽這個轉場〕才建
         self.media_bin.previewRequested.connect(self.open_source_monitor)
         m.addWidget(self.media_bin, 1)
         m.addWidget(_title("匯入", "sectionTitle"))
@@ -1651,7 +1654,34 @@ class EditorWindow(MainWindow):
             add(label, key, own and kind == key, assemble_mod.TRANSITION_TIPS[key])
         if kind:
             self._add_seam_length_menu(menu, k, at)
+            preview = menu.addAction(f"{self.SEAM_PREVIEW}（第 {k + 1} 段）")
+            preview.setObjectName("seamPreviewAction")
+            preview.setToolTip("用 ffmpeg 只產生這個接縫前後一小段來播（跟輸出時一樣）")
+            preview.triggered.connect(lambda _c=False: self.preview_seam_here())
         return sub
+
+    SEAM_PREVIEW = "預覽這個轉場"
+
+    def preview_seam_here(self):
+        """
+        E-13c3b2b：播放頭那一段進場的接縫，開〔預覽這個轉場〕小視窗產生來播（gui_qt/seam_preview.py）。
+        回傳有沒有開始產生；不能預覽的寫在狀態列。
+        """
+        p = self.player_panel
+        found = p.seam_at(p.player.position() / 1000.0)
+        if found is None:
+            self.statusBar().showMessage("播放頭要停在第二段以後（剪點之後）才有接縫可以預覽", 5000)
+            return False
+        if self.seam_preview is None:
+            from gui_qt.seam_preview import SeamPreviewDialog  # noqa: PLC0415 — 用到才載
+            self.seam_preview = SeamPreviewDialog(p, self)
+        started = self.seam_preview.start(found[0])
+        if not started:
+            self.statusBar().showMessage(self.seam_preview.status.text(), 5000)
+            return False
+        self.seam_preview.show()
+        self.seam_preview.raise_()
+        return True
 
     SEAM_LENGTH_MENU = "這個接縫的長度"
     SEAM_LENGTHS = (0.3, 0.5, 0.8, 1.0, 1.5, 2.0)
@@ -2034,6 +2064,8 @@ class EditorWindow(MainWindow):
                 dlg.tray.notify_hidden()
             return
         super().closeEvent(event)
+        if event.isAccepted() and self.seam_preview is not None:
+            self.seam_preview.close()  # E-13c3b2b：停播、刪暫存檔
         if event.isAccepted() and self._tray_mode:
             from gui_qt import game_clip  # noqa: PLC0415
             game_clip.quit_app()

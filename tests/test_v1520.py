@@ -560,6 +560,9 @@ if old_app_src is not None:
         # 剪輯器 E-13h2b1：專案畫面比例——16:9／9:16／1:1／4:5 畫布大小（短邊跟原片一樣）、主片縮進畫布的位置、
         # 給 assemble 的時間軸加 width／height。零 GUI 依賴、不 import config。test_canvasaspect.py 驗。
         "subtitle/canvasaspect.py",
+        # E-13c3b2b〔預覽這個轉場〕：只剪一個接縫前後那一小段給 assemble.render。零 GUI 依賴、不 import config。
+        # test_seam_preview.py 驗。
+        "subtitle/seampreview.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
