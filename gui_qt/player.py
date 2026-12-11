@@ -3252,6 +3252,22 @@ class PlayerPanel(QWidget):
         self.timeline.select_cue(min(index, len(self.cues) - 1), seek=False)
         self._after_edit()
 
+    def delete_cues(self, first, last):
+        """
+        拿掉第 first～last 句（從 0 數起、含 last；E-14d2 指令列的「第 3 到 5 句刪掉」）。整批一步復原。
+        回傳拿掉幾句；範圍不對回傳 0、什麼都不動。
+        """
+        if not 0 <= first <= last < len(self.cues):
+            return 0
+        removed = self.cues[first:last + 1]
+        self.history.record_block(first, removed)
+        self.cues = self.cues[:first] + self.cues[last + 1:]
+        self.timeline.set_cues(self.cues, keep_selection=True)
+        if self.cues:
+            self.timeline.select_cue(min(first, len(self.cues) - 1), seek=False)
+        self._after_edit()
+        return len(removed)
+
     def split_at_playhead(self):
         """
         在播放頭把字幕切成兩句（剪映、Premiere 的「分割」，剪輯器版面的 Ctrl+B；可以復原）。切的是選取的那句

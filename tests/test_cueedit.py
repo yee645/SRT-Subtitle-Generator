@@ -358,6 +358,28 @@ h.forget("tracks")
 check("forget：拿掉全部素材軌的紀錄、字幕的留著", [e[0] for e in h._done] == ["times", "times"]
       and h.next_kind() == "times")
 
+# E-14d2：一次拿掉好幾句（record_block）整批一步復原、重做；mark 看得出中間有沒有新的修改
+h = cueedit.EditHistory()
+six = [{"start": float(i), "end": i + 0.5, "text": str(i)} for i in range(6)]
+m0 = h.mark()
+h.record_block(2, six[2:5])
+left = six[:2] + six[5:]
+check("record_block：next_kind 是 block", h.next_kind() == "block" and h.mark() != m0)
+back, focus = h.undo(left)
+check("復原：放回拿掉的三句（原位置）", back == six and focus == 2, str(back))
+again, _f = h.redo(back)
+check("重做：再拿掉那三句", again == left, str(again))
+m1 = h.mark()
+check("mark 沒變＝中間沒改", h.mark() == m1 and h.mark()[1] is m1[1])
+h.record_text(0, "0", "零")
+check("mark 變了＝中間改過", h.mark()[0] == m1[0] + 1)
+h.record_block(0, (), ())
+check("什麼都沒拿也沒放：不記", h.mark()[0] == m1[0] + 1)
+swap = cueedit.EditHistory()
+swap.record_block(1, six[1:3], [{"start": 1.0, "end": 2.5, "text": "併"}])
+merged = six[:1] + [{"start": 1.0, "end": 2.5, "text": "併"}] + six[3:]
+check("拿掉兩句放一句：復原回原本", swap.undo(merged)[0] == six)
+
 print()
 if failures:
     print(f"{len(failures)} 項失敗")

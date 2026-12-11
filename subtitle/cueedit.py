@@ -459,6 +459,17 @@ class EditHistory:
         """記一筆：第 index 句（before）分割成 after 的兩句。復原合回一句、重做再切開。"""
         self._push(("split", index, (dict(before),), tuple(dict(c) for c in after)))
 
+    def record_block(self, index, removed, inserted=()):
+        """
+        記一筆（E-14d2）：從第 index 句起拿掉 removed 那幾句、放進 inserted（例如一次刪掉好幾句）。整批一步復原：
+        復原放回 removed、重做再拿掉。
+        """
+        removed = tuple(dict(c) for c in removed)
+        inserted = tuple(dict(c) for c in inserted)
+        if not removed and not inserted:
+            return
+        self._push(("block", index, (len(inserted), removed), (len(removed), inserted)))
+
     def record_cues(self, indices, before, after):
         """記一筆整批的（全部取代）：indices 這幾句從 before 換成 after（都是整句的 dict）。"""
         if not indices:
@@ -503,7 +514,7 @@ class EditHistory:
         return list(value)
 
     def next_kind(self, redo=False):
-        """下一步復原（redo=True：重做）的是哪一種（"times"／"text"／"cue"／"split"／"cues"／"tracks"／"cuts"）；沒有是 None。"""
+        """下一步復原（redo=True：重做）的是哪一種（"times"／"text"／"cue"／"split"／"cues"／"block"／"tracks"／"cuts"）；沒有是 None。"""
         stack = self._undone if redo else self._done
         return stack[-1][0] if stack else None
 
@@ -539,6 +550,13 @@ class EditHistory:
             del self._done[0]
         self._undone.clear()
         self._merge = merge
+
+    def mark(self):
+        """
+        現在的位置（E-14d2）：(做過幾筆, 最上面那一筆)。之後再比一次，一樣＝這中間沒有新的修改、也沒有復原過，
+        可以照筆數退回去。
+        """
+        return len(self._done), (self._done[-1] if self._done else None)
 
     def can_undo(self):
         return bool(self._done)
@@ -592,6 +610,12 @@ def _focus(index):
 
 
 def _apply(cues, kind, index, value):
+    if kind == "block":
+        # value＝(要拿掉幾句, 要放進去的那幾句)：復原拿掉後來放的、放回原本的；重做反過來
+        count, items = value
+        out = [dict(c) for c in cues]
+        out[index:index + count] = [dict(c) for c in items]
+        return out
     if kind == "split":
         # value 是一句（復原：拿掉切開的兩句、放回原本那句）或兩句（重做：拿掉原本那句、放切開的兩句）
         out = [dict(c) for c in cues]
