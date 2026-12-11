@@ -2696,6 +2696,34 @@ class PlayerPanel(QWidget):
         self._set_basket(clipbasket.set_vertical(self.basket, index, on))
         return True
 
+    def add_music_items(self, entries):
+        """
+        E-14b3：一次放好幾段聲音到音樂軌 [(路徑, 開始秒數)]（AI 推薦的配樂與音效），一步就能復原。
+        音樂軌鎖住、沒開影片、輸出中都不加。讀不出來的跳過。回傳 (加了幾段, [跳過的原因])。
+        """
+        if "music" in self.tracks_locked:
+            return 0, ["音樂軌鎖住了：先在時間軸左邊按音樂那一列的鎖頭打開"]
+        total = self.media_duration()
+        if not self.media_path or total <= 0 or self.track_exporter.busy:
+            return 0, ["還沒開影片或正在輸出"]
+        items, skipped = [], []
+        for path, at in entries:
+            name = os.path.basename(path)
+            try:
+                if not os.path.isfile(path):
+                    raise OSError(f"找不到 {name}")
+                if not assemble_mod.probe_media(path)["audio"]:
+                    raise assemble_mod.AssembleError(f"{name} 沒有聲音")
+                items.append(assemble_mod.new_music(os.path.abspath(path), float(at), total,
+                                                    assemble_mod.probe_seconds(path)))
+            except (assemble_mod.AssembleError, OSError) as exc:
+                skipped.append(str(exc))
+        if items:
+            self.history.end_merge()
+            self.tracks["music"] = self.tracks["music"] + items
+            self.refresh_tracks()  # 記一筆 Ctrl+Z（整批一起）
+        return len(items), skipped
+
     def add_ranges_to_basket(self, ranges, where):
         """
         一次加好幾段（E-11e2）：ranges＝[(開始, 結束, 名字), …]，where 是「從標記」這種講法。太短的、已經有的跳過。

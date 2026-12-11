@@ -507,6 +507,12 @@ class MediaBin(QWidget):
                 self.info[path] = {"thumb": "", "seconds": item.get("seconds")}
                 self._probe.start({"path": path, "kind": item["kind"]})
 
+    def sound_items(self):
+        """E-14b3：全域素材庫裡的聲音（每一項多帶 "path"），給 AI 推薦配樂與音效在本機對。"""
+        self._load_library()
+        return [dict(item, path=assetlib.path_of(self.library_root, item))
+                for item in self.library if item.get("kind") == "audio"]
+
     def _store(self):
         """現在這一頁的 (資料夾, 索引)：全域或內建；專案分頁回傳 ("", [])。"""
         if self.scope == "global":

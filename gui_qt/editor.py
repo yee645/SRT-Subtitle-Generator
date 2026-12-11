@@ -111,6 +111,7 @@ MENUS = (
               ("加審片標記", "@add_marker", "M"), ("下一個標記", "@step_marker:1", "Shift+M"),
               ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
               ("入點到出點加進切片籃", "@add_to_basket", "B"), ("AI 找精華片段…", "@open_ai_highlights", ""),
+              ("AI 推薦配樂與音效…", "@open_ai_sound", ""),
               ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
               ("尋找取代", "@_find", "Ctrl+F"), ("AI 校對字幕…", "@open_ai_proof", ""), ("AI 指令…", "@open_ai_command", "Ctrl+K"))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
@@ -2010,6 +2011,17 @@ class EditorWindow(MainWindow):
         dlg = getattr(self, "ai_highlights_dialog", None)
         if dlg is None:
             dlg = self.ai_highlights_dialog = ai_highlights.AIHighlightsDialog(self.player_panel, self)
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        return dlg
+
+    def open_ai_sound(self):
+        """編輯 →〔AI 推薦配樂與音效…〕（E-14b3）。不擋住剪輯器；再開是同一個。回傳對話框。"""
+        from gui_qt import ai_sound  # noqa: PLC0415 — 用到才載入
+        dlg = getattr(self, "ai_sound_dialog", None)
+        if dlg is None:
+            dlg = self.ai_sound_dialog = ai_sound.AISoundDialog(self.player_panel, self.media_bin.sound_items, self)
         dlg.refresh()
         dlg.show()
         dlg.raise_()
