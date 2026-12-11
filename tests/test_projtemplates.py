@@ -200,6 +200,29 @@ check("舊的自己的模板（沒有文字）照樣讀得到", pt.normalize_use
                                                     "seam": {}, "effects": []}])[0]["texts"] == [])
 check("內建每組都有片頭或片尾文字", all(pt.normalize(t)["texts"] for t in pt.BUILTIN))
 
+# ----- E-13h2b3：畫面比例 -----
+shorts = next(t for t in pt.BUILTIN if t["code"] == "shorts")
+check("內建：直式短片 9:16、其他照原片", pt.normalize(shorts)["aspect"] == "9:16"
+      and all(pt.normalize(t)["aspect"] == "source" for t in pt.BUILTIN if t["code"] != "shorts"))
+check("舊的自己的模板（沒記比例）：照原片", pt.normalize_user([{"code": "user:1", "name": "舊", "look": {}, "seam": {},
+                                                    "effects": []}])[0]["aspect"] == "source")
+check("不認得的比例：照原片", pt.normalize(dict(shorts, aspect="21:9"))["aspect"] == "source")
+check("套用：換成模板的比例", pt.apply(shorts, aspect="source")["aspect"] == "9:16"
+      and pt.apply(cinema, aspect="9:16")["aspect"] == "source")
+done = pt.apply(shorts)
+check("比對：比例不一樣不算", pt.matches(shorts, done["style"], done["seam"], done["effects"], aspect="9:16")
+      and not pt.matches(shorts, done["style"], done["seam"], done["effects"], aspect="1:1"))
+check("比對：沒給現在的比例就不比", pt.matches(shorts, done["style"], done["seam"], done["effects"]))
+check("目前是哪一個：照比例分", pt.current([pt.normalize(t) for t in pt.BUILTIN], done["style"], done["seam"],
+                                     done["effects"], aspect="9:16") == "shorts"
+      and pt.current([pt.normalize(t) for t in pt.BUILTIN], done["style"], done["seam"], done["effects"],
+                     aspect="source") == "")
+saved = pt.capture("我的方形", [], done["style"], done["seam"], done["effects"], aspect="1:1")
+check("說明：直式短片多一行畫面比例、照原片的不寫", pt.describe(shorts)[-1] == "畫面比例：9:16 直式"
+      and len(pt.describe(shorts)) == 7 and not any("畫面比例" in x for x in pt.describe(cinema)))
+check("存成自己的：記下比例", saved["template"]["aspect"] == "1:1"
+      and pt.capture("沒給", [], done["style"])["template"]["aspect"] == "source")
+
 print()
 if failures:
     print(f"失敗 {len(failures)} 項：{', '.join(failures)}")

@@ -16,7 +16,10 @@
 E-13h2a 加第五件：**文字**——片頭／片尾放哪幾個文字模板（E-13f2，例如教學＝片頭「章節標題」、
 直式短片＝片尾「片尾感謝」）。模板放的那幾段帶 `TEXT_MARK`（"<片頭或片尾>:<文字模板代號>"）；
 換模板時拿掉上一個模板放的、**字沒改過的**那幾段，字改過的當成使用者自己的內容照留（拿掉記號），
-使用者自己加的文字一律不動。還沒開影片（沒有片長）不放文字。畫面比例（9:16 外框）另外排（E-13h2b）。
+使用者自己加的文字一律不動。還沒開影片（沒有片長）不放文字。
+
+E-13h2b3 加第六件：**畫面比例**（`canvasaspect` 的代號）。直式短片＝9:16，其他內建的照原片；舊的自己的模板
+沒記比例＝照原片。比對時沒給現在的比例（aspect=None）就不比這一項。
 
 自己的模板存在設定檔 `qt_project_templates`（清單，存讀由介面做）；這裡只管格式檢查與整理，
 壞掉的那一筆略過、不讓整份設定打不開。
@@ -29,7 +32,7 @@ from __future__ import annotations
 import copy
 from typing import Mapping
 
-from subtitle import assemble, cueanim, exporter, styletemplates, subbox, texttemplates, texttrack, vfx
+from subtitle import assemble, canvasaspect, cueanim, exporter, styletemplates, subbox, texttemplates, texttrack, vfx
 
 CONFIG_KEY = "qt_project_templates"
 MAX_USER = 30          # 自己的模板最多幾個
@@ -58,10 +61,10 @@ def _look(code, box=None, anim=None):
 
 
 BUILTIN = (
-    {"code": "shorts", "name": "直式短片", "tip": "大字粗邊放高一點、字幕彈出、硬切、畫面高對比一點：抖音、Reels、Shorts",
+    {"code": "shorts", "name": "直式短片", "tip": "9:16 直式畫布、大字粗邊放高一點、字幕彈出、硬切、畫面高對比一點：抖音、Reels、Shorts",
      "look": _look("vertical", anim=("pop", "fade", 0.2)),
      "seam": {"type": "", "duration": 0.5}, "effects": [{"kind": "punch", "amount": 30}],
-     "texts": [{"where": "end", "template": "thanks"}]},
+     "texts": [{"where": "end", "template": "thanks"}], "aspect": "9:16"},
     {"code": "talk", "name": "口播", "tip": "白字重點色、半透明底條、字幕淡入淡出、硬切：講解、開箱、知識型影片",
      "look": _look("talk", box={"color": "#000000", "opacity": 55, "padding": 12}, anim=("fade", "fade", 0.2)),
      "seam": {"type": "", "duration": 0.5}, "effects": [],
@@ -181,7 +184,8 @@ def normalize(template) -> dict:
         raise TemplateError(f"「{name}」的畫面特效不對：{exc}") from None
     tip = template.get("tip") if isinstance(template.get("tip"), str) else ""
     return {"code": code, "name": name, "tip": tip, "look": look_of(look),
-            "seam": _seam(template.get("seam") or {}), "effects": effects, "texts": _texts(template.get("texts"))}
+            "seam": _seam(template.get("seam") or {}), "effects": effects, "texts": _texts(template.get("texts")),
+            "aspect": canvasaspect.normalize(template.get("aspect"))}
 
 
 def normalize_user(items) -> list:
@@ -208,7 +212,7 @@ def all_templates(user_items=None) -> list:
 
 # ----- 套用、比對 -------------------------------------------------------------------
 
-def apply(template, style=None, seam=None, effects=None, texts=None, total=None) -> dict:
+def apply(template, style=None, seam=None, effects=None, texts=None, total=None, aspect=None) -> dict:
     """
     把模板套上去。回傳 {"style", "seam", "effects"}：
     - style：使用者自己的內容（字型、重點字詞、水平位置）與不認得的欄位照留；外觀、底條、動畫換成模板的
@@ -217,6 +221,7 @@ def apply(template, style=None, seam=None, effects=None, texts=None, total=None)
     - effects：整份換成模板的。
     - texts（E-13h2a）：有片長（total）才換——上一個模板放的、字沒改過的拿掉；字改過的留著（拿掉記號，
       從此是使用者自己的）；使用者自己加的不動；再放這個模板的片頭／片尾文字。沒片長：texts 原樣。
+    - aspect（E-13h2b3）：換成模板的畫面比例。
     """
     t = normalize(template)
     current = exporter.clean_style(dict(style or {}))
@@ -236,10 +241,10 @@ def apply(template, style=None, seam=None, effects=None, texts=None, total=None)
             kept.append(item)
         new_texts = kept + [text_item(e, total) for e in t["texts"]]
     return {"style": exporter.clean_style(merged), "seam": new_seam, "effects": list(t["effects"]),
-            "texts": new_texts, "total": total}
+            "texts": new_texts, "total": total, "aspect": t["aspect"]}
 
 
-def matches(template, style=None, seam=None, effects=None, texts=None, total=None) -> bool:
+def matches(template, style=None, seam=None, effects=None, texts=None, total=None, aspect=None) -> bool:
     """現在的樣子是不是正好是這個模板（微調過任何一項就不算；有片長時模板放的文字也要對得上）。"""
     t = normalize(template)
     try:
@@ -249,17 +254,19 @@ def matches(template, style=None, seam=None, effects=None, texts=None, total=Non
         return False
     if total and float(total) > 0 and _marks(texts) != sorted(mark_of(e) for e in t["texts"]):
         return False
+    if aspect is not None and canvasaspect.normalize(aspect) != t["aspect"]:  # E-13h2b3
+        return False
     return look_of(style) == t["look"] and now_seam == t["seam"] and now_effects == t["effects"]
 
 
-def current(templates, style=None, seam=None, effects=None, texts=None, total=None) -> str:
+def current(templates, style=None, seam=None, effects=None, texts=None, total=None, aspect=None) -> str:
     """現在正好是哪一個模板的代號；都不是回傳 ""。"""
-    return next((t["code"] for t in templates if matches(t, style, seam, effects, texts, total)), "")
+    return next((t["code"] for t in templates if matches(t, style, seam, effects, texts, total, aspect)), "")
 
 
 # ----- 自己的模板 -------------------------------------------------------------------
 
-def capture(name, user_items=None, style=None, seam=None, effects=None, texts=None, total=None) -> dict:
+def capture(name, user_items=None, style=None, seam=None, effects=None, texts=None, total=None, aspect=None) -> dict:
     """
     把目前的樣子存成自己的模板。name 跟已有的（自己的）同名就覆蓋那一個（沿用代號）；
     回傳新的整份清單（設定檔要存的）與這一個：{"items", "template"}。超過 MAX_USER 個拋 TemplateError。
@@ -279,7 +286,8 @@ def capture(name, user_items=None, style=None, seam=None, effects=None, texts=No
                                           if f"{USER_PREFIX}{n}" not in used)
     seam = _seam({k: v for k, v in (seam or {}).items() if k != "seams"} if isinstance(seam, Mapping) else {})
     template = normalize({"code": code, "name": name, "tip": "", "look": look_of(style),
-                          "seam": seam, "effects": effects or [], "texts": _captured_texts(texts)})
+                          "seam": seam, "effects": effects or [], "texts": _captured_texts(texts),
+                          "aspect": canvasaspect.normalize(aspect)})
     if same:
         items = [template if t["code"] == code else t for t in items]
     else:
@@ -324,4 +332,6 @@ def describe(template) -> list:
     lines.append(f"畫面特效：{vfx.describe(t['effects']) or '沒有'}")
     names = [f"{WHERE_NAMES[e['where']]}「{texttemplates.find(e['template'])['name']}」" for e in t["texts"]]
     lines.append(f"文字：{'、'.join(names) if names else '沒有'}")
+    if t["aspect"] != canvasaspect.DEFAULT:  # E-13h2b3：照原片不寫（不換比例的模板說明照舊）
+        lines.append(f"畫面比例：{canvasaspect.label(t['aspect'])}")
     return lines
