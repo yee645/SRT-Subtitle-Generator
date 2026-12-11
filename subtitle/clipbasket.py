@@ -263,3 +263,46 @@ def clip_cues(cues, item):
 def shift(items, at, length, shift_time):
     """插入（E-10f2）之後：每一段的頭尾照 shift_time 推（跨過插入點的那段會變長，把插進來的包進去）。"""
     return [dict(x, start=shift_time(x["start"], at, length), end=shift_time(x["end"], at, length)) for x in items]
+
+
+# ---- E-16d1：切片籃套用片段內的剪點（第二次群體試用評估：贅字、停頓剪掉了，切片一輸出又回來） ----
+
+def clip_keep(item, keep_all):
+    """
+    這一段裡要留的片段：整支的保留片段（`cutmarks.kept_segments` 的結果，照時間排）跟這一段的
+    [start, end] 取交集；太短（不到 MIN_CLIP）的不要。keep_all 是 None＝沒有剪點，整段都留。
+    """
+    start, end = float(item["start"]), float(item["end"])
+    if keep_all is None:
+        return [(round(start, 3), round(end, 3))]
+    out = []
+    for a, b in sorted((float(a), float(b)) for a, b in keep_all):
+        a, b = max(a, start), min(b, end)
+        if b - a >= MIN_CLIP - 1e-9:
+            out.append((round(a, 3), round(b, 3)))
+    return out
+
+
+def inner_cuts(item, keep_all):
+    """這一段裡面剪掉幾處（頭尾剛好落在剪掉的地方不算：那只是這一段實際從哪裡開始）。"""
+    return max(len(clip_keep(item, keep_all)) - 1, 0)
+
+
+def cut_clip(timeline, cues, item, keep_all):
+    """
+    一段照時間軸輸出：timeline 是整支的多軌時間軸（主軌是整支原檔，可以帶疊加、音樂、文字；
+    `assemble` 的格式），cues 是整支的字幕。回傳 {"timeline": 剪好的時間軸（從這一段的開頭算 0）,
+    "cues": 對齊好的字幕, "dropped": 整句被剪掉幾句, "cut_count": 段內剪掉幾處}。
+    素材照 `assemble.apply_cuts` 的規則跟著剪（段外的拿掉、音樂從進點起播）。整段都剪光時丟 BasketError。
+    """
+    from . import assemble
+    keep = assemble.usable_keep(clip_keep(item, keep_all))
+    if not keep:
+        raise BasketError(f"「{item.get('name') or '這一段'}」整段都在剪掉的地方：沒有東西可以輸出")
+    out = assemble.apply_cuts(timeline, keep)
+    assemble.normalize(out)
+    start, end = float(item["start"]), float(item["end"])
+    inside = [c for c in cues or () if str(c.get("text", "")).strip()
+              and min(float(c["end"]), end) - max(float(c["start"]), start) > 0]  # 段外的不算「被剪掉」
+    new_cues, dropped = assemble.cut_cues(inside, keep)
+    return {"timeline": out, "cues": new_cues, "dropped": dropped, "cut_count": len(keep) - 1}
