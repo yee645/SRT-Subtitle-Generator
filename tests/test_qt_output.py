@@ -99,8 +99,8 @@ else:
     check("勾選照目前的設定：只勾 SRT、沒勾燒錄", [n for n, cb in out.format_boxes.items() if cb.isChecked()] == ["srt"]
           and list(out.format_boxes) == ["srt", "vtt", "ass", "txt"] and not out.burn_box.isChecked())
     labels = " ".join(w.text() for w in out.findChildren(type(out.status_label)))
-    check("頁面寫明：燒在原始影片上（剪點、素材軌不算）、不問存哪裡不覆蓋、單獨匯出會問、配樂與發佈資料在哪一頁",
-          all(w in labels for w in ("原始影片", "剪點、素材軌、轉場、畫面調整不會算進去", "同名就加編號、不覆蓋",
+    check("頁面寫明：有剪輯照時間軸（E-16a2）、沒剪輯照原片、不問存哪裡不覆蓋、單獨匯出會問、配樂與發佈資料在哪一頁",
+          all(w in labels for w in ("照時間軸輸出剪好的影片，字幕照剪後的時間", "沒有剪輯就照原片", "同名就加編號、不覆蓋",
                                     "會另外問你要存到哪裡", "〔配樂設定…〕", "章節與發佈包、封面候選在①審片助手"))
           and "還在一般版" not in labels, labels)
     check("狀態列：一般版的功能都搬過來了、指向導覽（第三十五階段換掉逐頁列舉）",
