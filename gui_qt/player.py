@@ -92,6 +92,7 @@ from PySide6.QtWidgets import (
 
 from gui_qt import timeline as timeline_mod
 from gui_qt import picture_preview
+from gui_qt import theme as theme_mod
 from gui_qt.overlay_preview import OverlayPreview
 from gui_qt.picture_panel import PictureDialog
 from gui_qt.vertical_frame import VerticalFrameItem
@@ -100,7 +101,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
-from subtitle import effectdrop, subbox, texttrack, vfx
+from subtitle import canvasaspect, effectdrop, subbox, texttrack, vfx
 from subtitle import keyframes as keyframes_mod
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
@@ -416,6 +417,8 @@ class PlayerPanel(QWidget):
         self.main_adjust = {}
         self.main_effects = []  # E-13e1：主片的畫面特效（subtitle/vfx.py 的清單）
         self.main_keys = {}  # E-13g4b2：主片的關鍵影格（縮放；時間是原檔的第幾秒）
+        self.aspect = canvasaspect.DEFAULT  # E-13h2b2：專案畫面比例（照原片／16:9／9:16／1:1／4:5）
+        self._canvas_edge = theme_mod.tokens("dark")["border"]  # 畫布的虛線邊（黑邊外面也是黑的，要看得出畫布多大）
         self._video_base = None  # 影片那一項沒縮放時的變換（_layout 算好，縮放照它疊上去）
         self.picture_effect = None
         self.picture_dialog = None
@@ -454,6 +457,15 @@ class PlayerPanel(QWidget):
                                "（以畫面中心放大）；打了之後改上面的縮放＝改這一刻的"),),
             "拿掉主片所有的縮放關鍵影格（回到原本的大小）")
         self.main_keys_box.setObjectName("mainKeys")
+        # E-13h2b2：專案畫面比例（剪映、Premiere 開專案先選的那個）：主片縮進畫布、補黑邊，預覽與輸出一樣
+        self.aspect_combo = QComboBox()
+        self.aspect_combo.setObjectName("aspectCombo")
+        for key, name, _ratio in canvasaspect.ASPECTS:
+            self.aspect_combo.addItem(name, key)
+        self.aspect_combo.setToolTip(ASPECT_TIP)
+        self.aspect_combo.setEnabled(False)
+        self.aspect_combo.currentIndexChanged.connect(
+            lambda _i: self.set_aspect(self.aspect_combo.currentData()))
         self.main_keys_box.setEnabled(False)
         for w in (self.zoom_out_btn, self.zoom_in_btn, self.fit_btn):
             w.setToolTip("時間軸縮放（也可以按住 Ctrl 轉滾輪）")
@@ -895,6 +907,7 @@ class PlayerPanel(QWidget):
         self.main_adjust = {}
         self.main_effects = []  # 畫面特效也是（E-13e1）
         self.set_main_keys({}, force=True)  # 縮放的關鍵影格也是（E-13g4b2）
+        self.set_aspect(canvasaspect.DEFAULT, force=True)  # 畫面比例是專案的（E-13h2b2）
         self.set_main_volume(1.0, force=True)  # 音量也是（E-12g）
         self.set_main_muted(False, force=True)  # 靜音也是（E-12l）
         if self.picture_dialog is not None:  # 疊加素材都清掉了：小視窗回到調主片
@@ -1290,7 +1303,8 @@ class PlayerPanel(QWidget):
         drag = getattr(self, "_overlay_drag", None)
         if drag is not None and 0 <= drag[0] < len(overlays):  # 拖到一半（E-11k2）：先照拖到的位置畫
             overlays = [dict(o, rect=drag[1]) if i == drag[0] else o for i, o in enumerate(overlays)]
-        self.overlay_preview.show(overlays, seconds, self.media_duration(), self._video_rect(),
+        canvas = self.canvas_size() or canvas  # E-13h2b2：換了畫面比例，疊加素材照新畫布算
+        self.overlay_preview.show(overlays, seconds, self.media_duration(), self._frame_rect(),
                                   canvas,
                                   enabled=self.preview_box.isChecked())
         self.refresh_texts(seconds)
@@ -1466,7 +1480,7 @@ class PlayerPanel(QWidget):
         if seconds is None:
             seconds = self.player.position() / 1000.0
         total = self.media_duration()
-        rect = self._video_rect()
+        rect = self._frame_rect()  # E-13h2b2：文字照輸出的畫面擺
         shown = []
         for index, item in enumerate(self.tracks["texts"]):
             start, end = texttrack.span(item, total)
@@ -1728,6 +1742,7 @@ class PlayerPanel(QWidget):
             return
         ready = bool(self.media_path) and not self.exporter.busy and not self.track_exporter.busy
         self.main_zoom_spin.setEnabled(ready)
+        self.aspect_combo.setEnabled(ready)
         self.main_keys_box.setEnabled(ready)
         value = int(round(self.main_zoom_now(seconds) * 100))
         if self.main_zoom_spin.value() != value:
@@ -1816,7 +1831,7 @@ class PlayerPanel(QWidget):
                 and "overlays" not in self.tracks_off and "overlays" not in self.tracks_locked
                 and any(i == index for i, _src in assemble_mod.overlays_at(self.tracks["overlays"], seconds,
                                                                              self.media_duration())))
-        self.overlay_handles.set_geometry(self._video_rect())
+        self.overlay_handles.set_geometry(self._frame_rect())
         self.overlay_handles.set_rect(assemble_mod.overlay_rect_at(self.tracks["overlays"][index], seconds,
                                                                    self.media_duration()) if show else None)
 
@@ -2181,7 +2196,8 @@ class PlayerPanel(QWidget):
 
     def main_changed(self):
         """主片調過畫面或音量（E-12g）：這樣輸出要走多軌（濾鏡、volume），不能直接複製。"""
-        return bool(self.main_adjust or self.main_effects or self.main_keys) or self.effective_main_volume() != 1.0
+        return (bool(self.main_adjust or self.main_effects or self.main_keys) or self.effective_main_volume() != 1.0
+                or self.aspect != canvasaspect.DEFAULT)  # E-13h2b2：換了畫面比例也要重新合成
 
     def effective_main_volume(self):
         """輸出與預覽實際用的主片音量（E-12l）：靜音時是 0，不然是主片音量。"""
@@ -2245,7 +2261,8 @@ class PlayerPanel(QWidget):
         return assemble_mod.without_tracks({"main": [self._main_clip()],
                                             "overlays": [dict(x) for x in self.tracks["overlays"]],
                                             "music": [dict(x) for x in self.tracks["music"]],
-                                            "texts": [dict(x) for x in self.tracks["texts"]]},
+                                            "texts": [dict(x) for x in self.tracks["texts"]],
+                                            **({"aspect": self.aspect} if self.aspect != canvasaspect.DEFAULT else {})},
                                            self.tracks_off)  # E-12h：關掉的軌不輸出
 
     def toggle_track(self, kind):
@@ -2884,6 +2901,7 @@ class PlayerPanel(QWidget):
             "cues": [dict(c) for c in self.cues],
             "tracks": {kind: copy.deepcopy(self.tracks[kind]) for kind in assemble_mod.TRACK_KINDS},
             **({"texts": copy.deepcopy(self.tracks["texts"])} if self.tracks["texts"] else {}),  # E-13f1b
+            **({"aspect": self.aspect} if self.aspect != canvasaspect.DEFAULT else {}),  # E-13h2b2
             **({"tracks_off": sorted(self.tracks_off)} if self.tracks_off else {}),
             **({"tracks_locked": sorted(self.tracks_locked)} if self.tracks_locked else {}),
             "cuts": dict({"source": self.cut_combo.currentData() or "",
@@ -3005,6 +3023,7 @@ class PlayerPanel(QWidget):
         self.set_main_adjust(state["adjust"])
         self.set_main_effects(state.get("effects") or [])
         self.set_main_keys(state.get("keys") or {}, force=True)
+        self.set_aspect(state.get("aspect") or canvasaspect.DEFAULT, force=True)  # E-13h2b2
         self.set_main_volume(state.get("volume", 1.0), force=True)
         self.set_main_muted(state.get("muted", False), force=True)
         self.set_tracks_off(state.get("tracks_off") or [])
@@ -3759,11 +3778,64 @@ class PlayerPanel(QWidget):
         """逐字動態字幕此刻的片段 [(片段, 是否亮起)]；一般整句時是 None。給測試用。"""
         return self.subtitle_item.segments() if self.subtitle_item.isVisible() else None
 
+    def canvas_size(self):
+        """
+        E-13h2b2：預覽的畫布大小 (寬, 高)（照畫面比例，跟輸出同一套：短邊照主片調整完的大小）；照原片、
+        還沒有畫面回傳 None。預覽用的可能是代理檔，大小只拿來算比例。
+        """
+        native = self.video_item.nativeSize()
+        if native.isEmpty() or self.aspect == canvasaspect.DEFAULT:
+            return None
+        disp = picture_preview.display_size(self.main_adjust, native)
+        return canvasaspect.canvas_size(disp.width(), disp.height(), self.aspect)
+
+    def _frame_rect(self):
+        """輸出的畫面在場景裡占的矩形（E-13h2b2）：字幕、文字、疊加素材都照它擺。照原片＝影片的矩形。"""
+        size = self.canvas_size()
+        if size is None:
+            return self._video_rect()
+        return picture_preview.fitted_rect(QSizeF(self.view.viewport().size()), QSizeF(*size))
+
     def _video_rect(self):
-        """影片在場景裡實際占的矩形（保持比例、置中；轉 90 度時照轉完的比例）。"""
+        """影片在場景裡實際占的矩形（保持比例、置中；轉 90 度時照轉完的比例；換了畫面比例就縮進畫布）。"""
         view = QSizeF(self.view.viewport().size())
         native = self.video_item.nativeSize()
-        return picture_preview.fitted_rect(view, picture_preview.display_size(self.main_adjust, native))
+        disp = picture_preview.display_size(self.main_adjust, native)
+        size = self.canvas_size()
+        if size is None:
+            return picture_preview.fitted_rect(view, disp)
+        frame = picture_preview.fitted_rect(view, QSizeF(*size))
+        x, y, w, h = canvasaspect.video_rect(disp.width(), disp.height(), *size)
+        return QRectF(frame.x() + x * frame.width(), frame.y() + y * frame.height(),
+                      w * frame.width(), h * frame.height())
+
+    def set_canvas_theme(self, name):
+        """E-13h2b2：畫布虛線邊照主題的邊框色。"""
+        self._canvas_edge = theme_mod.tokens(name)["border"]
+        self._layout()
+
+    def set_aspect(self, key, force=False):
+        """
+        E-13h2b2：換專案畫面比例（canvasaspect 的代號）。預覽立刻把主片縮進新畫布、補黑邊，字幕、文字、疊加素材
+        照新畫布擺；輸出一樣。不記復原（跟主片縮放一樣），專案標成有變更。沒開影片、輸出中不改（force：換片子、
+        開專案時重設）。回傳之後的代號。
+        """
+        key = canvasaspect.normalize(key)
+        if not force and (not self.media_path or self.exporter.busy or self.track_exporter.busy):
+            key = self.aspect
+        changed = key != self.aspect
+        self.aspect = key
+        at = self.aspect_combo.findData(key)
+        if self.aspect_combo.currentIndex() != at:
+            self.aspect_combo.blockSignals(True)
+            self.aspect_combo.setCurrentIndex(at)
+            self.aspect_combo.blockSignals(False)
+        if changed:
+            self._layout()
+            self._update_track_buttons()
+            self._update_export_button()
+            self._refresh_info()
+        return self.aspect
 
     def _layout(self):
         view = QSizeF(self.view.viewport().size())
@@ -3777,8 +3849,12 @@ class PlayerPanel(QWidget):
             self.video_item.setTransform(QTransform())
             self._video_base = None
         else:
-            # 裁、轉、翻：整張畫面放大到裁切範圍剛好填滿 rect，外面那一層框只露出 rect
-            self.video_clip.setRect(rect)
+            # 裁、轉、翻：整張畫面放大到裁切範圍剛好填滿 rect，外面那一層框只露出 rect（換了畫面比例：露出整個
+            # 畫布、補黑邊，主片縮放可以放大到填滿，同輸出的 pad 之後再放大）
+            self.video_clip.setRect(self._frame_rect())
+            canvas_on = self.aspect != canvasaspect.DEFAULT
+            self.video_clip.setBrush(QBrush(QColor(0, 0, 0)) if canvas_on else QBrush(Qt.NoBrush))  # 同輸出的黑邊
+            self.video_clip.setPen(QPen(QColor(self._canvas_edge), 1, Qt.DashLine) if canvas_on else QPen(Qt.NoPen))
             size, transform = picture_preview.item_geometry(self.main_adjust, native, rect)
             self.video_item.setSize(size)
             self._video_base = (transform, rect.center())
@@ -4043,7 +4119,7 @@ class PlayerPanel(QWidget):
         return "、".join(parts)
 
     def _place_subtitle(self):
-        place_subtitle(self.subtitle_item, self._video_rect(), self._style)
+        place_subtitle(self.subtitle_item, self._frame_rect(), self._style)
 
 
 class ProxyMaker(QObject):
@@ -4272,6 +4348,8 @@ SPEC_TIPS = {  # E-11f：輸出規格四個選單的提示
     "audio": "聲音的位元率（AAC）：192k 照以前；256k 音樂多的片子比較好，128k 檔案小",
 }
 SEAM_SECONDS = 0.5  # 接縫轉場的預設長度（秒）
+ASPECT_TIP = ("專案畫面比例：橫的片子要剪成直式短片就選 9:16。主片照比例縮進畫布、上下（或左右）補黑邊，"
+              "要填滿就用下面的縮放放大；字幕、文字、疊加素材照新畫布擺。預覽與輸出一樣。")
 MAIN_ZOOM_TIP = ("主片放大幾倍（以畫面中心；100%＝原本）：改的是播放頭這一刻的，這一刻沒有關鍵影格就打一個。"
                  "在不同時間各打一個，畫面就會慢慢推近或拉遠（E-13g4b）")
 def seam_label(plan, seams):

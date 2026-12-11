@@ -246,6 +246,7 @@ FEATURE_MAP = (
     ("素材屬性：不透明度（E-12b 新增，四頁籤也有）", "player_panel.opacity_spin", "inspector"),
     ("素材屬性：關鍵影格（E-13g2 新增：疊加的位置、不透明度在時間上變化，E-13g4a 加大小；◆ 打、◀ ▶ 跳、緩入緩出）", "player_panel.overlay_keys_box", "inspector"),
     ("素材屬性：音量關鍵影格（E-13g3 新增：音樂的音量在時間上變化，講話前壓低、片尾拉高）", "player_panel.music_keys_box", "inspector"),
+    ("專案畫面比例（E-13h2b 新增：16:9／9:16／1:1／4:5，主片縮進畫布補黑邊，預覽與輸出一樣）", "player_panel.aspect_combo", "inspector"),
     ("主片縮放（E-13g4b 新增：整支主片慢慢推近、拉遠；◆ 縮放打關鍵影格）", "player_panel.main_keys_box", "inspector"),
     ("素材屬性：淡入淡出（E-12c 新增，四頁籤也有）", "player_panel.fade_in_spin", "inspector"),
     ("素材屬性：音樂的淡入淡出（E-12f 新增，四頁籤也有）", "player_panel.music_fade_in_spin", "inspector"),
@@ -999,6 +1000,9 @@ class EditorWindow(MainWindow):
         self.main_effects.setObjectName("mainEffects")
         self._main_effects_mirror = _EnabledMirror(p.picture_btn, self.main_effects)
         col.addWidget(self.main_effects)
+        # E-13h2b2：專案畫面比例（9:16 直式等；主片縮進畫布補黑邊，下面的縮放可以放大填滿）
+        col.addWidget(_title("畫面比例", "sectionTitle"))
+        col.addWidget(p.aspect_combo)
         # E-13g4b2：主片縮放（關鍵影格）：框改這一刻的倍數，〔◆ 縮放〕打或拿掉
         col.addWidget(_title("縮放", "sectionTitle"))
         col.addWidget(p.main_zoom_spin)
@@ -2973,6 +2977,7 @@ class EditorWindow(MainWindow):
             self.cut_strip.set_theme(self._theme)
         if hasattr(self, "player_panel"):
             self.player_panel.vertical_frame.set_theme(self._theme)
+            self.player_panel.set_canvas_theme(self._theme)  # E-13h2b2：畫布虛線邊
             self.player_panel.overlay_handles.set_theme(self._theme)
         if hasattr(self, "ripple_view"):
             self.ripple_view.set_theme(self._theme)

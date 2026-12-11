@@ -5,7 +5,7 @@
 1. 代號：不認得的、沒給的都是照原片；名字。
 2. 畫布大小：短邊跟原片一樣、取偶數；橫的片子換 9:16／1:1／4:5，直的片子換 16:9；照原片、量不到尺寸回傳 None。
 3. 主片在畫布裡的位置：縮進去、置中、不裁切（上下或左右補黑邊）。
-4. 時間軸加 width／height（照原片不動）。
+4. 時間軸加 width／height（照原片不動）；assemble 收 aspect（不認得拋錯、剪完照帶）。
 5. 專案存讀：照原片不寫、其他的存得回來；不認得的拋錯。
 6. 真的輸出（有 ffmpeg 時）：320×180 換 9:16 → 180×320，中間是畫面、上下是黑邊；白方塊在預覽算的位置。
 """
@@ -75,6 +75,12 @@ check("照原片不動", ca.with_canvas(tl, 1920, 1080, "source") is tl)
 check("assemble 收這個畫布", assemble.canvas_size(assemble.normalize(ca.with_canvas(tl, 1920, 1080, "9:16")))[:2]
       == (1080, 1920))
 
+check("assemble 留著 aspect、照原片不留", assemble.normalize(dict(tl, aspect="9:16"))["aspect"] == "9:16"
+      and "aspect" not in assemble.normalize(dict(tl, aspect="source")) and "aspect" not in assemble.normalize(tl))
+check("assemble 不認得的 aspect 拋錯", isinstance(error_of(assemble.normalize, dict(tl, aspect="21:9")), assemble.AssembleError))
+check("剪完照樣帶 aspect", assemble.apply_cuts(assemble.normalize(dict(tl, aspect="4:5")), [(0.0, 1.0), (2.0, 3.0)])
+      .get("aspect") == "4:5")
+
 # ----- 5 -----
 state = project.new_state()
 check("沒寫：照原片", "aspect" not in project.normalize_state(state))
@@ -105,6 +111,10 @@ else:
     out = os.path.join(tmp, "out.mp4")
     result = assemble.render(ca.with_canvas({"main": [{"path": src, "out": 1.0}]}, 320, 180, "9:16"), out)
     check("真的輸出：180×320", (result["width"], result["height"]) == (180, 320), str(result))
+    out2 = os.path.join(tmp, "out2.mp4")
+    result2 = assemble.render({"main": [{"path": src, "out": 1.0}], "aspect": "1:1"}, out2)
+    check("時間軸帶 aspect：assemble 自己照第一段算畫布（180×180）", (result2["width"], result2["height"]) == (180, 180),
+          str(result2))
     raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "0.5", "-i", out, "-frames:v", "1", "-f", "rawvideo",
                           "-pix_fmt", "gray", "pipe:1"], capture_output=True, check=True).stdout
     W, H = 180, 320
