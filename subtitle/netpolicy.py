@@ -14,7 +14,10 @@ Joyce：公司內部影片不能上雲，現在翻譯只能送 OpenAI、查新�
 只放資料與純判斷（零 GUI 依賴、不 import config）；勾選在 `gui_qt/editor.py` 的檔案選單，各視窗自己呼叫。
 """
 
+from subtitle import itpolicy
+
 CONFIG_KEY = "qt_privacy"
+_POLICY = {}  # E-16g：IT 放在程式旁邊的 policy.json（啟動時由 app 讀進來；整理過的，見 itpolicy）
 DEFAULT = {"local_only": False, "update_check": True}
 
 # (代號, 名稱, 會送什麼出去)
@@ -48,9 +51,38 @@ def normalize(section):
     return out
 
 
+_PROBLEM = ""
+
+
+def set_policy(policy, problem=""):
+    """E-16g：套用 IT 的政策（itpolicy.load 的結果；空的＝沒有政策，跟以前一樣）。problem：政策檔哪裡寫錯。"""
+    global _POLICY, _PROBLEM
+    _POLICY = dict(policy or {})
+    _PROBLEM = str(problem or "")
+
+
+def policy():
+    return dict(_POLICY)
+
+
+def policy_note():
+    """狀態列那一句：管理員鎖了什麼（＋政策檔哪裡寫錯）；沒有政策是空字串。"""
+    note = itpolicy.describe(_POLICY)
+    return note + (f"。政策檔：{_PROBLEM}" if note and _PROBLEM else "")
+
+
+def locked(key):
+    """這個開關（local_only／update_check）是不是管理員鎖住的（介面要灰掉、寫「由管理員設定」）。"""
+    return key in _POLICY and key in DEFAULT
+
+
 def settings_of(config):
-    """從整份設定讀出 qt_privacy（整理過）。"""
-    return normalize((config or {}).get(CONFIG_KEY) if isinstance(config, dict) else None)
+    """從整份設定讀出 qt_privacy（整理過）；管理員鎖住的開關照政策（E-16g）。"""
+    out = normalize((config or {}).get(CONFIG_KEY) if isinstance(config, dict) else None)
+    for key in DEFAULT:
+        if key in _POLICY:
+            out[key] = bool(_POLICY[key])
+    return out
 
 
 def local_only(config):
@@ -63,11 +95,15 @@ def blocked_reason(feature, config):
     label = _LABEL.get(feature)
     if label is None:
         return "這個功能不在已知的連外清單裡，先停用（寧可不送）。"
+    if feature in (_POLICY.get("block") or ()):
+        return f"{itpolicy.LOCKED_NOTE}：「{label}」停用了（程式旁的 {itpolicy.FILE_NAME}）。"
     if s["local_only"]:
+        if locked("local_only"):
+            return f"{itpolicy.LOCKED_NOTE}只限本機：{label}會連到網路，已停用（程式旁的 {itpolicy.FILE_NAME}）。"
         return (f"「只限本機」開著：{label}會連到網路，已停用。"
                 f"要用的話到「檔案 → {MENU_TITLE}」把「{LOCAL_ONLY_LABEL}」取消勾選。")
     if feature == "update" and not s["update_check"]:
-        return f"「{UPDATE_LABEL}」已關掉。"
+        return f"「{UPDATE_LABEL}」已關掉" + (f"（{itpolicy.LOCKED_NOTE}）。" if locked("update_check") else "。")
     return ""
 
 
@@ -75,5 +111,5 @@ def status_text(config):
     """狀態列與選單用的一句話：現在的連外狀態。"""
     s = settings_of(config)
     if s["local_only"]:
-        return "只限本機：會連網路的功能都停用了。"
+        return "只限本機：會連網路的功能都停用了。" + (f"（{itpolicy.LOCKED_NOTE}）" if locked("local_only") else "")
     return "可以連網路（查新版" + ("開" if s["update_check"] else "關") + "）。"

@@ -202,6 +202,10 @@ def blocked_reason(feature, config):
     conn = connection(section)
     if netpolicy.local_only(config) and not conn["local"]:
         return "「只限本機」開著：只能用本機模型（檔案 → 隱私與連線）"
+    block = netpolicy.policy().get("ai_block") or ()  # E-16g：管理員停用的 AI 服務
+    if ("cloud" in block and not conn["local"]) or conn["provider"] in block:
+        name = PROVIDER.get(conn["provider"], {}).get("name", conn["provider"])
+        return f"由管理員設定：不能用「{name}」（程式旁的 policy.json）；本機模型照常"
     return ""
 
 
