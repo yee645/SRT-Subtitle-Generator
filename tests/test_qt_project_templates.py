@@ -254,6 +254,29 @@ else:
     mine = dlg.save_current()
     check("存成自己的：記下片頭章節標題", mine is not None and mine["texts"] == [{"where": "start", "template": "chapter"}])
 
+    # ----- 10：畫面比例（E-13h2b3）-----
+    shorts = next(t for t in pt.BUILTIN if t["code"] == "shorts")
+    p.set_aspect("source")
+    select(dlg, shorts["code"])
+    check("套直式短片：畫面比例換成 9:16", dlg.apply_selected() and p.aspect == "9:16"
+          and p.aspect_combo.currentData() == "9:16")
+    check("狀態列講畫面比例也換了", "畫面特效、畫面比例" in win.statusBar().currentMessage(),
+          win.statusBar().currentMessage())
+    check("直式短片標「目前」", rows(dlg)[list(pt.BUILTIN_CODES).index("shorts")].endswith(ptq.NOW_MARK), rows(dlg))
+    p.set_aspect("1:1")
+    dlg.refresh()
+    check("改了比例：不再是直式短片", not rows(dlg)[list(pt.BUILTIN_CODES).index("shorts")].endswith(ptq.NOW_MARK))
+    check("還原套用前：比例也放回", dlg.restore_before() and p.aspect == "source", p.aspect)
+    select(dlg, shorts["code"])
+    dlg.apply_selected()
+    select(dlg, tutorial["code"])
+    dlg.apply_selected()
+    check("換教學：回到照原片", p.aspect == "source")
+    p.set_aspect("4:5")
+    dlg._ask_name = lambda suggestion: "我的貼文"
+    mine = dlg.save_current()
+    check("存成自己的：記下 4:5", mine is not None and mine["aspect"] == "4:5")
+
     # ----- 8 -----
     try:
         win.apply_editor_theme("light")

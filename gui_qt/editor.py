@@ -2119,11 +2119,12 @@ class EditorWindow(MainWindow):
         seam = {"type": p.seam_combo.currentData() or "", "duration": round(p.seam_spin.value(), 3)}
         total = p.media_duration() if p.media_path else 0
         return {"style": dict(p._style), "seam": seam, "effects": [dict(i) for i in p.main_effects],
-                "texts": copy.deepcopy(p.tracks["texts"]), "total": total if total > 0 else 0}
+                "texts": copy.deepcopy(p.tracks["texts"]), "total": total if total > 0 else 0,
+                "aspect": p.aspect}  # E-13h2b3：畫面比例
 
     def restore_project_look(self, look):
         """
-        把字幕外觀、整支轉場、主片特效設成 look（project_look 的格式）。個別接縫自己改過的照留。
+        把字幕外觀、整支轉場、主片特效、畫面比例（E-13h2b3）設成 look（project_look 的格式）。個別接縫自己改過的照留。
         輸出中不改、回傳 False。還沒開影片時特效沒有對象：只換字幕與轉場。
         """
         p = self.player_panel
@@ -2140,6 +2141,8 @@ class EditorWindow(MainWindow):
         p._on_seam_changed()  # 種類沒變時下拉不會通知
         if p.media_path:
             p.set_main_effects(look["effects"])
+            if look.get("aspect") is not None:  # E-13h2b3：模板的畫面比例（還沒開影片沒有畫布可換）
+                p.set_aspect(look["aspect"])
         texts = look.get("texts")
         if p.media_path and texts is not None and texts != p.tracks["texts"]:
             p.tracks["texts"] = copy.deepcopy(texts)  # 文字軌照樣進 Ctrl+Z（refresh_tracks 記一筆）
@@ -2154,7 +2157,8 @@ class EditorWindow(MainWindow):
         if not self.restore_project_look(new):
             return False
         texts = self.player_panel.media_path and projtemplates.normalize(template)["texts"]
-        self.statusBar().showMessage(f"已套用專案模板「{template['name']}」：字幕外觀、轉場、畫面特效"
+        aspect = "、畫面比例" if new.get("aspect", "source") != "source" else ""  # E-13h2b3
+        self.statusBar().showMessage(f"已套用專案模板「{template['name']}」：字幕外觀、轉場、畫面特效{aspect}"
                                      + ("、片頭片尾的字都換好了" if texts else "都換好了"), 6000)
         return True
 
