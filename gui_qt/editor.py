@@ -110,7 +110,7 @@ MENUS = (
               ("加審片標記", "@add_marker", "M"), ("下一個標記", "@step_marker:1", "Shift+M"),
               ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
               ("入點到出點加進切片籃", "@add_to_basket", "B"), ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
-              ("尋找取代", "@_find", "Ctrl+F"))),
+              ("尋找取代", "@_find", "Ctrl+F"), ("AI 校對字幕…", "@open_ai_proof", ""))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
               ("效果", "@show_section:effects", ""), ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
               ("拉近", "player_panel.zoom_in_btn", "Ctrl+="), ("拉遠", "player_panel.zoom_out_btn", "Ctrl+-"),
@@ -1858,6 +1858,18 @@ class EditorWindow(MainWindow):
         self.config_data[aiassist.CONFIG_KEY] = section
         self.media_bin.refresh_ai()  # E-14b1：〔AI 找〕跟著設定出現或藏起來
         self.statusBar().showMessage(aiassist.status_text(section), 8000)
+
+    # ---- AI 校對字幕（E-14c2）----
+    def open_ai_proof(self):
+        """編輯 →〔AI 校對字幕…〕。不擋住剪輯器（邊看建議邊對照時間軸）；再開是同一個。回傳對話框。"""
+        from gui_qt import ai_proof  # noqa: PLC0415 — 用到才載入
+        dlg = getattr(self, "ai_proof_dialog", None)
+        if dlg is None:
+            dlg = self.ai_proof_dialog = ai_proof.AIProofDialog(self.player_panel, self)
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        return dlg
 
     # ---- 遊戲錄影（E-15a2）----
     def open_game_clip(self):

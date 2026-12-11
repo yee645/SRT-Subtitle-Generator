@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from subtitle import aiassist, netpolicy
 
 CLIENT_FACTORY = aiassist.make_client  # 測試換成假的
-INTRO = ("AI 助手幫你找素材、建議標籤（之後還有字幕與剪輯輔助）。用不用、用哪一種由你決定："
+INTRO = ("AI 助手幫你找素材、建議標籤、校對字幕（編輯 →〔AI 校對字幕…〕；之後還有剪輯輔助）。用不用、用哪一種由你決定："
          "本機模型資料不離開電腦（要自己先裝好 Ollama 這類服務）；雲端服務用你自己的金鑰。程式不打包、不下載模型。")
 LOCAL_HINT = "建議的模型：" + "、".join(aiassist.LOCAL_SUGGESTIONS) + "（用 Ollama 的話：ollama pull qwen2.5）"
 
