@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 剪輯器 E-11a：剪好的影片順便燒字幕。核心在 test_burn_cut.py；這裡在剪輯器裡真的勾、真的輸出：
-1. 匯出視窗「剪好的影片」那一段有〔字幕燒進畫面〕，預設不勾；說明講清楚「一鍵完成」不含剪點、要剪好又燒字幕用這裡。
+1. 匯出視窗「剪好的影片」那一段有〔字幕燒進畫面〕，預設不勾；「一鍵完成」說明講有剪輯就照時間軸輸出（E-16a2）。
 2. 勾了寫進設定（關程式時存回）；提示講會照剪後時間燒、旁邊照樣附 .srt。
 3. 勾著〔照剪點輸出〕：畫面上照剪後時間有字、旁邊有 .srt、狀態講字幕燒進畫面；接縫有轉場（走多軌那條路）也燒。
 4. 勾著〔輸出多軌〕：也燒。
@@ -91,8 +91,8 @@ else:
     check("〔字幕燒進畫面〕在匯出視窗「剪好的影片」那一段",
           win.export_sections["video"].isAncestorOf(box) and box.text() == "字幕燒進畫面")
     check("預設不勾（照舊只附 .srt）", not box.isChecked() and p.burn_style() is None)
-    check("「一鍵完成」說明講不含剪點、要剪好又燒字幕去哪", "字幕燒進畫面" in ed.EXPORT_NOTES["finish"]
-          and "剪點" in ed.EXPORT_NOTES["finish"])
+    check("「一鍵完成」說明講有剪點等剪輯就照時間軸輸出（E-16a2）", "照時間軸輸出剪好的影片" in ed.EXPORT_NOTES["finish"]
+          and "剪點" in ed.EXPORT_NOTES["finish"] and "沒有剪輯照原片" in ed.EXPORT_NOTES["finish"])
     check("「剪好的影片」說明講勾了會照剪後時間燒", "字幕燒進畫面" in ed.EXPORT_NOTES["video"])
     check("提示講照剪後時間燒、旁邊照樣附 .srt", "剪後" in box.toolTip() and ".srt" in box.toolTip())
     check("FEATURE_MAP 有這一列（匯出）", any(path == "player_panel.burn_box" and where == "export"

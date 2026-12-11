@@ -13,8 +13,9 @@
 2. 輸出設定：匯出格式（SRT／VTT／ASS／TXT）、燒錄硬字幕影片、燒錄時響度正規化與目標、輸出資料夾。
 3. 只做單獨一件事：匯出一種格式，會另外問要存到哪裡（不必開影片，有字幕就能匯出）。
 
-燒錄在背景用 ffmpeg 跑，輸出到一半不能停（一般版也不能），關視窗時先問。字幕燒在②開著的**原始影片**
-上：剪點、素材軌、轉場、畫面調整不會算進去（那些用②的「照剪點輸出…」「輸出多軌…」），頁面上寫明。
+燒錄在背景用 ffmpeg 跑，輸出到一半不能停（一般版也不能），關視窗時先問。E-16a2：時間軸上有剪輯時
+（`subtitle/finishplan.py` 判斷），〔完成輸出〕改交給剪輯器的〔照剪點輸出〕／〔輸出多軌〕照時間軸輸出
+（`player.export_timeline`；燒不燒照這一頁的勾選），做完再用剪後的 .srt 寫其他勾選的字幕格式；沒有剪輯照原片。
 
 設定寫進這次開啟的設定（關掉 Qt 版時只把改過的區塊存回 config.json，見 app.py）。
 
@@ -33,14 +34,14 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import exporter, pipeline
+from subtitle import exporter, finishplan, importer, pipeline
 from subtitle.audio import MAX_TARGET_LUFS, MIN_TARGET_LUFS, clamp_target
 from subtitle.burner import ffmpeg_available
 from subtitle.errors import describe_exception
 
 FORMATS = tuple(ext.lstrip(".") for ext in pipeline.EXPORT_FORMATS)  # srt、vtt、ass、txt
-PAGE_NOTE = ("把②字幕頁開著的字幕輸出成檔案，跟一般版的「輸出」同一套設定與做法。燒錄硬字幕是燒在②開著的"
-             "原始影片上：剪點、素材軌、轉場、畫面調整不會算進去（那些請用②的「照剪點輸出…」「輸出多軌…」）。"
+PAGE_NOTE = ("把②字幕頁開著的字幕輸出成檔案，跟一般版的「輸出」同一套設定與做法。時間軸上有剪輯（剪點、重排、"
+             "素材軌、轉場、畫面調整、輸出規格）時，〔完成輸出〕照時間軸輸出剪好的影片，字幕照剪後的時間；沒有剪輯就照原片。"
              "下面可以接著做品牌套版（片頭／片尾／浮水印）。配樂在②時間軸的音樂軌按〔配樂設定…〕；"
              "章節與發佈包、封面候選在①審片助手，發佈文字與封面圖的健檢在③。")
 FINISH_NOTE = "不會問存到哪裡：檔名跟著影片，同名就加編號、不覆蓋舊檔。"
@@ -51,6 +52,8 @@ NO_MEDIA = "②字幕頁還沒開影片（或檔案找不到了）：〔完成�
 NO_FFMPEG = "找不到 ffmpeg，燒錄硬字幕需要它：請先按主視窗上方的「自動安裝 ffmpeg」，或取消勾選「燒錄硬字幕影片」。"
 CLOSE_QUESTION = "硬字幕影片還在燒錄，現在關掉會留下不完整的檔案。\n\n要等它做完嗎？"
 CLOSE_QUESTION_BRANDING = "套版影片還在輸出，現在關掉會留下不完整的檔案。\n\n要等它做完嗎？"
+NO_FFMPEG_TIMELINE = "找不到 ffmpeg：時間軸上有剪輯，要照時間軸輸出影片才需要它。請先按主視窗上方的「自動安裝 ffmpeg」。"
+TIMELINE_NOT_STARTED = "照時間軸輸出沒有開始：剪輯器上的〔照剪點輸出〕或〔輸出多軌〕可能正在跑，或剪點有問題（看跳出來的說明）。"
 BRANDING_BUSY = "下面的品牌套版還在跑，等它做完再輸出。"
 EXPORT_FILTERS = {"srt": "SRT 字幕 (*.srt)", "vtt": "WebVTT 字幕 (*.vtt)", "ass": "ASS 字幕 (*.ass)",
                   "txt": "純文字 (*.txt)"}
@@ -209,6 +212,14 @@ class OutputPanel(QWidget):
         self.worker.finished.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)
         self._pending_media = ""
+        # E-16a2：時間軸上有剪輯時，〔完成輸出〕交給剪輯器的〔照剪點輸出〕／〔輸出多軌〕（同一個背景輸出）
+        self._timeline_job = None  # {"kind", "plan", "media"}：照時間軸輸出中
+        for kind in ("exporter", "track_exporter"):
+            worker = getattr(player, kind, None)
+            if worker is not None:
+                worker.progress.connect(lambda r, m, k=kind: self._on_timeline_progress(k, r, m))
+                worker.finished.connect(lambda result, k=kind: self._on_timeline_done(k, result))
+                worker.failed.connect(lambda message, k=kind: self._on_timeline_failed(k, message))
         player.cuesChanged.connect(self.refresh)
         self.refresh()
 
@@ -250,7 +261,11 @@ class OutputPanel(QWidget):
         parts = [f"影片：{os.path.basename(media)}" if media else "影片：還沒開",
                  f"字幕：{count} 句" if count else "字幕：沒有"]
         self.target_label.setText(here(self, "輸出對象（②字幕頁開著的）：") + "　".join(parts))
-        self.plan_label.setText("這次會輸出：" + pipeline.describe_output_plan(self.config, media or None))
+        timeline = self.timeline_plan()
+        if timeline:
+            self.plan_label.setText("這次會輸出：" + finishplan.describe(*timeline))
+        else:
+            self.plan_label.setText("這次會輸出：" + pipeline.describe_output_plan(self.config, media or None))
         busy = self.busy()
         burn = self.burn_box.isChecked()
         self.loudnorm_box.setEnabled(burn and not busy)
@@ -266,11 +281,25 @@ class OutputPanel(QWidget):
         self.refresh()
 
     def busy(self):
-        return self.worker.busy
+        return self.worker.busy or self._timeline_job is not None
 
     def burning(self):
-        """有沒有還在輸出的影片（燒錄或套版）：關視窗前要問。"""
-        return (self.worker.busy and self.worker.burning) or self.branding.busy()
+        """有沒有還在輸出的影片（燒錄、照時間軸輸出或套版）：關視窗前要問。"""
+        return (self.worker.busy and self.worker.burning) or self._timeline_job is not None or self.branding.busy()
+
+    def timeline_plan(self):
+        """
+        E-16a2：時間軸上有剪輯時 (finishplan.plan 的結果, 剪輯清單)；沒剪輯、沒開影片回傳 None
+        （照原片，跟以前一樣）。
+        """
+        state = getattr(self.player, "timeline_edit_state", None)
+        media = self.player.media_path
+        if not callable(state) or not media:
+            return None
+        reasons = finishplan.edit_reasons(state())
+        if not reasons:
+            return None
+        return finishplan.plan(media, self.config.get("automation") or {}, reasons), reasons
 
     # ----- 完成輸出 -----
     def finish_output(self):
@@ -289,6 +318,9 @@ class OutputPanel(QWidget):
             return self._refuse(here(self, NO_CUES))
         if not media or not os.path.exists(media):
             return self._refuse(here(self, NO_MEDIA))
+        timeline = self.timeline_plan()
+        if timeline:
+            return self._start_timeline(media, *timeline)
         if not pipeline.enabled_export_formats(automation) and not automation.get("burn_video"):
             return self._refuse(pipeline.describe_output_plan(self.config))
         if automation.get("burn_video") and not ffmpeg_available():
@@ -304,6 +336,71 @@ class OutputPanel(QWidget):
         self.status_label.setText("輸出中…" + ("（燒錄到一半不能停）" if automation.get("burn_video") else ""))
         self.refresh()
         return True
+
+    def _start_timeline(self, media, plan, reasons):
+        """照時間軸輸出：剪好的影片（照④的燒錄勾選）＋剪後時間的 .srt，做完再寫其他勾選的字幕格式。"""
+        if not ffmpeg_available():
+            return self._refuse(NO_FFMPEG_TIMELINE)
+        try:
+            os.makedirs(plan["dir"], exist_ok=True)
+        except OSError as exc:
+            return self._refuse(f"輸出資料夾建不起來：{exc}")
+        kind = self.player.export_timeline(plan["video"], plan["burn"])
+        if not kind:
+            return self._refuse(TIMELINE_NOT_STARTED)
+        self._timeline_job = {"kind": kind, "plan": plan, "media": media}
+        self.progress_bar.setValue(0)
+        self.progress_bar.setVisible(True)
+        self.finish_btn.setText("輸出中…")
+        self.status_label.setText(f"照時間軸輸出中（{'、'.join(reasons)}）…")
+        self.refresh()
+        return True
+
+    def _on_timeline_progress(self, kind, ratio, message):
+        if self._timeline_job and self._timeline_job["kind"] == ("cuts" if kind == "exporter" else "tracks"):
+            self._on_progress(ratio, message)
+
+    def _take_timeline_job(self, kind):
+        """這個背景輸出是不是〔完成輸出〕叫的（剪輯器上直接按的不算）；是就收下這一份。"""
+        job = self._timeline_job
+        if not job or job["kind"] != ("cuts" if kind == "exporter" else "tracks"):
+            return None
+        self._timeline_job = None
+        return job
+
+    def _on_timeline_failed(self, kind, message):
+        if self._take_timeline_job(kind) is None:
+            return
+        self._done()
+        self.status_label.setText(f"輸出失敗：{message}")
+        self.result_box.setPlainText(message)
+
+    def _on_timeline_done(self, kind, result):
+        job = self._take_timeline_job(kind)
+        if job is None:
+            return
+        outputs = [result["output"]] + ([result["subtitles"]] if result.get("subtitles") else [])
+        problems = []
+        if result.get("subtitles") and job["plan"]["subtitles"]:
+            try:
+                cues = importer.load_subtitle_file(result["subtitles"])["cues"]
+            except (OSError, ValueError, RuntimeError) as exc:
+                cues, problems = [], [f"其他字幕格式沒寫出來：{exc}"]
+            for _ext, path in job["plan"]["subtitles"] if cues else ():
+                try:
+                    exporter.export(cues, path, style=self.config.get("subtitle_style"))
+                    outputs.append(path)
+                except (OSError, ValueError) as exc:
+                    problems.append(f"{os.path.basename(path)} 沒寫出來：{exc}")
+        self.last_outputs = outputs
+        self.result_box.setPlainText("\n".join([f"→ {path}" for path in outputs] + problems))
+        self._done()
+        text = (f"完成輸出（照時間軸）：{os.path.basename(job['media'])} 共產生 {len(outputs)} 個檔案。"
+                "下面品牌套版的來源已換成剛輸出的這一支。")
+        if result.get("dropped"):
+            text += f"有 {result['dropped']} 句整句被剪掉。"
+        self.branding.set_source(result["output"])
+        self.status_label.setText(text)
 
     def _refuse(self, text):
         self.status_label.setText(text)

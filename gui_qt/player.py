@@ -1216,10 +1216,11 @@ class PlayerPanel(QWidget):
             self.track_label.setText(self._track_summary())
             self.track_label.setToolTip(self.track_label.text())
 
-    def export_cuts(self, output_path=None):
+    def export_cuts(self, output_path=None, burn=None):
         """
         照啟用中的剪點輸出。output_path 省略時先問要存到哪。回傳是否開始輸出
         （結果由 _on_export_done／_on_export_failed 處理）。
+        burn：None＝照〔字幕燒進畫面〕；True／False＝這次強制燒或不燒（E-16a2 一鍵完成輸出照④的勾選）。
         """
         if self.exporter.busy or (self.cut_plan is None and not self.is_reordered()):
             return False
@@ -1250,9 +1251,44 @@ class PlayerPanel(QWidget):
                 return False
         self.autosave_now()  # 輸出要跑一陣子：先存一份，中途當掉也不會丟
         self.cut_label.setText(f"正在輸出 {os.path.basename(output_path)}…")
-        self.exporter.start(media, plan, output_path, self.burn_style(), self.output_spec())
+        self.exporter.start(media, plan, output_path, self._burn_for(burn), self.output_spec())
         self._update_export_button()
         return True
+
+    def _burn_for(self, burn):
+        """burn 是 None 照〔字幕燒進畫面〕；不然這次照 burn 燒或不燒（樣式一樣用字幕樣式面板那一份）。"""
+        if burn is None:
+            return self.burn_style()
+        return dict(self._config.get("subtitle_style") or {}) if burn else None
+
+    def _live_track_count(self):
+        """素材軌上會輸出的段數（隱藏／靜音中的軌不算）。"""
+        return sum(len(items) for kind, items in self.tracks.items() if kind not in self.tracks_off)
+
+    def timeline_edit_state(self):
+        """
+        E-16a2：時間軸上有哪些剪輯（給 subtitle/finishplan.edit_reasons）。接縫轉場只有真的有接縫
+        （剪點或重排）才算；素材軌只算會輸出的。
+        """
+        if not self.media_path:
+            return {}
+        cuts, reordered = self._track_cut_count(), self.is_reordered()
+        return {"cut_count": cuts, "reordered": reordered, "tracks": self._live_track_count(),
+                "transitions": bool((cuts or reordered) and self.seam_transition()),
+                "picture": self.main_changed(), "spec": not outputspec.is_default(self.output_spec())}
+
+    def export_timeline(self, output_path, burn):
+        """
+        E-16a2：照時間軸輸出到 output_path（④〔完成輸出〕用，不問存到哪）。有剪點或重排、沒有素材軌走
+        〔照剪點輸出〕（轉場、畫面調整、輸出規格它都照）；其他（有素材軌、只調過畫面、只改輸出規格）走
+        〔輸出多軌〕。回傳 "tracks"／"cuts"；沒開始回傳 ""。
+        """
+        if not self.media_path or self.exporter.busy or self.track_exporter.busy:
+            return ""
+        cut = bool(self._track_cut_count() or self.is_reordered())
+        if cut and not self._live_track_count():
+            return "cuts" if self.export_cuts(output_path, burn=burn) else ""
+        return "tracks" if self.export_tracks(output_path, burn=burn, whole=True) else ""
 
     def _ask_export_path(self, suggested):
         path, _ = QFileDialog.getSaveFileName(self, "照剪點輸出", suggested, "MP4 影片 (*.mp4);;所有檔案 (*)")
@@ -2374,9 +2410,13 @@ class PlayerPanel(QWidget):
         self.track_label.setToolTip(self.track_label.text())
         self._refresh_info()  # 專案有沒有變更
 
-    def export_tracks(self, output_path=None):
-        """照素材軌合成輸出。output_path 省略時先問要存到哪。回傳是否開始輸出。"""
-        if self.track_exporter.busy or not self.media_path or not (any(self.tracks.values()) or self.main_changed()):
+    def export_tracks(self, output_path=None, burn=None, whole=False):
+        """
+        照素材軌合成輸出。output_path 省略時先問要存到哪。回傳是否開始輸出。burn 同 export_cuts；
+        whole：沒有素材也沒調畫面也照整支合成（只改了輸出規格時，E-16a2）。
+        """
+        if self.track_exporter.busy or not self.media_path or not (any(self.tracks.values()) or self.main_changed()
+                                                                     or whole):
             return False
         timeline, cues, info = self.timeline_for_export(), self.cues, {"cut_count": 0, "dropped": 0}
         try:
@@ -2400,7 +2440,7 @@ class PlayerPanel(QWidget):
                 return False
         self.autosave_now()  # 同照剪點輸出
         self.track_label.setText(f"正在輸出 {os.path.basename(output_path)}…")
-        self.track_exporter.start(timeline, output_path, cues, dict(self._config), info, self.burn_style(),
+        self.track_exporter.start(timeline, output_path, cues, dict(self._config), info, self._burn_for(burn),
                                   self.output_spec())
         self._update_track_buttons()
         return True
