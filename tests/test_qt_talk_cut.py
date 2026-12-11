@@ -92,9 +92,11 @@ else:
     check("〔一鍵剪口播〕在屬性面板（專案頁）", page.isAncestorOf(p.talk_btn))
     check("停頓門檻在屬性面板（專案頁）", page.isAncestorOf(p.gap_spin))
     y = lambda w: w.mapTo(page, w.rect().topLeft()).y()  # noqa: E731
+    win.inspector_body.show()  # 沒開影片時整頁是空狀態（E-17b）：先露出來量位置
     wait(40)
     check("按鈕、門檻排在剪點種類上面", y(p.talk_btn) < y(p.gap_spin) < y(p.cut_combo),
           f"{y(p.talk_btn)} {y(p.gap_spin)} {y(p.cut_combo)}")
+    win._sync_inspector_empty()
     check("編輯選單有「一鍵剪口播」", "編輯/一鍵剪口播" in win.menu_actions)
     paths = {path for _n, path, where in ed.FEATURE_MAP if where == "inspector"}
     check("FEATURE_MAP：兩項都在屬性面板", {"player_panel.talk_btn", "player_panel.gap_spin"} <= paths)
