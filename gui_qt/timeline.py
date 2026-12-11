@@ -509,6 +509,7 @@ class TimelineView(QGraphicsView):
         self._track_drag = None
         # 拖淡入淡出把手（E-12e）：(第幾段, "fade_in"/"fade_out", 按下時的 dict, 按下的秒, 原本幾秒)
         self._fade_drag = None
+        self._key_drag = None  # E-13g5：拖關鍵影格小菱形 (哪一軌, 第幾段, 原本第幾秒, 原本的 dict, 按下的秒數)
         self.tracks_off = set()  # 關掉的軌（E-12h；播放器那邊決定，這裡只照著畫）
         self.tracks_locked = set()  # 鎖住的軌（E-12j）：不能拖、修、拖淡入淡出把手
         # 音樂塊上的波形（E-12k）：音樂檔 → 峰值表（抽不到是 None，不再抽）；背景抽、抽好重畫音樂軌
@@ -851,7 +852,7 @@ class TimelineView(QGraphicsView):
         locked = set(locked or ())
         if locked != self.tracks_locked:
             self.tracks_locked = locked
-            self._track_drag = self._track_trim = self._fade_drag = None
+            self._track_drag = self._track_trim = self._fade_drag = self._key_drag = None
             self._build_tracks()
             self.rowsChanged.emit()  # 標頭重畫
 
@@ -920,6 +921,31 @@ class TimelineView(QGraphicsView):
             if gap <= FADE_HANDLE_PX and (best is None or gap < best[0]):
                 best = (gap, key)
         return (sel[1], best[1]) if best else None
+
+    def key_handle_at(self, view_pos):
+        """
+        E-13g5：視窗座標有沒有抓到選取中那段素材（疊加、音樂）的關鍵影格小菱形：回傳 (第幾段, 那個關鍵影格是這一段
+        裡的第幾秒) 或 None。只認塊下緣那一條（菱形畫在那裡）；鎖住的軌不給拖。
+        """
+        sel = self.track_selected
+        if not sel or sel[0] not in ("overlays", "music") or not 0 <= sel[1] < len(self.tracks[sel[0]]):
+            return None
+        kind, index = sel
+        if kind in self.tracks_locked:
+            return None
+        scene = self.mapToScene(int(view_pos.x()), int(view_pos.y()))
+        r = KEY_MARK_PX / 2.0
+        y = self.row_y[kind] + self.row_h[kind] - 2 - r - 2  # 同 _draw_key_marks：塊的下緣往上
+        if abs(scene.y() - y) > r + 2:
+            return None
+        pps = self.px_per_sec
+        start, end = self.track_span(kind, index)
+        best = None
+        for t in assemble_mod.key_times(kind, self.tracks[kind][index]):
+            gap = abs(scene.x() - (start + min(t, end - start)) * pps)
+            if gap <= r + 2 and (best is None or gap < best[0]):
+                best = (gap, t)
+        return (index, best[1]) if best else None
 
     def fade_handle_x(self, index, kind="overlays"):
         """第幾段素材的兩個把手在場景上的 x：{"fade_in": 淡完那一點, "fade_out": 開始淡出那一點}。"""
@@ -1499,7 +1525,7 @@ class TimelineView(QGraphicsView):
 
     def _busy(self):
         """正在拖東西（拖到一半按右鍵不跳選單）。"""
-        return bool(self._main_trim or self._fade_drag or self._track_trim or self._track_drag or self._cut_drag
+        return bool(self._main_trim or self._fade_drag or self._key_drag or self._track_trim or self._track_drag or self._cut_drag
                     or self._edge_drag or self._dragging)
 
     def contextMenuEvent(self, event):  # noqa: N802
@@ -1515,6 +1541,16 @@ class TimelineView(QGraphicsView):
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.LeftButton and self.duration > 0:
             pos = event.position()
+            key = self.key_handle_at(pos)
+            if key is not None:
+                # E-13g5：拖關鍵影格小菱形（同一時間的每個值一起拖），放開才送出、Esc 放棄
+                index, t0 = key
+                kind = self.track_selected[0]
+                pressed = self.mapToScene(int(pos.x()), 0).x() / self.px_per_sec
+                self._key_drag = (kind, index, t0, dict(self.tracks[kind][index]), pressed)
+                self.setFocus(Qt.MouseFocusReason)
+                event.accept()
+                return
             fade = self.fade_handle_at(pos)
             if fade is not None:
                 # 淡入淡出把手（E-12e；音樂 E-12f）：照移動量改秒數，放開才送出
@@ -1628,6 +1664,16 @@ class TimelineView(QGraphicsView):
             self._build_main()
             event.accept()
             return
+        if self._key_drag:
+            kind, index, t0, item0, pressed = self._key_drag
+            start, end = self.track_span(kind, index)
+            delta = self.mapToScene(int(pos.x()), 0).x() / self.px_per_sec - pressed
+            new_t = min(max(t0 + delta, 0.0), end - start)
+            self.tracks[kind][index] = assemble_mod.move_track_key(kind, item0, t0, new_t, end - start)
+            self._refresh_track(kind, index)
+            self.fadeDragHint.emit(f"關鍵影格 {new_t:.2f} 秒（這一段裡；放開套用、Esc 放棄）")
+            event.accept()
+            return
         if self._fade_drag:
             kind, index, key, item0, pressed, value0 = self._fade_drag
             delta = self.mapToScene(int(pos.x()), 0).x() / self.px_per_sec - pressed
@@ -1727,8 +1773,8 @@ class TimelineView(QGraphicsView):
         hit = self.cue_hit(pos)
         track = self.track_part(pos)
         main = self.main_hit(pos)
-        if self.fade_handle_at(pos) is not None:
-            self.viewport().setCursor(Qt.SizeHorCursor)  # 淡入淡出把手（E-12e）
+        if self.fade_handle_at(pos) is not None or self.key_handle_at(pos) is not None:
+            self.viewport().setCursor(Qt.SizeHorCursor)  # 淡入淡出把手（E-12e）、關鍵影格小菱形（E-13g5）
         elif main is not None and main[1] != cueedit.BODY:
             self.viewport().setCursor(Qt.SizeHorCursor)  # 主片片段的邊：拖曳修頭尾（E-10b）
         elif track is not None and track[0] in self.tracks_locked:
@@ -1756,6 +1802,15 @@ class TimelineView(QGraphicsView):
             start, end = self.main_segments[index]
             if (start, end) != (start0, end0):
                 self.mainSegmentTrimmed.emit(index, part, start if part == cueedit.START else end)
+            event.accept()
+            return
+        if self._key_drag:
+            kind, index, _t0, item0, _pressed = self._key_drag
+            self._key_drag = None
+            self.fadeDragHint.emit("")
+            item = dict(self.tracks[kind][index])
+            if item != item0:
+                self.trackItemChanged.emit(kind, index, item)  # 同修頭尾：寫回、記一筆復原
             event.accept()
             return
         if self._fade_drag:
@@ -1836,6 +1891,15 @@ class TimelineView(QGraphicsView):
             self._track_trim = None
             self.tracks[kind][index] = dict(item0)
             self._refresh_track(kind, index)
+            event.accept()
+            return
+        if event.key() == Qt.Key_Escape and self._key_drag:
+            # 拖關鍵影格拖到一半反悔：放回原本的，什麼都不送出（E-13g5）
+            kind, index, _t0, item0, _p = self._key_drag
+            self._key_drag = None
+            self.tracks[kind][index] = dict(item0)
+            self._refresh_track(kind, index)
+            self.fadeDragHint.emit("")
             event.accept()
             return
         if event.key() == Qt.Key_Escape and self._fade_drag:
@@ -2046,7 +2110,7 @@ class TimelineView(QGraphicsView):
     def _on_music_peaks(self, path, peaks):
         """背景抽好一個音樂檔的峰值（E-12k）：記下來，用到這個檔的音樂塊重畫。"""
         self.music_peaks[path] = peaks
-        if not hasattr(self, "track_items") or self._track_drag or self._track_trim or self._fade_drag:
+        if not hasattr(self, "track_items") or self._track_drag or self._track_trim or self._fade_drag or self._key_drag:
             return  # 拖曳中不整條重建（放開時會重畫）
         for index, data in enumerate(self.tracks["music"]):
             if str(data.get("path", "")) == path and index < len(self.track_items["music"]):
@@ -2055,7 +2119,7 @@ class TimelineView(QGraphicsView):
     def _on_overlay_strip(self, path, strip):
         """背景抽好一支疊加影片的縮圖條（E-12n）：記下來，用到這支的疊加塊重畫。"""
         self.overlay_strips[path] = strip
-        if not hasattr(self, "track_items") or self._track_drag or self._track_trim or self._fade_drag:
+        if not hasattr(self, "track_items") or self._track_drag or self._track_trim or self._fade_drag or self._key_drag:
             return  # 拖曳中不整條重建（放開時會重畫）
         for index, data in enumerate(self.tracks["overlays"]):
             if str(data.get("path", "")) == path and index < len(self.track_items["overlays"]):
@@ -2225,7 +2289,7 @@ class TimelineView(QGraphicsView):
                f"（{end - start:.1f} 秒）" + (f"\n{'、'.join(marks)}" if marks else "")
                + ("\n拖方塊改時間、拖左右邊改長度、雙擊改字；選取後按 Delete 刪除" if kind == "texts" else
                   "\n拖方塊改位置、拖左右邊修頭尾；選取後按 Delete 刪除"
-                  "\n選取後拖上緣的小圓點改頭尾的淡化秒數"))
+                  "\n選取後拖上緣的小圓點改頭尾的淡化秒數、拖下緣的小菱形改關鍵影格的時間"))
         item.setToolTip(tip)
         thumbs = False
         if kind == "music":  # E-12k：波形畫在最底下（斜角、斜線、檔名都疊在它上面）
@@ -2263,8 +2327,7 @@ class TimelineView(QGraphicsView):
 
     def _draw_key_marks(self, item, rect, data, pps, kind="overlays"):
         """E-13g2／g3：疊加、音樂塊下緣每個關鍵影格一個小菱形（同一個時間只畫一個）。回傳畫了幾個。"""
-        keys = assemble_mod.track_keys_safe(kind, data)
-        times = sorted({k["t"] for v in keys.values() for k in v})
+        times = assemble_mod.key_times(kind, data)
         r = KEY_MARK_PX / 2.0
         y = rect.bottom() - r - 2
         for t in times:

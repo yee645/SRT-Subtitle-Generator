@@ -383,6 +383,23 @@ def track_keys_safe(kind: str, item: dict) -> dict:
     return {}
 
 
+def key_times(kind: str, item: dict) -> list:
+    """E-13g5：這一段所有關鍵影格的時間（不分哪一個值、同一個時間只算一次、照時間排）。時間軸畫小菱形、拖曳用。"""
+    return sorted({k["t"] for v in track_keys_safe(kind, item).values() for k in v})
+
+
+def move_track_key(kind: str, item: dict, t: float, new_t: float, length: Optional[float] = None) -> dict:
+    """
+    E-13g5：時間軸上拖一個小菱形——這一段在 t 秒（NEAR 內）的關鍵影格，每一個值的都一起拖到 new_t（夾在
+    0～length）；撞到別的時間就蓋掉那一個（同 keyframes.move_key）。回傳新的 dict（不改原本的）；t 沒有關鍵影格原樣回傳複本。
+    """
+    keys = track_keys_safe(kind, item)
+    moved = {prop: keyframes.move_key(v, t, new_t, prop, length) for prop, v in keys.items()}
+    if moved == keys:
+        return dict(item)
+    return dict(item, keys={prop: v for prop, v in moved.items() if v})
+
+
 def music_volume_at(item: dict, local: float) -> float:
     """E-13g3：音樂段第 local 秒（這一段裡）的音量：有關鍵影格照補間，沒有就是固定的 volume。"""
     keys = track_keys_safe("music", item)
