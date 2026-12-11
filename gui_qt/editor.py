@@ -269,6 +269,7 @@ FEATURE_MAP = (
     ("切片籃（E-11e1，新功能：I／O 標好按 B 加進來、取名、排順序、一次輸出多支）", "basket_list", "inspector"),
     ("審片段落加進切片籃（E-11e2，新功能：選取的段落一段一支）", "review_panel.basket_btn", "left:smart"),
     ("切片籃匯出 EDL（E-11e3，新功能：Premiere／Resolve）", "basket_list.edl_btn", "inspector"),
+    ("切片籃照時間軸輸出（E-16d2：段內剪點照剪、可以帶上疊加、文字、音樂）", "basket_list.tracks_box", "inspector"),
     ("輸出規格（E-11f，新功能：尺寸、幀率、品質、聲音）", "player_panel.spec_label", "export"),
     ("審片標記匯出章節與 EDL（E-11e3，新功能：YouTube 章節、Resolve 標記）", "marker_list.chapters_btn", "inspector"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),

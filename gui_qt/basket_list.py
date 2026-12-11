@@ -28,8 +28,11 @@ FOCUS_TIP = ("直式的段落可以有自己的焦點（雙人 Podcast：這段�
              "選這一段、開「檢視 → 顯示直式框（9:16）」左右拖框，就只改這一段；沒拖過的段落用智慧剪輯的焦點")
 EDL_TIP = ("切片籃匯出成 CMX3600 EDL：一段一個事件、照切片籃的順序接起來，段名寫在註解；"
            "在 Premiere（檔案 → 匯入）或 Resolve（匯入時間軸）打開，來源指到主片就能接著細修")
-EXPORT_TIP = ("切片籃每一段輸出成一支影片（主片那一段，帶畫面調整），旁邊附對齊好的 .srt；"
-              "勾了〔字幕燒進畫面〕就燒進去。檔名是「片名_段名.mp4」，已經有就加 _2，不蓋掉任何檔案")
+EXPORT_TIP = ("切片籃每一段輸出成一支影片，照時間軸：段內啟用中的剪點（贅字、停頓）照樣剪掉，帶畫面調整，"
+              "旁邊附對齊好的 .srt；勾了〔字幕燒進畫面〕就燒進去。直式的段落還不套段內剪點。"
+              "檔名是「片名_段名.mp4」，已經有就加 _2，不蓋掉任何檔案")
+TRACKS_TIP = ("切片籃輸出時，那一段裡的疊加畫面、文字、背景音樂與畫面比例照時間軸一起帶進去（音樂從段頭開始放）；"
+              "不勾就只輸出主片那一段（段內的剪點照樣剪掉）。直式的段落不帶")
 
 
 class BasketList(QWidget):
@@ -92,6 +95,12 @@ class BasketList(QWidget):
         self.export_btn.setToolTip(EXPORT_TIP)
         self.edl_btn = QPushButton("匯出 EDL…")
         self.edl_btn.setToolTip(EDL_TIP)
+        # E-16d2：輸出照時間軸（段內剪點一定剪掉；素材軌可以選）
+        self.tracks_box = QCheckBox("帶上疊加、文字、音樂")
+        self.tracks_box.setToolTip(TRACKS_TIP)
+        self.tracks_box.setChecked(player.basket_with_tracks())
+        self.tracks_box.toggled.connect(player.set_basket_with_tracks)
+        col.addWidget(self.tracks_box)
         out_row = QHBoxLayout()
         out_row.setSpacing(4)
         out_row.addWidget(self.export_btn, 3)
