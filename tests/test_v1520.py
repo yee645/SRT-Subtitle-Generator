@@ -566,6 +566,9 @@ if old_app_src is not None:
         # 剪輯器 E-14b3：AI 照字幕推薦配樂與音效——只送字幕文字（不送時間、素材庫內容），在本機照搜尋詞對素材庫、
         # 勾了才放上音樂軌。零 GUI 依賴、不 import config。test_aisound.py 驗。
         "subtitle/aisound.py",
+        # 剪輯器 E-16a：〔一鍵完成輸出〕照時間軸還是照原片、輸出哪些檔與檔名、按鈕旁那一句。零 GUI 依賴、
+        # 不 import config。test_finishplan.py 驗。
+        "subtitle/finishplan.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
