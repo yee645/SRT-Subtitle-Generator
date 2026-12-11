@@ -293,6 +293,8 @@ FEATURE_MAP = (
     ("效果區（E-13c3a 新增：左側圖示列「效果」；轉場清單拖到時間軸兩段之間的接縫＝只改那一個接縫，"
      "或〔套到播放頭這一段〕〔整支都用這個〕；同時間軸右鍵〔這一段怎麼接進來〕與屬性面板接縫那一列）",
      "effects_panel", "left:effects"),
+    ("每個接縫自己的轉場長度（E-13c3b2 新增：播放頭在有轉場的接縫後，時間軸右鍵〔這個接縫的長度〕；"
+     "跟著整支或 0.3～2 秒，專案檔記得）", "player_panel.timeline", "timeline"),
     ("AI 找素材（E-14b1 新增：素材庫搜尋框旁〔AI 找〕；開了 AI 助手才出現，只送那句話，在本機照標籤與名稱排序）",
      "media_bin.ai_btn", "left:media"),
     ("專案模板（E-13h1 新增：檔案選單；直式短片、口播、教學、Vlog、電影感一鍵套好字幕外觀、底條、字幕動畫、轉場、"
@@ -1647,7 +1649,51 @@ class EditorWindow(MainWindow):
         add("硬切", "", own and kind == "", "直接接上")
         for key, (label, _ffmpeg) in assemble_mod.TRANSITIONS.items():
             add(label, key, own and kind == key, assemble_mod.TRANSITION_TIPS[key])
+        if kind:
+            self._add_seam_length_menu(menu, k, at)
         return sub
+
+    SEAM_LENGTH_MENU = "這個接縫的長度"
+    SEAM_LENGTHS = (0.3, 0.5, 0.8, 1.0, 1.5, 2.0)
+
+    def _add_seam_length_menu(self, menu, k, at):
+        """
+        E-13c3b2：這個接縫有轉場時，右鍵再多一個子選單改它自己的長度：跟著整支（屬性面板那一格）或
+        幾個常用長度。前後兩段太短照舊自動縮短（assemble.seam_durations）。
+        """
+        p = self.player_panel
+        length, own = p.seam_length_at(at)
+        sub = menu.addMenu(f"{self.SEAM_LENGTH_MENU}（第 {k + 1} 段）")
+        sub.setObjectName("seamLengthMenu")
+        sub.setToolTipsVisible(True)
+
+        def add(text, value, checked, tip=""):
+            action = sub.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(checked)
+            if tip:
+                action.setToolTip(tip)
+            action.triggered.connect(lambda _c=False: self.set_seam_length_here(at, value))
+            return action
+
+        add(f"跟著整支（{p.seam_spin.value():g} 秒）", None, not own, "用屬性面板接縫那一格的長度")
+        sub.addSeparator()
+        for seconds in sorted({*self.SEAM_LENGTHS, *([length] if own else [])}):
+            add(f"{seconds:g} 秒", seconds, own and abs(seconds - length) < 1e-6,
+                "前後兩段太短時自動縮短，短到放不下就改硬切")
+        return sub
+
+    def set_seam_length_here(self, at, seconds):
+        """改一個接縫的長度（None＝跟著整支），狀態列講一聲。"""
+        p = self.player_panel
+        if not p.set_seam_length(at, seconds):
+            return False
+        if seconds is None:
+            text = "這個接縫的長度改回跟著整支"
+        else:
+            text = f"這個接縫的轉場改成 {seconds:g} 秒（其他接縫不變）"
+        self.statusBar().showMessage(text, 5000)
+        return True
 
     def set_seam_here(self, at, kind):
         """改一個接縫的轉場（None＝跟著整支），狀態列講一聲。"""
