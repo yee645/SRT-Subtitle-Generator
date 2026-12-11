@@ -64,6 +64,8 @@ else:
     win.show_section("smart")
     wait(150)
     rp = win.review_panel
+    rp.show_settings(True)  # 偵測設定在剪輯器預設收起（E-17a）：展開來量，才量得到一框數字框
+    wait(50)
     area = win.left_pages["smart"].findChild(QScrollArea)
     vp = area.viewport()
 
