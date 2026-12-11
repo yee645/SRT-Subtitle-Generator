@@ -2845,15 +2845,52 @@ class PlayerPanel(QWidget):
         paths = clipbasket.output_paths(self.basket, folder, base)
         cues = [dict(c) for c in self.cues if str(c.get("text", "")).strip()]
         vertical = shorts.resolve_shorts_settings(self._config)  # 直式照智慧剪輯「直式短片」的設定（E-11e2）
-        jobs = [{"timeline": self._with_main_volume(clipbasket.clip_timeline(self.media_path, item, self.main_adjust)),
-                 "output": path, "cues": clipbasket.clip_cues(cues, item),
-                 **({"vertical": dict(vertical, media=self.media_path, start=item["start"], end=item["end"],
-                                      focus_x=clipbasket.focus_of(item, vertical["focus_x"]),  # E-11j2：這段自己的
-                                      source_cues=cues)} if item.get("vertical") else {})}
-                for item, path in zip(self.basket, paths)]
+        try:
+            jobs, cut_count = [], 0
+            for item, path in zip(self.basket, paths):
+                job = {"output": path, "cues": clipbasket.clip_cues(cues, item)}
+                if item.get("vertical"):  # 直式走 shorts（還不套段內剪點，E-16d2 寫明）
+                    job["vertical"] = dict(vertical, media=self.media_path, start=item["start"], end=item["end"],
+                                           focus_x=clipbasket.focus_of(item, vertical["focus_x"]),  # E-11j2
+                                           source_cues=cues)
+                    job["timeline"] = None
+                else:
+                    cut = self._basket_cut(item, cues)
+                    if cut:
+                        job.update(timeline=cut["timeline"], cues=cut["cues"])
+                        cut_count += cut["cut_count"]
+                    else:
+                        job["timeline"] = self._with_main_volume(
+                            clipbasket.clip_timeline(self.media_path, item, self.main_adjust))
+                jobs.append(job)
+        except ValueError as exc:  # BasketError、AssembleError 都是 ValueError
+            self._set_basket(self.basket, f"切片籃沒有開始輸出：{exc}")
+            return False
+        self._basket_cut_count = cut_count
         self.basket_exporter.start(jobs, self.burn_style(), self.output_spec())
         self._set_basket(self.basket, f"正在輸出切片籃…0%（共 {len(jobs)} 支）")
         return True
+
+    def basket_with_tracks(self):
+        """E-16d2：切片籃輸出要不要帶上素材軌（疊加、文字、音樂）與畫面比例；記在設定 qt_basket_tracks，預設要。"""
+        return bool(self._config.get("qt_basket_tracks", True))
+
+    def set_basket_with_tracks(self, on):
+        self._config["qt_basket_tracks"] = bool(on)
+
+    def _basket_cut(self, item, cues):
+        """
+        E-16d2：橫式的一段照時間軸輸出（段內啟用中的剪點剪掉；勾著〔帶上素材軌〕時疊加、文字、音樂、畫面比例
+        跟著帶）。段內沒剪點、也沒有要帶的素材時回傳 None（照舊只輸出主片那一段）。
+        """
+        keep_all = (cutmarks.kept_segments(self.cut_plan["marks"], self.media_duration())
+                    if self._track_cut_count() else None)
+        trimmed = clipbasket.clip_keep(item, keep_all) != clipbasket.clip_keep(item, None)
+        with_tracks = self.basket_with_tracks() and (self._live_track_count() or self.aspect != canvasaspect.DEFAULT)
+        if not trimmed and not with_tracks:
+            return None
+        timeline = self.timeline_for_export() if with_tracks else {"main": [self._main_clip()]}
+        return clipbasket.cut_clip(timeline, cues, item, keep_all)
 
     # ---- E-11e3：切片籃匯出 EDL、審片標記匯出 EDL 標記與 YouTube 章節 ----
 
@@ -2936,7 +2973,8 @@ class PlayerPanel(QWidget):
     def _on_basket_done(self, outputs):
         self.last_basket_export = outputs
         folder = os.path.dirname(outputs[0]) if outputs else ""
-        note = f"輸出了 {len(outputs)} 支到 {folder}（每支旁邊附 .srt）"
+        cuts = getattr(self, "_basket_cut_count", 0)
+        note = f"輸出了 {len(outputs)} 支到 {folder}（每支旁邊附 .srt" + (f"；段內剪掉 {cuts} 處" if cuts else "") + "）"
         self._set_basket(self.basket, note)
         self._set_last_output(outputs[0] if outputs else "", f"切片籃輸出了 {len(outputs)} 支，第一支")
         bar = self.window().statusBar() if hasattr(self.window(), "statusBar") else None
