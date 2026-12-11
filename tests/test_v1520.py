@@ -557,6 +557,9 @@ if old_app_src is not None:
         # 剪輯器 E-14d1：AI 指令列——只送那句話、動作清單、字幕句數（不送字幕文字），AI 只能從程式現有的動作裡挑，
         # 每一步照 ACTIONS 檢查（顏色、範圍、句子編號），不收的寫原因。零 GUI 依賴、不 import config。test_aicommand.py 驗。
         "subtitle/aicommand.py",
+        # 剪輯器 E-13h2b1：專案畫面比例——16:9／9:16／1:1／4:5 畫布大小（短邊跟原片一樣）、主片縮進畫布的位置、
+        # 給 assemble 的時間軸加 width／height。零 GUI 依賴、不 import config。test_canvasaspect.py 驗。
+        "subtitle/canvasaspect.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
