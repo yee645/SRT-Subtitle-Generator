@@ -132,7 +132,9 @@ else:
     vtt_text = open(vtt, encoding="utf-8").read() if os.path.exists(vtt) else ""
     check("VTT 照剪後的時間（第二句 2.2 秒）", "00:00:02.200" in vtt_text, vtt_text)
     check("結果列出三個檔", out.last_outputs == [video, srt, vtt], str(out.last_outputs))
-    check("狀態講照時間軸", "照時間軸" in out.status_label.text(), out.status_label.text())
+    check("狀態講照時間軸、放在哪個資料夾（E-16b）", "照時間軸" in out.status_label.text()
+          and f"在 {out_dir}。" in out.status_label.text(), out.status_label.text())
+    check("〔打開資料夾〕選中剪好的影片（E-16b）", out.reveal_btn.isEnabled() and out.reveal_target() == video)
     check("品牌套版來源換成剪好的那一支", out.branding.source_edit.text() == video)
     check("原片不動", os.path.getsize(main) == main_size)
     check("按鈕字回來", out.finish_btn.text() == "完成輸出（依輸出設定）" and out.finish_btn.isEnabled())

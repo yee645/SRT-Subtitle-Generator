@@ -314,6 +314,7 @@ FEATURE_MAP = (
      "開機在背景開好；只有 Windows 能錄、只在本機）", "player_panel.save_project_btn", "top"),
     ("照剪點輸出", "player_panel.export_btn", "export"),
     ("輸出多軌", "player_panel.assemble_btn", "export"),
+    ("打開輸出的資料夾", "player_panel.reveal_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
     ("一鍵完成輸出（輸出設定、字幕檔、燒錄）", "output_panel", "export"),
     ("單獨匯出一種字幕檔（E-5 獨立成「字幕檔」一段）", "output_panel.single_section", "export"),
@@ -2495,7 +2496,11 @@ class EditorWindow(MainWindow):
             spec_row.addWidget(QLabel(label))
             spec_row.addWidget(p.spec_boxes[field])
         spec_row.addStretch(1)
-        section("video", "剪好的影片", EXPORT_NOTES["video"], videos, spec_row, p.spec_label)
+        # E-16b：剛輸出的檔（完整路徑）＋〔打開資料夾〕
+        reveal_row = QHBoxLayout()
+        reveal_row.addWidget(_secondary(p.output_note), 1)
+        reveal_row.addWidget(self._iconify(p.reveal_btn, "open"))
+        section("video", "剪好的影片", EXPORT_NOTES["video"], videos, spec_row, p.spec_label, reveal_row)
         out.single_heading.hide()  # 這一段的標題、說明就是它
         out.single_note.hide()
         self.export_pack_btn = QPushButton("多語字幕包…")
