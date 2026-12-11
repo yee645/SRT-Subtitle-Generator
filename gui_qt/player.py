@@ -379,7 +379,7 @@ class PlayerPanel(QWidget):
         self.open_btn = QPushButton("開啟影片")
         self.subs_btn = QPushButton("載入字幕")
         self.generate_btn = QPushButton("生成字幕…")
-        self.generate_btn.setToolTip("從這支影片的聲音生成字幕（Whisper 語音轉寫，或照貼上的文字稿對齊時間）")
+        self.generate_btn.setToolTip("從這支影片的聲音生成字幕（Whisper 語音轉寫，或照貼上的文字稿對齊時間——講稿、歌詞都可以）")
         self.generate_btn.setEnabled(False)
         self.generate_dialog = None
         self.open_project_btn = QPushButton("開專案…")
