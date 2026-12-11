@@ -265,7 +265,7 @@ def _seam(seam):
     if not assemble.MIN_TRANSITION <= duration <= assemble.MAX_TRANSITION:
         raise ProjectError(f"接縫轉場的長度要在 {assemble.MIN_TRANSITION:g}～{assemble.MAX_TRANSITION:g} 秒之間")
     out = {"type": kind, "duration": duration}
-    # E-13c2：個別改過的接縫 [{"at": 下一段在原片從哪一秒開始, "type"}]，照 at 排、同一個接縫只留最後一筆；沒有就不寫
+    # E-13c2：個別改過的接縫 [{"at": 下一段在原片從哪一秒開始, "type"(, "duration")}]，照 at 排、同一個接縫只留最後一筆；沒有就不寫
     own = {}
     seams = seam.get("seams") or []
     if not isinstance(seams, list):
@@ -279,9 +279,14 @@ def _seam(seam):
         kind = item.get("type") or ""
         if kind not in SEAM_TYPES:
             raise ProjectError(f"不認得的接縫轉場：{kind!r}")
-        own[at] = kind
+        own[at] = {"at": at, "type": kind}
+        if "duration" in item:  # E-13c3b1：這個接縫自己的長度（省略＝跟整支一樣）
+            length = round(_finite(item["duration"], "接縫轉場的長度"), 3)
+            if not assemble.MIN_TRANSITION <= length <= assemble.MAX_TRANSITION:
+                raise ProjectError(f"接縫轉場的長度要在 {assemble.MIN_TRANSITION:g}～{assemble.MAX_TRANSITION:g} 秒之間")
+            own[at]["duration"] = length
     if own:
-        out["seams"] = [{"at": at, "type": own[at]} for at in sorted(own)]
+        out["seams"] = [own[at] for at in sorted(own)]
     return out
 
 

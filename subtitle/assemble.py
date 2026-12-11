@@ -1271,8 +1271,9 @@ def seam_plan(keep, transition=None) -> list:
     """
     E-13c2：每個接縫用哪一種轉場：[每段保留片段一個，None＝第一段或硬切，否則 {"type", "duration"}]。
     transition：{"type", "duration", "seams"}——type 是整支的預設（"" 或省略＝硬切），
-    seams 是個別改過的接縫 [{"at": 下一段在原片從哪一秒開始（`seam_key`）, "type": 轉場或 ""＝這個接縫硬切}]；
-    對不上的（那段已經剪掉或改了範圍）不管。長度大家一樣。整個省略＝全部硬切。
+    seams 是個別改過的接縫 [{"at": 下一段在原片從哪一秒開始（`seam_key`）, "type": 轉場或 ""＝這個接縫硬切,
+    "duration": 這個接縫自己的長度（E-13c3b1，可省略＝跟整支一樣）}]；
+    對不上的（那段已經剪掉或改了範圍）不管。整個省略＝全部硬切。
     """
     plan = [None] * len(keep)
     if not transition:
@@ -1289,14 +1290,19 @@ def seam_plan(keep, transition=None) -> list:
         if not isinstance(item, dict) or isinstance(item.get("at"), bool) \
                 or not isinstance(item.get("at"), (int, float)) or not math.isfinite(item["at"]):
             raise AssembleError("剪點接縫的 seams 每一項要是 {\"at\": 秒, \"type\"}")
-        own[seam_key(item["at"])] = item.get("type") or ""
+        if "duration" in item and (isinstance(item["duration"], bool) or not isinstance(item["duration"], (int, float))):
+            raise AssembleError("剪點接縫的 seams 每一項的 duration 要是秒數")
+        own[seam_key(item["at"])] = (item.get("type") or "", item.get("duration", duration))
     # 先檢查一遍（片子只有一段、用不到也一樣）：寫錯的種類或長度不要等到有接縫才發現
-    for kind in {base, *own.values()} - {""}:
-        _transition({"type": kind, "duration": duration}, "剪點接縫", 2)
+    if base:
+        _transition({"type": base, "duration": duration}, "剪點接縫", 2)
+    for kind, length in own.values():
+        if kind:  # 硬切的接縫用不到長度
+            _transition({"type": kind, "duration": length}, "剪點接縫", 2)
     for k in range(1, len(keep)):
-        kind = own.get(seam_key(keep[k][0]), base)
+        kind, length = own.get(seam_key(keep[k][0]), (base, duration))
         if kind:
-            plan[k] = _transition({"type": kind, "duration": duration}, "剪點接縫", 2)
+            plan[k] = _transition({"type": kind, "duration": length}, "剪點接縫", 2)
     return plan
 
 
