@@ -554,6 +554,9 @@ if old_app_src is not None:
         # 剪輯器 E-14c5：AI 精華片段建議——只送字幕文字（不送時間，回句子編號在本機換成時間）、檢查建議
         # （5～90 秒、一批最多 3 段、重疊的不收）、勾了才加進切片籃。零 GUI 依賴、不 import config。test_aihighlights.py 驗。
         "subtitle/aihighlights.py",
+        # 剪輯器 E-14d1：AI 指令列——只送那句話、動作清單、字幕句數（不送字幕文字），AI 只能從程式現有的動作裡挑，
+        # 每一步照 ACTIONS 檢查（顏色、範圍、句子編號），不收的寫原因。零 GUI 依賴、不 import config。test_aicommand.py 驗。
+        "subtitle/aicommand.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
