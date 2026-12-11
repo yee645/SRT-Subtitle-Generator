@@ -109,7 +109,8 @@ MENUS = (
               ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("一鍵剪口播", "player_panel.talk_btn", ""), ("AI 建議剪點…", "@open_ai_cuts", ""), ("片段照時間排回", "@reset_order", ""), None,
               ("加審片標記", "@add_marker", "M"), ("下一個標記", "@step_marker:1", "Shift+M"),
               ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
-              ("入點到出點加進切片籃", "@add_to_basket", "B"), ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
+              ("入點到出點加進切片籃", "@add_to_basket", "B"), ("AI 找精華片段…", "@open_ai_highlights", ""),
+              ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
               ("尋找取代", "@_find", "Ctrl+F"), ("AI 校對字幕…", "@open_ai_proof", ""))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
               ("效果", "@show_section:effects", ""), ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
@@ -1877,6 +1878,17 @@ class EditorWindow(MainWindow):
         dlg = getattr(self, "ai_cuts_dialog", None)
         if dlg is None:
             dlg = self.ai_cuts_dialog = ai_cuts.AICutsDialog(self.player_panel, self)
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        return dlg
+
+    def open_ai_highlights(self):
+        """編輯 →〔AI 找精華片段…〕（E-14c5）。不擋住剪輯器（邊看邊決定）；再開是同一個。回傳對話框。"""
+        from gui_qt import ai_highlights  # noqa: PLC0415 — 用到才載入
+        dlg = getattr(self, "ai_highlights_dialog", None)
+        if dlg is None:
+            dlg = self.ai_highlights_dialog = ai_highlights.AIHighlightsDialog(self.player_panel, self)
         dlg.refresh()
         dlg.show()
         dlg.raise_()
