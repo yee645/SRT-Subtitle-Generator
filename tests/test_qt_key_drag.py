@@ -8,6 +8,8 @@
 3. 拖到一半按 Esc：放回原本的、什麼都不送出、狀態列清掉。
 4. 拖過頭：夾在這一段的長度裡；撞到別的菱形：蓋掉那一個。
 5. 音樂的音量菱形也能拖；鎖住的軌拖不動。
+6. 主片縮放的菱形（E-13g6）：拖的時候狀態列寫秒數、放開才改主片的關鍵影格（值不變、預覽照新的時間）；Esc 放棄；
+   撞到別的蓋掉；輸出中拖了不改、菱形回原位。
 """
 import copy
 import os
@@ -216,6 +218,48 @@ else:
     drag(key_point("music", 0, 1.5), key_point("music", 0, 0.2))
     check("鎖住的軌：拖不動", times("music") == before, str(times("music")))
     p.toggle_lock("music")
+
+    # ----- 6 -----
+    p.set_main_keys({"zoom": [{"t": 1.0, "v": 1.0, "ease": "linear"}, {"t": 4.0, "v": 2.0, "ease": "linear"}]})
+    wait(30)
+
+    def main_point(t):
+        pt = tv.mapFromScene(QPointF(t * pps, tv._main_key_y))
+        return QPoint(pt.x(), pt.y())
+
+    def zoom_times():
+        return [k["t"] for k in p.main_keys.get("zoom", [])]
+
+    check("主片菱形抓得到", tv.main_key_at(main_point(4.0)) == 4.0 and tv.main_key_at(main_point(2.5)) is None)
+    check("主片那一列的上面抓不到", tv.main_key_at(main_point(4.0) - QPoint(0, 20)) is None)
+    QTest.mouseMove(tv.viewport(), main_point(1.0))
+    wait(20)
+    check("滑過主片菱形游標變左右箭頭", tv.viewport().cursor().shape() == Qt.SizeHorCursor)
+    hints.clear()
+    drag(main_point(4.0), main_point(3.0), release=False)
+    check("拖的時候：狀態列寫秒數、菱形跟著動、主片還沒改", hints and hints[-1].startswith("縮放關鍵影格 3.00 秒")
+          and any(abs(x - 3.0 * pps) < 2 for x in tv.main_key_marks()) and zoom_times() == [1.0, 4.0],
+          str((hints[-1:], tv.main_key_marks())))
+    QTest.mouseRelease(tv.viewport(), Qt.LeftButton, Qt.NoModifier, main_point(3.0))
+    wait(30)
+    check("放開：改主片的關鍵影格、值不變", [(k["t"], k["v"]) for k in p.main_keys["zoom"]] == [(1.0, 1.0), (3.0, 2.0)]
+          and hints[-1] == "", str(p.main_keys))
+    check("預覽照新的時間（3 秒放大 2 倍）", abs(p.main_zoom_now(3.0) - 2.0) < 1e-6)
+    drag(main_point(3.0), main_point(4.5), release=False)
+    QTest.keyClick(tv, Qt.Key_Escape)
+    wait(20)
+    QTest.mouseRelease(tv.viewport(), Qt.LeftButton, Qt.NoModifier, main_point(4.5))
+    wait(20)
+    check("Esc：主片不改、菱形回原位", zoom_times() == [1.0, 3.0]
+          and any(abs(x - 3.0 * pps) < 2 for x in tv.main_key_marks()), str(tv.main_key_marks()))
+    drag(main_point(1.0), main_point(3.0))
+    check("撞到別的：蓋掉那一個", [(k["t"], k["v"]) for k in p.main_keys["zoom"]] == [(3.0, 1.0)], str(p.main_keys))
+    p.set_main_keys({"zoom": [{"t": 1.0, "v": 1.0, "ease": "linear"}, {"t": 4.0, "v": 2.0, "ease": "linear"}]})
+    p.track_exporter.busy = True
+    drag(main_point(4.0), main_point(2.0))
+    check("輸出中：拖了不改、菱形回原位", zoom_times() == [1.0, 4.0]
+          and any(abs(x - 4.0 * pps) < 2 for x in tv.main_key_marks()), str(tv.main_key_marks()))
+    p.track_exporter.busy = False
 
     win.close()
     shutil.rmtree(tmp, ignore_errors=True)

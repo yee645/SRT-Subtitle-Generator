@@ -80,6 +80,7 @@ from subtitle import cliptiles
 from subtitle import cueanim
 from subtitle import clipwave
 from subtitle import cueedit
+from subtitle import keyframes as keyframes_mod
 from subtitle import cutmarks as cutmarks_mod
 from subtitle import designtokens
 from subtitle import effectdrop
@@ -437,6 +438,7 @@ class TimelineView(QGraphicsView):
     trackToggleRequested = Signal(str)            # 軌道標頭按了眼睛／喇叭（E-12h）：哪一軌
     contextMenuRequested = Signal(object, str, str)  # 右鍵（E-12o）：螢幕座標、按在哪一列、選到什麼（"cue"／"track"／"main"／""）
     effectDropped = Signal(str, str, str, float)  # E-13c3a：效果區拖進來的（種類、代號、落在哪一列、第幾秒）
+    mainKeyMoved = Signal(float, float)           # E-13g6：主片縮放的小菱形從第幾秒拖到第幾秒（原檔的秒數）
     fadeDragHint = Signal(str)                    # 拖淡入淡出把手（E-12e）：一句話寫現在幾秒（放開或放棄是 ""）
 
     def __init__(self, parent=None, heights=None, inline_notes=True):
@@ -510,6 +512,8 @@ class TimelineView(QGraphicsView):
         # 拖淡入淡出把手（E-12e）：(第幾段, "fade_in"/"fade_out", 按下時的 dict, 按下的秒, 原本幾秒)
         self._fade_drag = None
         self._key_drag = None  # E-13g5：拖關鍵影格小菱形 (哪一軌, 第幾段, 原本第幾秒, 原本的 dict, 按下的秒數)
+        self._main_key_drag = None  # E-13g6：拖主片縮放的小菱形 (原本第幾秒, 按下的秒數, 原本的時間清單, 現在第幾秒)
+        self._main_key_y = None  # 主片小菱形畫在哪一條（場景 y）；沒畫是 None
         self.tracks_off = set()  # 關掉的軌（E-12h；播放器那邊決定，這裡只照著畫）
         self.tracks_locked = set()  # 鎖住的軌（E-12j）：不能拖、修、拖淡入淡出把手
         # 音樂塊上的波形（E-12k）：音樂檔 → 峰值表（抽不到是 None，不再抽）；背景抽、抽好重畫音樂軌
@@ -691,6 +695,7 @@ class TimelineView(QGraphicsView):
         for item in self.main_items:
             self.scene_.removeItem(item)
         self.main_items = []
+        self._main_key_y = None  # E-13g6：底下畫了小菱形才記
         pps = self.px_per_sec
         y, h = self.row_y["thumbs"], self.row_h["thumbs"]
         for index, (start, end) in enumerate(self.main_segments):
@@ -729,6 +734,7 @@ class TimelineView(QGraphicsView):
         if times and self.main_segments:  # E-13g4b2：主片縮放的關鍵影格（同疊加塊下緣的小菱形）
             r = KEY_MARK_PX / 2.0
             ym = y + h - r - 2
+            self._main_key_y = ym
             for t in times:
                 x = t * pps
                 mark = QGraphicsPolygonItem(QPolygonF([QPointF(x, ym - r), QPointF(x + r, ym), QPointF(x, ym + r),
@@ -737,7 +743,7 @@ class TimelineView(QGraphicsView):
                 mark.setPen(QPen(self.colors["fade_edge"], 1))
                 mark.setZValue(7.5)
                 mark.setAcceptedMouseButtons(Qt.NoButton)
-                mark.setToolTip(f"主片縮放的關鍵影格（{t:.2f} 秒；屬性面板「主片段」可以改）")
+                mark.setToolTip(f"主片縮放的關鍵影格（{t:.2f} 秒；左右拖改時間，屬性面板「主片段」可以改值）")
                 mark.setData(0, "main_key")
                 mark.setData(1, x)
                 self.scene_.addItem(mark)
@@ -749,6 +755,22 @@ class TimelineView(QGraphicsView):
         if times != getattr(self, "main_key_times", []):
             self.main_key_times = times
             self._build_main()
+
+    def main_key_at(self, view_pos):
+        """E-13g6：視窗座標有沒有抓到主片縮放的小菱形：回傳那個關鍵影格是原檔第幾秒，沒有回傳 None。"""
+        times = getattr(self, "main_key_times", [])
+        if not times or self._main_key_y is None or not self.main_segments:
+            return None
+        scene = self.mapToScene(int(view_pos.x()), int(view_pos.y()))
+        r = KEY_MARK_PX / 2.0
+        if abs(scene.y() - self._main_key_y) > r + 2:
+            return None
+        best = None
+        for t in times:
+            gap = abs(scene.x() - t * self.px_per_sec)
+            if gap <= r + 2 and (best is None or gap < best[0]):
+                best = (gap, t)
+        return best[1] if best else None
 
     def main_key_marks(self):
         """畫面軌上畫著的縮放小菱形的 x（測試用）。"""
@@ -852,7 +874,7 @@ class TimelineView(QGraphicsView):
         locked = set(locked or ())
         if locked != self.tracks_locked:
             self.tracks_locked = locked
-            self._track_drag = self._track_trim = self._fade_drag = self._key_drag = None
+            self._track_drag = self._track_trim = self._fade_drag = self._key_drag = self._main_key_drag = None
             self._build_tracks()
             self.rowsChanged.emit()  # 標頭重畫
 
@@ -1525,7 +1547,7 @@ class TimelineView(QGraphicsView):
 
     def _busy(self):
         """正在拖東西（拖到一半按右鍵不跳選單）。"""
-        return bool(self._main_trim or self._fade_drag or self._key_drag or self._track_trim or self._track_drag or self._cut_drag
+        return bool(self._main_trim or self._fade_drag or self._key_drag or self._main_key_drag or self._track_trim or self._track_drag or self._cut_drag
                     or self._edge_drag or self._dragging)
 
     def contextMenuEvent(self, event):  # noqa: N802
@@ -1541,6 +1563,14 @@ class TimelineView(QGraphicsView):
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.LeftButton and self.duration > 0:
             pos = event.position()
+            main_key = self.main_key_at(pos)
+            if main_key is not None:
+                # E-13g6：拖主片縮放的小菱形（原檔的秒數），放開才送出、Esc 放棄
+                pressed = self.mapToScene(int(pos.x()), 0).x() / self.px_per_sec
+                self._main_key_drag = (main_key, pressed, list(self.main_key_times), main_key)
+                self.setFocus(Qt.MouseFocusReason)
+                event.accept()
+                return
             key = self.key_handle_at(pos)
             if key is not None:
                 # E-13g5：拖關鍵影格小菱形（同一時間的每個值一起拖），放開才送出、Esc 放棄
@@ -1664,6 +1694,17 @@ class TimelineView(QGraphicsView):
             self._build_main()
             event.accept()
             return
+        if self._main_key_drag:
+            t0, pressed, times0, _now = self._main_key_drag
+            delta = self.mapToScene(int(pos.x()), 0).x() / self.px_per_sec - pressed
+            new_t = round(min(max(t0 + delta, 0.0), self.duration), 3)
+            self._main_key_drag = (t0, pressed, times0, new_t)
+            others = [t for t in times0 if t != t0 and abs(t - new_t) >= keyframes_mod.NEAR]
+            self.main_key_times = sorted(others + [new_t])
+            self._build_main()
+            self.fadeDragHint.emit(f"縮放關鍵影格 {new_t:.2f} 秒（放開套用、Esc 放棄）")
+            event.accept()
+            return
         if self._key_drag:
             kind, index, t0, item0, pressed = self._key_drag
             start, end = self.track_span(kind, index)
@@ -1773,7 +1814,8 @@ class TimelineView(QGraphicsView):
         hit = self.cue_hit(pos)
         track = self.track_part(pos)
         main = self.main_hit(pos)
-        if self.fade_handle_at(pos) is not None or self.key_handle_at(pos) is not None:
+        if (self.fade_handle_at(pos) is not None or self.key_handle_at(pos) is not None
+                or self.main_key_at(pos) is not None):
             self.viewport().setCursor(Qt.SizeHorCursor)  # 淡入淡出把手（E-12e）、關鍵影格小菱形（E-13g5）
         elif main is not None and main[1] != cueedit.BODY:
             self.viewport().setCursor(Qt.SizeHorCursor)  # 主片片段的邊：拖曳修頭尾（E-10b）
@@ -1802,6 +1844,16 @@ class TimelineView(QGraphicsView):
             start, end = self.main_segments[index]
             if (start, end) != (start0, end0):
                 self.mainSegmentTrimmed.emit(index, part, start if part == cueedit.START else end)
+            event.accept()
+            return
+        if self._main_key_drag:
+            t0, _pressed, times0, now = self._main_key_drag
+            self._main_key_drag = None
+            self.fadeDragHint.emit("")
+            self.main_key_times = times0  # 播放器改好再照它送回來的畫（輸出中不給改就回到原本的）
+            self._build_main()
+            if abs(now - t0) >= keyframes_mod.NEAR:
+                self.mainKeyMoved.emit(t0, now)
             event.accept()
             return
         if self._key_drag:
@@ -1891,6 +1943,14 @@ class TimelineView(QGraphicsView):
             self._track_trim = None
             self.tracks[kind][index] = dict(item0)
             self._refresh_track(kind, index)
+            event.accept()
+            return
+        if event.key() == Qt.Key_Escape and self._main_key_drag:
+            # 拖主片縮放的小菱形拖到一半反悔（E-13g6）：放回原本的，什麼都不送出
+            self.main_key_times = self._main_key_drag[2]
+            self._main_key_drag = None
+            self._build_main()
+            self.fadeDragHint.emit("")
             event.accept()
             return
         if event.key() == Qt.Key_Escape and self._key_drag:
