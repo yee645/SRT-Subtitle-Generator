@@ -563,6 +563,9 @@ if old_app_src is not None:
         # E-13c3b2b〔預覽這個轉場〕：只剪一個接縫前後那一小段給 assemble.render。零 GUI 依賴、不 import config。
         # test_seam_preview.py 驗。
         "subtitle/seampreview.py",
+        # 剪輯器 E-14b3：AI 照字幕推薦配樂與音效——只送字幕文字（不送時間、素材庫內容），在本機照搜尋詞對素材庫、
+        # 勾了才放上音樂軌。零 GUI 依賴、不 import config。test_aisound.py 驗。
+        "subtitle/aisound.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
