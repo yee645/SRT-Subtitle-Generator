@@ -98,7 +98,7 @@ MENUS = (
               ("專案模板…", "@open_project_templates", ""),
               ("AI 助手設定…", "@open_ai_settings", ""), ("AI 產生發佈資訊…", "@open_ai_publish", ""),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
-              ("匯出…", "export_button", "Ctrl+E"), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
+              ("匯出…", "export_button", "Ctrl+E"), ("時間軸匯出 EDL…", "player_panel.timeline_edl_btn", ""), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
               ("審片標記匯出 EDL…", "marker_list.edl_btn", ""), ("審片標記複製成 YouTube 章節", "marker_list.chapters_btn", ""),
               None, ("關閉視窗", "@close", ""))),
     ("編輯", (("復原", "player_panel.undo_btn", "Ctrl+Z"), ("重做", "player_panel.redo_btn", "Ctrl+Shift+Z"), None,
@@ -269,6 +269,7 @@ FEATURE_MAP = (
     ("切片籃（E-11e1，新功能：I／O 標好按 B 加進來、取名、排順序、一次輸出多支）", "basket_list", "inspector"),
     ("審片段落加進切片籃（E-11e2，新功能：選取的段落一段一支）", "review_panel.basket_btn", "left:smart"),
     ("切片籃匯出 EDL（E-11e3，新功能：Premiere／Resolve）", "basket_list.edl_btn", "inspector"),
+    ("時間軸匯出 EDL（E-16e：剪好的主軌給 Premiere／Resolve 精修，29.97 丟格）", "player_panel.timeline_edl_btn", "export"),
     ("切片籃照時間軸輸出（E-16d2：段內剪點照剪、可以帶上疊加、文字、音樂）", "basket_list.tracks_box", "inspector"),
     ("輸出規格（E-11f，新功能：尺寸、幀率、品質、聲音）", "player_panel.spec_label", "export"),
     ("審片標記匯出章節與 EDL（E-11e3，新功能：YouTube 章節、Resolve 標記）", "marker_list.chapters_btn", "inspector"),
@@ -2552,6 +2553,7 @@ class EditorWindow(MainWindow):
         for btn, icon_name in ((p.export_btn, "cut"), (p.assemble_btn, "batch")):
             videos.addWidget(self._iconify(btn, icon_name))
         videos.addWidget(p.burn_box)
+        videos.addWidget(self._iconify(p.timeline_edl_btn, "export"))  # E-16e
         videos.addStretch(1)
         # E-11f：輸出規格（解析度、幀率、品質、聲音），預設照原片
         spec_row = QHBoxLayout()

@@ -122,3 +122,66 @@ def chapter_problems(result):
     """章節檢查裡不合 YouTube 規則的那幾條（✘），一條一句。"""
     return [f"{f['title']}：{f['detail']}" for f in result.get("findings", ())
             if f.get("level") == chaptercheck.LEVEL_BAD]
+
+
+# ---- E-16e：整條時間軸（剪點剪好、照重排的順序）匯出 EDL ----
+
+DF_RATES = ((29.97, 30, 2), (59.94, 60, 4))  # (實際影格率, 名目影格率, 每分鐘丟幾個號碼)
+
+
+def drop_frame(fps):
+    """29.97／59.94 這類 NTSC 影格率要用丟格時間碼（跟牆上的時鐘對得上）；回傳 (名目影格率, 丟幾個) 或 None。"""
+    try:
+        value = float(fps)
+    except (TypeError, ValueError):
+        return None
+    for real, nominal, drop in DF_RATES:
+        if abs(value - real) < 0.02:
+            return nominal, drop
+    return None
+
+
+def df_timecode(total, nominal=30, drop=2):
+    """第幾格 → 丟格時間碼 HH:MM:SS;FF（每分鐘開頭丟 drop 個號碼，逢十分鐘不丟）。"""
+    total = max(int(total), 0)
+    per_10min = nominal * 600 - drop * 9
+    per_min = nominal * 60 - drop
+    tens, rest = divmod(total, per_10min)
+    total += drop * 9 * tens + (drop * ((rest - drop) // per_min) if rest > drop else 0)
+    frame = total % nominal
+    secs = total // nominal
+    hours, rest = divmod(secs, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d};{frame:02d}"
+
+
+def timeline_edl(keep, clip_name, fps=30, title="TIMELINE"):
+    """
+    剪好的主軌 → CMX3600 EDL：keep 是照輸出順序的保留片段（原片的秒數；`cutmarks.export_plan` 的 "keep"，
+    重排過就是重排的順序），每一段一個影音事件（AA/V）一段接一段排。29.97／59.94 用丟格時間碼
+    （`FCM: DROP FRAME`、`;` 分格），其他照 `edl_fps` 取整數。空的丟 ValueError。
+    """
+    keep = [(float(a), float(b)) for a, b in keep or () if float(b) > float(a)]
+    if not keep:
+        raise ValueError("時間軸是空的：沒有東西可以匯出")
+    df = drop_frame(fps)
+    rate = float(fps) if df else edl_fps(fps)
+
+    def count(seconds):
+        return int(math.floor(max(seconds, 0.0) * rate + 0.5))
+
+    def tc(total):
+        return df_timecode(total, *df) if df else frame_timecode(total, rate)
+
+    lines = [f"TITLE: {_clean(title) or 'TIMELINE'}", f"FCM: {'DROP FRAME' if df else 'NON-DROP FRAME'}", ""]
+    record = 0
+    name = _clean(os.path.basename(clip_name))
+    for n, (start, end) in enumerate(keep, 1):
+        a, b = count(start), count(end)
+        if b <= a:
+            continue
+        lines.append(f"{n:03d}  AX       AA/V  C        {tc(a)} {tc(b)} {tc(record)} {tc(record + b - a)}")
+        lines.append(f"* FROM CLIP NAME: {name}")
+        lines.append("")
+        record += b - a
+    return "\n".join(lines)
