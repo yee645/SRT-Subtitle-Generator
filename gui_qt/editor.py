@@ -95,7 +95,7 @@ MENUS = (
               ("開專案…", "player_panel.open_project_btn", ""), ("存專案", "player_panel.save_project_btn", "Ctrl+S"),
               ("把素材收進專案資料夾…", "@collect_assets", ""),
               ("專案模板…", "@open_project_templates", ""),
-              ("AI 助手設定…", "@open_ai_settings", ""),
+              ("AI 助手設定…", "@open_ai_settings", ""), ("AI 產生發佈資訊…", "@open_ai_publish", ""),
               ("存字幕", "player_panel.save_btn", "Ctrl+Alt+S"), None,
               ("匯出…", "export_button", "Ctrl+E"), ("切片籃匯出 EDL…", "basket_list.edl_btn", ""),
               ("審片標記匯出 EDL…", "marker_list.edl_btn", ""), ("審片標記複製成 YouTube 章節", "marker_list.chapters_btn", ""),
@@ -1866,6 +1866,17 @@ class EditorWindow(MainWindow):
         dlg = getattr(self, "ai_proof_dialog", None)
         if dlg is None:
             dlg = self.ai_proof_dialog = ai_proof.AIProofDialog(self.player_panel, self)
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        return dlg
+
+    def open_ai_publish(self):
+        """檔案 →〔AI 產生發佈資訊…〕（E-14c3b）。不擋住剪輯器；再開是同一個。回傳對話框。"""
+        from gui_qt import ai_publish  # noqa: PLC0415 — 用到才載入
+        dlg = getattr(self, "ai_publish_dialog", None)
+        if dlg is None:
+            dlg = self.ai_publish_dialog = ai_publish.AIPublishDialog(self.player_panel, self)
         dlg.refresh()
         dlg.show()
         dlg.raise_()
