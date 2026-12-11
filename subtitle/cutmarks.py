@@ -371,15 +371,51 @@ def remap_time(t, keep):
     return round(new_start, 3)
 
 
+def _in_keep(t, keep):
+    return any(float(a) - _EPS <= t < float(b) + _EPS for a, b in keep)
+
+
+def _squash(text):
+    return "".join(str(text or "").split())
+
+
+def strip_cut_words(cue, keep):
+    """
+    E-16f：剪掉的聲音裡的字（口頭禪、重講）從字幕文字裡一起拿掉。只在有逐字時間、而且逐字拼起來
+    就是字幕文字（不算空白）時才改——字幕被人改過就照原樣（寧可漏改、不可改錯）。字的中點落在 keep 外面＝被剪掉。
+    回傳新的一句（沒被剪到的字回傳原本那一句）；字全被剪光回傳 None。
+    """
+    words = cue.get("words") or []
+    if not words or not all("start" in w and "end" in w for w in words):
+        return cue
+    if _squash("".join(str(w.get("word", "")) for w in words)) != _squash(cue.get("text", "")):
+        return cue
+    kept = [w for w in words if _in_keep((float(w["start"]) + float(w["end"])) / 2, keep)]
+    if len(kept) == len(words):
+        return cue
+    pieces = [str(w.get("word", "")) for w in kept]
+    # 英文逐字有的自帶前面的空白（Whisper），有的沒有：原文有空白、逐字又沒帶，就用空白接
+    sep = " " if " " in str(cue.get("text", "")).strip() and not any(
+        str(w.get("word", "")).startswith(" ") for w in words[1:]) else ""
+    text = " ".join(sep.join(pieces).split())
+    if not text:
+        return None
+    return dict(cue, text=text, words=[dict(w) for w in kept])
+
+
 def remap_cues(cues, keep, min_len=MIN_CUE, mapper=None):
     """
     字幕對齊到剪後的時間軸。回傳 (新字幕, 拿掉幾句)：剪後短於 min_len 秒的拿掉。
-    逐字時間（words）跟著對齊；其餘欄位不變。mapper：換一套「原本第幾秒 → 剪後第幾秒」
+    逐字時間（words）跟著對齊；剪掉的字從文字裡一起拿掉（E-16f，`strip_cut_words`）；其餘欄位不變。mapper：換一套「原本第幾秒 → 剪後第幾秒」
     （多軌接縫有轉場時用 `assemble.cut_time`），省略＝`remap_time`。
     """
     remap = mapper or (lambda t: remap_time(t, keep))
     out, dropped = [], 0
     for cue in cues:
+        cue = strip_cut_words(cue, keep)  # E-16f：剪掉的字從文字裡拿掉
+        if cue is None:
+            dropped += 1
+            continue
         start, end = remap(cue["start"]), remap(cue["end"])
         if end - start < min_len - 1e-9:
             dropped += 1
@@ -852,6 +888,10 @@ def remap_cues_ordered(cues, ordered, min_len=MIN_CUE, mapper=None):
     remap = mapper or (lambda t: remap_ordered(t, ordered))
     out, dropped = [], 0
     for cue in cues:
+        cue = strip_cut_words(cue, ordered)  # E-16f
+        if cue is None:
+            dropped += 1
+            continue
         best, best_len = None, 0.0
         for start, end in ordered:
             a, b = max(float(cue["start"]), start), min(float(cue["end"]), end)
