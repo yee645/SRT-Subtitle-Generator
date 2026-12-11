@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import exporter, finishplan, importer, pipeline
+from subtitle import exporter, finishplan, importer, pipeline, reveal
 from subtitle.audio import MAX_TARGET_LUFS, MIN_TARGET_LUFS, clamp_target
 from subtitle.burner import ffmpeg_available
 from subtitle.errors import describe_exception
@@ -200,7 +200,15 @@ class OutputPanel(QWidget):
         status.addWidget(self.progress_bar)
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
-        status.addWidget(self.status_label)
+        # E-16b：輸出完〔打開資料夾〕（選中剛輸出的影片；沒有影片選第一個字幕檔）
+        self.reveal_btn = QPushButton("打開資料夾")
+        self.reveal_btn.setToolTip("在檔案總管裡打開剛輸出的檔所在的資料夾（Windows 會選中那個檔）")
+        self.reveal_btn.setEnabled(False)
+        self.reveal_btn.clicked.connect(lambda _c=False: self.reveal_output())
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status_label, 1)
+        status_row.addWidget(self.reveal_btn)
+        status.addLayout(status_row)
         self.result_box = QPlainTextEdit()
         self.result_box.setReadOnly(True)
         self.result_box.setPlaceholderText("（輸出的檔案會列在這裡）")
@@ -273,6 +281,7 @@ class OutputPanel(QWidget):
         for widget in (*self.format_boxes.values(), self.burn_box, self.dir_edit, self.dir_btn):
             widget.setEnabled(not busy)
         self.finish_btn.setEnabled(not busy)
+        self.reveal_btn.setEnabled(not busy and bool(self.reveal_target()))
         for btn in self.export_btns.values():
             btn.setEnabled(not busy and count > 0)
 
@@ -395,12 +404,25 @@ class OutputPanel(QWidget):
         self.last_outputs = outputs
         self.result_box.setPlainText("\n".join([f"→ {path}" for path in outputs] + problems))
         self._done()
-        text = (f"完成輸出（照時間軸）：{os.path.basename(job['media'])} 共產生 {len(outputs)} 個檔案。"
+        text = (f"完成輸出（照時間軸）：{os.path.basename(job['media'])} 共產生 {len(outputs)} 個檔案，"
+                f"{reveal.where(result['output'])}。"
                 "下面品牌套版的來源已換成剛輸出的這一支。")
         if result.get("dropped"):
             text += f"有 {result['dropped']} 句整句被剪掉。"
         self.branding.set_source(result["output"])
         self.status_label.setText(text)
+
+    def reveal_target(self):
+        """〔打開資料夾〕要選中哪一個：剛輸出的影片，沒有影片就第一個檔；還沒輸出過是空字串。"""
+        outputs = self.last_outputs or []
+        return next((p for p in outputs if p.lower().endswith(".mp4")), outputs[0] if outputs else "")
+
+    def reveal_output(self):
+        target = self.reveal_target()
+        if reveal.reveal(target):
+            return True
+        self.status_label.setText(f"打不開資料夾（檔案可能被搬走了）：{target}")
+        return False
 
     def _refuse(self, text):
         self.status_label.setText(text)
@@ -431,7 +453,8 @@ class OutputPanel(QWidget):
         self.last_outputs = outputs
         self.result_box.setPlainText("\n".join(f"→ {path}" for path in outputs))
         self._done()
-        text = f"完成輸出：{os.path.basename(self._pending_media)} 共產生 {len(outputs)} 個檔案。"
+        text = f"完成輸出：{os.path.basename(self._pending_media)} 共產生 {len(outputs)} 個檔案，" \
+               f"{reveal.where(self.reveal_target())}。"
         if burned:
             self.branding.set_source(burned)  # 建議順序：燒錄→套版
             text += "下面品牌套版的來源已換成剛燒好的這一支。"

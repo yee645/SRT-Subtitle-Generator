@@ -108,6 +108,7 @@ else:
           and "還在一般版" not in qt_app.STATUS_INTRO and "先用一般版" not in qt_app.STATUS_INTRO)
     check("開始前先套用逐句校對改到一半的", out.before_output == win.cue_panel.commit)
     check("還沒字幕：單獨匯出的鈕灰掉", not any(b.isEnabled() for b in out.export_btns.values()))
+    check("還沒輸出過：〔打開資料夾〕灰掉（E-16b）", not out.reveal_btn.isEnabled() and out.reveal_target() == "")
 
     # ----- 3a. 沒字幕、沒影片 -----
     check("沒字幕：不開始、講原因", out.finish_output() is False and out.status_label.text() == op.NO_CUES)
@@ -220,8 +221,18 @@ else:
           and "改過的第一句" in open(new_srt, encoding="utf-8").read())
     check("ASS 內容＝exporter（帶目前的字幕樣式）",
           open(ass, encoding="utf-8").read() == exporter.cues_to_ass(final_cues, cfg["subtitle_style"]))
-    check("狀態列與清單：講產生幾個檔、逐一列出", out.status_label.text() == "完成輸出：訪談 final.mp4 共產生 3 個檔案。下面品牌套版的來源已換成剛燒好的這一支。"
+    check("狀態列與清單：講產生幾個檔、放在哪個資料夾（E-16b）、逐一列出",
+          out.status_label.text() == f"完成輸出：訪談 final.mp4 共產生 3 個檔案，在 {out_dir}。下面品牌套版的來源已換成剛燒好的這一支。"
           and out.result_box.toPlainText() == "\n".join(f"→ {p}" for p in out.last_outputs))
+    check("〔打開資料夾〕可以按、選中燒好的影片（E-16b）", out.reveal_btn.isEnabled() and out.reveal_target() == burned)
+    opened = []
+    real_reveal = op.reveal.reveal
+    op.reveal.reveal = lambda path: opened.append(path) or True
+    check("按〔打開資料夾〕：開燒好的那一支", out.reveal_output() is True and opened == [burned])
+    op.reveal.reveal = lambda path: False
+    check("開不了：講原因與路徑", out.reveal_output() is False and burned in out.status_label.text()
+          and "打不開資料夾" in out.status_label.text())
+    op.reveal.reveal = real_reveal
     check("跑完：按鈕恢復、進度條收起來", out.finish_btn.isEnabled() and out.finish_btn.text() == "完成輸出（依輸出設定）"
           and not out.progress_bar.isVisible() and out.burn_box.isEnabled())
 

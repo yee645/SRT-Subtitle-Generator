@@ -101,7 +101,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
-from subtitle import canvasaspect, effectdrop, subbox, texttrack, vfx
+from subtitle import canvasaspect, effectdrop, reveal, subbox, texttrack, vfx
 from subtitle import keyframes as keyframes_mod
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
@@ -578,6 +578,15 @@ class PlayerPanel(QWidget):
         self.last_append = None
         self.last_append_note = ""
         self.last_export = None  # 上一次輸出成功的結果（給測試與提示用）
+        # E-16b：輸出完找得到檔——照剪點輸出、輸出多軌、切片籃做完，寫完整路徑＋〔打開資料夾〕
+        self.last_output = ""
+        self.output_note = QLabel("")
+        self.output_note.setWordWrap(True)
+        self.output_note.setTextInteractionFlags(Qt.TextSelectableByMouse)  # 路徑可以選起來複製
+        self.reveal_btn = QPushButton("打開資料夾")
+        self.reveal_btn.setToolTip(REVEAL_TIP)
+        self.reveal_btn.setEnabled(False)
+        self.reveal_btn.clicked.connect(lambda _c=False: self.reveal_last_output())
 
         # 素材軌（3.0 第 7 項第二階段）：疊加的畫面與背景音樂，照 assemble 的時間軸格式
         self.tracks = {"overlays": [], "music": [], "texts": []}  # E-13f1b：文字軌也放這裡（同一套復原）
@@ -1290,6 +1299,20 @@ class PlayerPanel(QWidget):
             return "cuts" if self.export_cuts(output_path, burn=burn) else ""
         return "tracks" if self.export_tracks(output_path, burn=burn, whole=True) else ""
 
+    def _set_last_output(self, path, what):
+        """E-16b：記下剛輸出的檔（完整路徑寫在匯出視窗那一行、狀態列），〔打開資料夾〕可以按。"""
+        self.last_output = path or ""
+        self.output_note.setText(f"{what}：{path}" if path else "")
+        self.output_note.setToolTip(path or "")
+        self.reveal_btn.setEnabled(bool(path))
+
+    def reveal_last_output(self):
+        """〔打開資料夾〕：在檔案總管裡打開剛輸出的檔（選中它）。開不了在那一行講原因，回傳有沒有開。"""
+        if reveal.reveal(self.last_output):
+            return True
+        self.output_note.setText(f"打不開資料夾（檔案可能被搬走了）：{self.last_output}")
+        return False
+
     def _ask_export_path(self, suggested):
         path, _ = QFileDialog.getSaveFileName(self, "照剪點輸出", suggested, "MP4 影片 (*.mp4);;所有檔案 (*)")
         return path
@@ -1316,6 +1339,8 @@ class PlayerPanel(QWidget):
             if result["dropped"]:
                 note += f"（{result['dropped']} 句整句被剪掉）"
         self.cut_label.setText(note)
+        self.cut_label.setToolTip(result["output"])  # E-16b：這一行窄，完整路徑放提示
+        self._set_last_output(result["output"], "剛輸出")
         self._update_export_button()
 
     def _on_export_failed(self, message):
@@ -2475,6 +2500,8 @@ class PlayerPanel(QWidget):
             if result.get("dropped"):
                 note += f"（{result['dropped']} 句整句被剪掉）"
         self.refresh_tracks(note)
+        self.track_label.setToolTip(result["output"])  # E-16b
+        self._set_last_output(result["output"], "剛輸出")
 
     def _on_assemble_failed(self, message):
         self.refresh_tracks()
@@ -2911,6 +2938,7 @@ class PlayerPanel(QWidget):
         folder = os.path.dirname(outputs[0]) if outputs else ""
         note = f"輸出了 {len(outputs)} 支到 {folder}（每支旁邊附 .srt）"
         self._set_basket(self.basket, note)
+        self._set_last_output(outputs[0] if outputs else "", f"切片籃輸出了 {len(outputs)} 支，第一支")
         bar = self.window().statusBar() if hasattr(self.window(), "statusBar") else None
         if bar is not None:
             bar.showMessage(note, 10000)
@@ -4437,6 +4465,7 @@ logger = logging.getLogger(__name__)
 OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變半透明（浮水印、子母畫面），預覽與輸出一樣"
 
 
+REVEAL_TIP = "在檔案總管裡打開剛輸出的那個檔所在的資料夾（Windows 會選中那個檔）"
 MAIN_VOLUME_TIP = ("主片聲音的大小（100%＝原本的大小，0%＝靜音，最大 200%）；照剪點輸出、輸出多軌、切片籃都照這個輸出。"
                    "預覽最大放到 100%，放大的部分輸出才聽得到")
 MAIN_MUTE_TIPS = {  # E-12l：主片靜音按鈕的提示（沒靜音時, 靜音中）

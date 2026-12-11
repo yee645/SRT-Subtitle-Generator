@@ -569,6 +569,9 @@ if old_app_src is not None:
         # 剪輯器 E-16a：〔一鍵完成輸出〕照時間軸還是照原片、輸出哪些檔與檔名、按鈕旁那一句。零 GUI 依賴、
         # 不 import config。test_finishplan.py 驗。
         "subtitle/finishplan.py",
+        # 剪輯器 E-16b：輸出完〔打開資料夾〕——各平台的檔案總管指令（Windows 選中那個檔）、檔案不在了的退路。
+        # 零 GUI 依賴、不 import config、不連網。test_reveal.py 驗。
+        "subtitle/reveal.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
