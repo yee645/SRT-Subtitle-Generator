@@ -75,6 +75,7 @@ SAVE_SUBS_TIP = ("<p>只存字幕檔（存回載入的 .srt／.vtt，第一次�
 SPLIT_KEY = "Ctrl+B"
 # 快捷鍵（E-6a；照 ROADMAP 第四節）。E-11b2：剪輯器裡 Ctrl+S＝存專案（照剪映／Premiere；沒開影片時照舊存字幕，
 # 綁在 edit_shortcuts 的標準「存檔」鍵上，見 save_shortcut），Ctrl+Shift+S 照樣是存專案，存字幕改 Ctrl+Alt+S。四頁籤不變。
+AI_COMMAND_KEY = "Ctrl+K"  # E-14d2：AI 指令列（跟 VS Code、Premiere 的指令面板習慣一樣）
 KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",),
         "prev_frame": ("Left",), "next_frame": ("Right",),
         "zoom_in": ("Ctrl+=", "Ctrl++"), "zoom_out": ("Ctrl+-",), "fit": ("Shift+Z",),
@@ -111,7 +112,7 @@ MENUS = (
               ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
               ("入點到出點加進切片籃", "@add_to_basket", "B"), ("AI 找精華片段…", "@open_ai_highlights", ""),
               ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
-              ("尋找取代", "@_find", "Ctrl+F"), ("AI 校對字幕…", "@open_ai_proof", ""))),
+              ("尋找取代", "@_find", "Ctrl+F"), ("AI 校對字幕…", "@open_ai_proof", ""), ("AI 指令…", "@open_ai_command", "Ctrl+K"))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
               ("效果", "@show_section:effects", ""), ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
               ("拉近", "player_panel.zoom_in_btn", "Ctrl+="), ("拉遠", "player_panel.zoom_out_btn", "Ctrl+-"),
@@ -1883,6 +1884,18 @@ class EditorWindow(MainWindow):
         dlg.raise_()
         return dlg
 
+    def open_ai_command(self):
+        """編輯 →〔AI 指令…〕（Ctrl+K，E-14d2）。不擋住剪輯器；再開是同一個、游標在輸入框。回傳對話框。"""
+        from gui_qt import ai_command  # noqa: PLC0415 — 用到才載入
+        dlg = getattr(self, "ai_command_dialog", None)
+        if dlg is None:
+            dlg = self.ai_command_dialog = ai_command.AICommandDialog(self, self)
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        dlg.command_edit.setFocus()
+        return dlg
+
     def open_ai_highlights(self):
         """編輯 →〔AI 找精華片段…〕（E-14c5）。不擋住剪輯器（邊看邊決定）；再開是同一個。回傳對話框。"""
         from gui_qt import ai_highlights  # noqa: PLC0415 — 用到才載入
@@ -2572,6 +2585,7 @@ class EditorWindow(MainWindow):
         # E-12p：素材複製貼上（打字的地方 Ctrl+C／V 是那個欄位自己的複製貼上，不會被這裡搶走）
         bindings.append((QKeySequence(QKeySequence.Copy), self.copy_selection))
         bindings.append((QKeySequence(QKeySequence.Paste), self.paste_at_playhead))
+        bindings.append((QKeySequence(AI_COMMAND_KEY), self.open_ai_command))  # E-14d2：AI 指令列
         # E-6a：播放、J／K／L、逐格、縮放、匯出、存專案（打字的地方會自己留下這些字，不會被搶走）
         actions = {"play": p.toggle_play, "rewind": lambda: self.jkl("J"), "pause": lambda: self.jkl("K"),
                    "forward": lambda: self.jkl("L"), "prev_frame": lambda: self.step_frame(-1),
