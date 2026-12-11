@@ -27,7 +27,7 @@ from subtitle import netpolicy, pipeline
 from subtitle.errors import describe_exception
 from subtitle.transcriber import LANGUAGE_LABELS
 
-MODE_LABELS = (("transcribe", "語音轉寫（Whisper 聽聲音）"), ("align", "文字稿對齊（已有講稿，只對時間）"))
+MODE_LABELS = (("transcribe", "語音轉寫（Whisper 聽聲音）"), ("align", "文字稿對齊（已有講稿、歌詞，只對時間）"))
 NO_KEY = "轉寫設定是用 OpenAI，但還沒有金鑰：請先按下面的〔轉寫設定…〕填好，或改回本地 Whisper。"
 
 

@@ -123,9 +123,19 @@ MENUS = (
     ("播放", (("播放／暫停", "play_tool", "Space"), ("上一格", "prev_frame_tool", "←"),
               ("下一格", "next_frame_tool", "→"), None,
               ("倒退 1 秒", "@jkl:J", "J"), ("暫停", "@jkl:K", "K"), ("播放／快轉", "@jkl:L", "L"))),
-    ("說明", (("剪輯器版面介紹", "guide_tool", ""), ("轉寫與金鑰", "transcription_tool", ""),
+    ("說明", (("剪輯器版面介紹", "guide_tool", ""), ("不用金鑰也能生字幕", "@explain_free_subtitles", ""),
+              ("轉寫與金鑰", "transcription_tool", ""),
               ("即時查譯", "lookup_tool", ""))),
 )
+# E-16c：常用入口外移（第二次群體試用評估）
+SMART_TALK_NOTE = "停頓、重講、口頭禪一次標好（同屬性面板「剪點」那一顆）"
+ASPECT_QUICK_NAMES = {"source": "原片比例"}  # 其他就寫比例本身（16:9、9:16、1:1、4:5）
+ASPECT_QUICK_TIP = "畫面比例（16:9 橫式、9:16 直式、1:1、4:5）：主片縮進畫布補黑邊，預覽與輸出一樣；同屬性面板那一格"
+FREE_SUBS_NOTE = ("生成字幕預設用本機 Whisper：在你的電腦上跑，不用金鑰、不用付費，聲音不會送出去。"
+                  "第一次用會下載語音模型（之後不用）。只有在〔轉寫與金鑰〕裡改用 OpenAI 才要金鑰、照用量收費。\n\n"
+                  "開好影片後，按左側「字幕」區的〔生成字幕…〕就能開始；已經有講稿或歌詞，選「文字稿對齊」只對時間。")
+FREE_SUBS_LOCAL_NOW = "\n\n你現在用的就是本機 Whisper。"
+FREE_SUBS_API_NOW = "\n\n你現在設定成 OpenAI（要金鑰）：想改回免費的本機 Whisper，到〔轉寫與金鑰〕取消「改用 OpenAI」。"
 # 預覽放大（E-6b）：看字幕邊緣、畫面細節；放大時可以用滑鼠拖著看別的地方
 PREVIEW_ZOOMS = (("符合視窗", 1.0), ("放大 2 倍", 2.0), ("放大 4 倍", 4.0))
 # 預覽上的 9:16 直式框（E-11j1）
@@ -224,6 +234,7 @@ FEATURE_MAP = (
     ("時間（E-6a 改成時:分:秒.百分之一秒）", "timecode_label", "preview"),
     ("上一格（E-6a）", "prev_frame_tool", "preview"),
     ("預覽放大（E-6b）", "preview_zoom_combo", "preview"),
+    ("畫面比例快速切換（E-16c：時間軸工具列，同屬性面板那一格）", "aspect_quick", "timeline"),
     ("專注預覽：收起左右面板（E-6b）", "focus_tool", "preview"),
     ("下一格（E-6a）", "next_frame_tool", "preview"),
     ("影片與字幕狀態（改過幾處沒存）", "player_panel.info_label", "inspector"),
@@ -234,6 +245,7 @@ FEATURE_MAP = (
     ("軌道鎖定（E-12j 新增：疊加、音樂兩列的鎖頭；四頁籤沒有軌道標頭）", "track_header", "timeline"),
     ("編輯用代理檔", "player_panel.proxy_box", "inspector"),
     ("一鍵剪口播（E-11c：停頓＋重講＋口頭禪一次標好、勾預覽剪後）", "player_panel.talk_btn", "inspector"),
+    ("一鍵剪口播（E-16c：智慧剪輯最上面也有一顆）", "smart_talk_btn", "left:smart"),
     ("停頓門檻（E-11c：原本只在一般版設定「最短停頓秒數」）", "player_panel.gap_spin", "inspector"),
     ("剪點種類", "player_panel.cut_combo", "inspector"),
     ("預覽剪後", "player_panel.preview_cut_box", "inspector"),
@@ -799,7 +811,24 @@ class EditorWindow(MainWindow):
         self.smart_result_rows = (rp.strip, rp.stats_label.parentWidget())
         rp.itemsChanged.connect(self._sync_smart_empty)
         self._sync_smart_empty()
-        self._add_page("smart", self._titled("智慧剪輯", _scroll(rp), rp.page_note))
+        # E-16c：最常用的〔一鍵剪口播〕放在智慧剪輯最上面（屬性面板「剪點」那一顆照留，同一個動作）
+        smart = QWidget()
+        smart_col = QVBoxLayout(smart)
+        smart_col.setContentsMargins(0, 0, 0, 0)
+        smart_col.setSpacing(6)
+        self.smart_talk_btn = QPushButton("一鍵剪口播")
+        self.smart_talk_btn.setObjectName("smartTalkBtn")
+        self.smart_talk_btn.setToolTip(p.talk_btn.toolTip())
+        self.smart_talk_btn.clicked.connect(lambda _c=False: p.talk_btn.click())
+        self._smart_talk_mirror = _EnabledMirror(p.talk_btn, self.smart_talk_btn)
+        talk_row = QHBoxLayout()
+        talk_row.addWidget(self._iconify(self.smart_talk_btn, "cut"))
+        talk_note = _secondary(QLabel(SMART_TALK_NOTE))
+        talk_note.setWordWrap(True)
+        talk_row.addWidget(talk_note, 1)
+        smart_col.addLayout(talk_row)
+        smart_col.addWidget(_scroll(rp), 1)
+        self._add_page("smart", self._titled("智慧剪輯", smart, rp.page_note))
         health_area = _scroll(self.health_panel)
         self._add_page("health", self._titled("健檢", health_area, self.health_panel.page_note))
         # 健檢的勾選項：原本固定三欄（最小 787px），左側面板放不下——依寬度排欄（E-9d）
@@ -957,6 +986,27 @@ class EditorWindow(MainWindow):
         self._preview_watch = _OnResize(panel, self._fit_timecode)
         self._fit_timecode()
         return panel
+
+    def _sync_aspect_quick(self, index):
+        """屬性面板的畫面比例改了（或開專案、復原）：時間軸工具列那一格跟著（不再回頭觸發一次）。"""
+        if self.aspect_quick.currentIndex() != index:
+            self.aspect_quick.blockSignals(True)
+            self.aspect_quick.setCurrentIndex(index)
+            self.aspect_quick.blockSignals(False)
+
+    def explain_free_subtitles(self):
+        """
+        E-16c：說明選單〔不用金鑰也能生字幕〕——白話講清楚預設是本機 Whisper、不用付費；不擋畫面（不是對話框
+        等著按），左側切到「字幕」區讓人看到〔生成字幕…〕。回傳那段說明。
+        """
+        self.show_section("subtitles")
+        use_api = bool((self.player_panel._config.get("transcription") or {}).get("use_api"))
+        text = FREE_SUBS_NOTE + (FREE_SUBS_API_NOW if use_api else FREE_SUBS_LOCAL_NOW)
+        box = QMessageBox(QMessageBox.Information, "不用金鑰也能生字幕", text, QMessageBox.Ok, self)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.open()
+        self.free_subs_box = box
+        return text
 
     def _inspector_page(self, key, title):
         """屬性面板的一頁（可以捲）：回傳那一頁的直排。"""
@@ -1388,6 +1438,19 @@ class EditorWindow(MainWindow):
         self.ripple_tool.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.ripple_tool.toggled.connect(self.set_ripple_view)
         bar.addWidget(self.ripple_tool)
+        # E-16c：畫面比例快速切換（同屬性面板「畫面比例」那一格，兩邊跟著變）
+        src = p.aspect_combo
+        self.aspect_quick = QComboBox()
+        self.aspect_quick.setObjectName("aspectQuick")
+        for i in range(src.count()):
+            key = src.itemData(i)  # 工具列擠：寫短的（「原片比例」「9:16」），完整名稱在提示與屬性面板
+            self.aspect_quick.addItem(ASPECT_QUICK_NAMES.get(key, key), key)
+        self.aspect_quick.setToolTip(ASPECT_QUICK_TIP)
+        self.aspect_quick.setCurrentIndex(src.currentIndex())
+        self._aspect_mirror = _EnabledMirror(src, self.aspect_quick)
+        self.aspect_quick.currentIndexChanged.connect(lambda i: src.setCurrentIndex(i))
+        src.currentIndexChanged.connect(self._sync_aspect_quick)
+        bar.addWidget(self.aspect_quick)
         bar.addWidget(self._separator())
         self.zoom_slider = QSlider(Qt.Horizontal)
         self.zoom_slider.setRange(0, timeline_mod.ZOOM_SLIDER_STEPS)
