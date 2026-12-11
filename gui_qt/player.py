@@ -3315,6 +3315,21 @@ class PlayerPanel(QWidget):
             self._after_edit()
         return after
 
+    def set_cues_anim(self, first, last, kind_in=cueanim.KEEP, kind_out=cueanim.KEEP):
+        """
+        E-13d3b：第 first～last 句（從 0 算）的入場、出場一起改（cueanim.with_range；KEEP＝那一邊不改），
+        一步復原。回傳改了幾句；範圍或種類不對拋 ValueError。
+        """
+        indices, before, after = cueanim.with_range(self.cues, first, last, kind_in, kind_out)
+        if indices:
+            self.history.record_cues(indices, before, after)
+            self.cues = [dict(c) for c in self.cues]
+            for index, cue in zip(indices, after):
+                self.cues[index] = cue
+            self.timeline.set_cues(self.cues, keep_selection=True)
+            self._after_edit()
+        return len(indices)
+
     def new_cue_slot(self, seconds=None):
         """新的一句放哪裡（預設照播放頭）：回傳 (插在第幾個, 開始, 結束)；放不下拋 ValueError。"""
         if seconds is None:

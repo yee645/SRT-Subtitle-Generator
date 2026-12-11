@@ -265,6 +265,8 @@ FEATURE_MAP = (
     ("字幕的開始／結束時間（結束）", "cue_end_spin", "inspector"),
     ("字幕樣式（屬性面板的捷徑，同逐句校對那顆）", "cue_style_btn", "inspector"),
     ("這一句的入場動畫（E-13d2 新增：整份的在字幕樣式視窗〔動畫〕）", "cue_anim_in_combo", "inspector"),
+    ("好幾句一起改動畫（E-13d3b 新增：屬性面板動畫底下〔套到好幾句…〕，從第幾句到第幾句，一步復原）",
+     "cue_anim_range_btn", "inspector"),
     ("這一句的出場動畫（E-13d2 新增）", "cue_anim_out_combo", "inspector"),
     ("主片的畫面特效（E-13e1 新增：黑白、懷舊、冷暖色、高對比、模糊、暈影、銳利）", "main_effects", "inspector"),
     ("疊加素材的畫面特效（E-13e2 新增：選一段疊加，屬性面板「畫面特效」）", "overlay_effects", "inspector"),
@@ -710,6 +712,7 @@ class EditorWindow(MainWindow):
         p.timeline.durationChanged.connect(lambda _d: self.media_bin._update_buttons())
         self.source_monitor = None  # E-10f：第一次〔看素材〕才建
         self.seam_preview = None  # E-13c3b2b：第一次〔預覽這個轉場〕才建
+        self.cue_anim_range = None  # E-13d3b：〔套到好幾句…〕開著的那一個
         self.media_bin.previewRequested.connect(self.open_source_monitor)
         m.addWidget(self.media_bin, 1)
         m.addWidget(_title("匯入", "sectionTitle"))
@@ -1098,6 +1101,12 @@ class EditorWindow(MainWindow):
         anim.setColumnStretch(1, 1)
         col.addLayout(anim)
         p.styleChanged.connect(self._refresh_cue_anim)
+        # E-13d3b：好幾句一起改（從第幾句到第幾句），一步復原
+        self.cue_anim_range_btn = QPushButton("套到好幾句…")
+        self.cue_anim_range_btn.setObjectName("cueAnimRangeBtn")
+        self.cue_anim_range_btn.setToolTip("從第幾句到第幾句一起改入場、出場動畫（一步就能復原）")
+        self.cue_anim_range_btn.clicked.connect(lambda _c=False: self.open_cue_anim_range())
+        col.addWidget(self.cue_anim_range_btn)
         col.addWidget(_title("全部字幕", "sectionTitle"))
         self.cue_style_btn = QPushButton("字幕樣式…")
         self.cue_style_btn.setToolTip(self.cue_panel.style_btn.toolTip() or "字型、大小、顏色、位置（套用到全部字幕）")
@@ -1275,6 +1284,9 @@ class EditorWindow(MainWindow):
             combo.setCurrentIndex(combo.findData(own) if own in kinds else 0)
             combo.setEnabled(cue is not None and not dynamic)
             combo.blockSignals(False)
+        self.cue_anim_range_btn.setEnabled(cue is not None and not dynamic)
+        self.cue_anim_range_btn.setToolTip(
+            "逐字動態字幕開著時不能改動畫" if dynamic else "從第幾句到第幾句一起改入場、出場動畫（一步就能復原）")
 
     def _refresh_cue_anim(self):
         """字幕樣式換了：選著一句的話，「跟著整份（…）」照新的寫。"""
@@ -1292,6 +1304,20 @@ class EditorWindow(MainWindow):
         cue = p.set_cue_anim(index, self.cue_anim_in_combo.currentData(), self.cue_anim_out_combo.currentData())
         text = cueanim.describe(dict(p._style, **{k: v for k, v in cue.items() if k in ("anim_in", "anim_out")}))
         self.statusBar().showMessage(f"第 {index + 1} 句：{text}（可以復原）", 5000)
+
+    def open_cue_anim_range(self):
+        """E-13d3b：〔套到好幾句…〕小視窗，範圍預設是選著的那一句。回傳小視窗；沒選句子是 None。"""
+        p = self.player_panel
+        index = p.timeline.selected
+        if not 0 <= index < len(p.cues):
+            return None
+        from gui_qt.cue_anim_range import CueAnimRangeDialog  # noqa: PLC0415 — 用到才載
+        dialog = CueAnimRangeDialog(p, index, self)
+        dialog.applied.connect(lambda count, text: self.statusBar().showMessage(text, 5000))
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.show()
+        self.cue_anim_range = dialog
+        return dialog
 
     def _set_cue_time(self, start=None, end=None):
         """屬性面板改了開始或結束：照拖邊的規則夾好、記進復原，夾過的值填回去。"""
