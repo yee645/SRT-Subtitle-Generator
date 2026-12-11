@@ -46,7 +46,7 @@ import math
 import os
 import tempfile
 
-from . import assemble, clipbasket, cutmarks, exporter, mediabin, picture, playhead, vfx
+from . import assemble, canvasaspect, clipbasket, cutmarks, exporter, mediabin, picture, playhead, vfx
 
 FORMAT = "srt-subtitle-generator-project"
 VERSION = 2
@@ -319,6 +319,7 @@ OPTIONAL_KEYS = {"markers", "basket", "volume", "tracks_off", "tracks_locked",  
                  "muted",  # E-12l 主片靜音（沒靜音不寫）
                  "effects",  # E-13e1 主片的畫面特效（沒有不寫）
                  "keys",  # E-13g4b 主片的關鍵影格（縮放；沒有不寫）
+                 "aspect",  # E-13h2b1 專案畫面比例（照原片不寫）
                  "texts"}  # E-13f1a 文字軌（沒有不寫）
 
 
@@ -394,6 +395,11 @@ def normalize_state(state) -> dict:
         raise ProjectError("主片靜音要是 true 或 false")
     if muted:  # E-12l：主片靜音（音量另外記著，打開時回到原本的大小）
         out["muted"] = True
+    aspect = state.get("aspect", canvasaspect.DEFAULT)
+    if not isinstance(aspect, str) or aspect not in canvasaspect.RATIOS:
+        raise ProjectError("畫面比例要是 " + "、".join(canvasaspect.RATIOS) + " 其中一個")
+    if aspect != canvasaspect.DEFAULT:  # E-13h2b1：照原片不寫，舊專案與舊程式都照舊
+        out["aspect"] = aspect
     out["cues"] = _cues(state.get("cues") or [])
     out["tracks"] = _tracks(state.get("tracks") or {}, out["media"])
     texts = _texts(state.get("texts") or [])
@@ -469,6 +475,7 @@ def to_document(state, project_path) -> dict:
                       "cues": state["cues"]},
         "tracks": tracks,
         **({"texts": state["texts"]} if state.get("texts") else {}),
+        **({"aspect": state["aspect"]} if state.get("aspect") else {}),
         **({"tracks_off": state["tracks_off"]} if state.get("tracks_off") else {}),
         **({"tracks_locked": state["tracks_locked"]} if state.get("tracks_locked") else {}),
         "cuts": state["cuts"],
@@ -543,6 +550,7 @@ def from_document(doc, project_path):
         "markers": doc.get("markers") or [],
         "basket": doc.get("basket") or [],
         "texts": doc.get("texts") or [],
+        "aspect": doc.get("aspect") or canvasaspect.DEFAULT,
     }
     # 素材庫排在最後找：找不到的列在主片、字幕、素材軌後面（素材庫找不到的只是不放進素材庫）
     state["bin"] = [_resolve(entry, base, f"素材庫第 {i} 個", missing) for i, entry in enumerate(stored_bin, 1)]
