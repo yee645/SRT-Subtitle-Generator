@@ -18,6 +18,8 @@
 * E-13d2：每一句可以有自己的入場、出場（字幕的 `anim_in`／`anim_out`，沒寫＝跟著整份；"none"＝這句不要），
   長度照整份的。燒錄時 Dialogue 照順序對到字幕（`cues_to_ass` 一句一行）。
 
+* E-13d3b：一次改好幾句（`with_range`：第 first～last 句的入場、出場一起改，KEEP＝那一邊不改）。
+
 零 GUI 依賴、不 import config。
 """
 from __future__ import annotations
@@ -289,3 +291,40 @@ def animate_ass(ass: str, style: Mapping | None, cues=None) -> str:
             body = _typewriter(body, round(total * 100))
         lines[n] = ",".join(parts[:9]) + ",{" + "".join(tags) + "}" + body
     return "\n".join(lines)
+
+
+KEEP = "keep"  # E-13d3b：with_range 那一邊不改
+
+
+def with_range(cues, first: int, last: int, kind_in=KEEP, kind_out=KEEP) -> tuple:
+    """
+    E-13d3b：第 first～last 句（從 0 算、含頭尾）的動畫一起改：kind_in／kind_out 是 KEEP（不改）、
+    None（跟著整份，拿掉那句自己的）、"none"（這幾句不要）或 IN_KINDS／OUT_KINDS 的一種。
+    回傳 (真的有變的句子編號, 改之前, 改之後)；原本的 cues 不動。範圍或種類不對拋 ValueError。
+    """
+    count = len(cues)
+    for value in (first, last):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("句子編號要是整數")
+    if not 0 <= first <= last < count:
+        raise ValueError(f"句子範圍要在第 1～{count} 句之內，而且開始不能比結束後面")
+    if kind_in != KEEP and kind_in is not None and kind_in not in IN_KINDS:
+        raise ValueError(f"不認得的入場動畫：{kind_in!r}")
+    if kind_out != KEEP and kind_out is not None and kind_out not in OUT_KINDS:
+        raise ValueError(f"不認得的出場動畫：{kind_out!r}")
+    indices, before, after = [], [], []
+    for index in range(first, last + 1):
+        old = dict(cues[index])
+        new = dict(old)
+        for key, kind in (("anim_in", kind_in), ("anim_out", kind_out)):
+            if kind == KEEP:
+                continue
+            if kind is None:
+                new.pop(key, None)
+            else:
+                new[key] = kind
+        if new != old:
+            indices.append(index)
+            before.append(old)
+            after.append(new)
+    return indices, before, after
