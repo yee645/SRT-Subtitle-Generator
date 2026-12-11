@@ -34,7 +34,7 @@ from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton,
-    QRadioButton, QSpinBox, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QRadioButton, QSpinBox, QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from gui_qt.places import here
@@ -54,6 +54,11 @@ SETTINGS_HINT = ("敏感度 >1 更容易標記精彩、<1 更嚴格；情緒詞�
                  "（逐字比對）；權重 0＝停用該訊號、1＝預設。")
 NO_CUES = "②字幕頁還沒有字幕：請先到②按「生成字幕…」或「載入字幕」，再回來分析。"
 IDLE = "按「開始分析」：分析②現在的字幕。"
+# E-17a：剪輯器裡偵測設定收成一列，段落清單一打開就看得到（四頁籤照舊攤開，這一列不顯示）
+SETTINGS_TITLE = "偵測設定（按「開始分析」套用）"
+SETTINGS_CLOSED = "▸ 偵測設定（點一下展開）"
+SETTINGS_OPEN = "▾ 偵測設定（按「開始分析」套用；點一下收合）"
+SETTINGS_OPEN_KEY = "qt_smart_settings_open"
 STALE = "②的字幕在分析之後改過了：下面的清單是改之前的，請重新分析。"
 NO_LOUDNESS = "量不到音量（沒開影片或沒有 ffmpeg）：精彩只看語速與文字。"
 NO_MEDIA = "②字幕頁還沒開影片：請先到②按「開啟影片」。"
@@ -320,6 +325,18 @@ class SegmentStrip(QWidget):
 class ReviewPanel(QWidget):
     itemsChanged = Signal()  # 清單、色條、統計重畫過（分析完、改篩選、切換保留）；剪輯器拿來決定色條要不要露出來
 
+    def collapsible_settings(self):
+        """E-17a：剪輯器用——偵測設定改成收合列，照上次記住的開或關（預設收起）。"""
+        self.settings_box.setTitle("")
+        self.settings_toggle.setVisible(True)
+        self.show_settings(bool(self.config.get(SETTINGS_OPEN_KEY, False)))
+
+    def show_settings(self, shown=True, remember=False):
+        self.settings_box.setVisible(shown)
+        self.settings_toggle.setText(SETTINGS_OPEN if shown else SETTINGS_CLOSED)
+        if remember:
+            self.config[SETTINGS_OPEN_KEY] = bool(shown)
+
     def __init__(self, player, before_analyze=None, on_publish=None, on_thumbnails=None, parent=None):
         super().__init__(parent)
         self.player = player
@@ -342,7 +359,16 @@ class ReviewPanel(QWidget):
         layout.addWidget(note)
         self.page_note = note  # 剪輯器收進標題旁〔說明〕的提示（E-9n）
 
-        box = QGroupBox("偵測設定（按「開始分析」套用）")
+        self.settings_toggle = QToolButton()
+        self.settings_toggle.setObjectName("smartSettingsToggle")
+        self.settings_toggle.setText(SETTINGS_OPEN)
+        self.settings_toggle.setAutoRaise(True)
+        self.settings_toggle.setVisible(False)  # 剪輯器才露出來（collapsible_settings）
+        self.settings_toggle.clicked.connect(lambda _c=False: self.show_settings(not self.settings_box.isVisible(),
+                                                                                  remember=True))
+        layout.addWidget(self.settings_toggle)
+        box = QGroupBox(SETTINGS_TITLE)
+        self.settings_box = box
         grid = QGridLayout(box)
         self.spins = {}
         for col, (key, label, low, high, step, decimals, suffix) in enumerate(SPINS):
