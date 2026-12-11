@@ -59,7 +59,7 @@ import shutil
 import subprocess
 from typing import Callable, Optional
 
-from . import burner, keyframes, outputspec, picture, texttrack, vfx
+from . import burner, canvasaspect, keyframes, outputspec, picture, texttrack, vfx
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff")
 SAMPLE_RATE = 48000
@@ -146,6 +146,11 @@ def normalize(timeline: dict) -> dict:
             if value < 16 or value > 7680:
                 raise AssembleError(f"畫布的 {key} 要在 16～7680 之間")
             out[key] = value - value % 2
+    aspect = timeline.get("aspect", canvasaspect.DEFAULT)  # E-13h2b2：專案畫面比例（照原片不寫）
+    if not isinstance(aspect, str) or aspect not in canvasaspect.RATIOS:
+        raise AssembleError("畫面比例要是 " + "、".join(canvasaspect.RATIOS) + " 其中一個")
+    if aspect != canvasaspect.DEFAULT:
+        out["aspect"] = aspect
     if timeline.get("fps") is not None:
         fps = _num(timeline["fps"], "fps", "畫布")
         if not 1 <= fps <= 120:
@@ -1555,6 +1560,9 @@ def render(timeline: dict, output_path: str,
     if first.get("width") and first.get("height") and timeline["main"][0].get("adjust"):
         # 第一段裁過或轉過：畫布照調整完的大小（直的轉成橫的不會被補一圈黑邊）
         canvas = picture.output_size(timeline["main"][0]["adjust"], first["width"], first["height"]) + (canvas[2],)
+    size = canvasaspect.canvas_size(canvas[0], canvas[1], timeline.get("aspect"))
+    if size:  # E-13h2b2：專案畫面比例——短邊照第一段（調整完的）、主片縮進去補黑邊
+        canvas = size + (canvas[2],)
     duck = duck_settings(timeline, media, config) if any(m["duck"] for m in timeline["music"]) else None
     width, height, _fps = canvas_size(timeline, canvas)
     with texttrack.burn_filter(timeline["texts"], width, height, output_path, main_duration(timeline)) as texts, \
