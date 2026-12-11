@@ -868,6 +868,7 @@ class PlayerPanel(QWidget):
         self.timeline.cutMarkToggled.connect(self._on_cut_toggled)
         self.timeline.cutMarkChanged.connect(self._on_cut_changed)
         self.timeline.mainSegmentTrimmed.connect(self._on_main_trimmed)
+        self.timeline.mainKeyMoved.connect(self.move_main_key)  # E-13g6：拖主片縮放的小菱形
         self.proxy_box.toggled.connect(self._on_proxy_toggled)
         self.proxy_maker.progress.connect(self._on_proxy_progress)
         self.proxy_maker.ready.connect(self._on_proxy_ready)
@@ -1715,6 +1716,16 @@ class PlayerPanel(QWidget):
                 self.refresh_tracks()
         self._sync_main_zoom()
         return copy.deepcopy(self.main_keys)
+
+    def move_main_key(self, t, new_t):
+        """
+        E-13g6：時間軸上把 t 秒（原檔）的縮放關鍵影格拖到 new_t（夾在片長裡、撞到別的蓋掉那一個）。跟其他主片縮放的修改
+        一樣不進復原。沒開影片、輸出中不改（時間軸放開時已經把小菱形放回原處）。回傳之後的關鍵影格。
+        """
+        zoom = self.main_keys.get("zoom") or []
+        moved = keyframes_mod.move_key(zoom, t, new_t, "zoom", self.media_duration() or None)
+        return self.set_main_keys(dict(self.main_keys, zoom=moved) if moved else
+                                  {k: v for k, v in self.main_keys.items() if k != "zoom"})
 
     def _main_seconds(self, seconds=None):
         seconds = self.player.position() / 1000.0 if seconds is None else seconds
