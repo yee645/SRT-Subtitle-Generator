@@ -545,6 +545,10 @@ class PlayerPanel(QWidget):
         self.export_btn.setToolTip("照時間軸上啟用中的剪點剪出一支新影片，旁邊放一份對齊好的字幕；"
                                    "原始影片不動")
         self.export_btn.setEnabled(False)
+        # E-16e：剪好的主軌匯出 EDL（Premiere／Resolve 接手精修）
+        self.timeline_edl_btn = QPushButton("時間軸匯出 EDL…")
+        self.timeline_edl_btn.setToolTip(TIMELINE_EDL_TIP)
+        self.timeline_edl_btn.setEnabled(False)
         # E-11a：剪好的影片順便把字幕燒進畫面（照剪後時間、照字幕樣式；〔照剪點輸出〕〔輸出多軌〕都看它）
         self.burn_box = QCheckBox("字幕燒進畫面")
         self.burn_box.setToolTip(BURN_TIP)
@@ -1209,6 +1213,7 @@ class PlayerPanel(QWidget):
         ready = self.media_duration() > 0 and (reordered or (self.cut_plan is not None and any(
             m.get("enabled", True) for m in self.cut_plan["marks"])))
         self.export_btn.setEnabled(ready and not self.exporter.busy)
+        self.timeline_edl_btn.setEnabled(ready)
         self.preview_cut_box.setEnabled(ready)
         if reordered:  # E-10e：重排過就照新順序播
             self._preview_keep = cutmarks.ordered_keep(self.order_pieces(), self.segment_order)
@@ -2928,6 +2933,36 @@ class PlayerPanel(QWidget):
         self._status(note)
         return path
 
+    def export_timeline_edl(self, path=None):
+        """
+        E-16e：照剪點剪好（重排過照新順序）的主軌 → CMX3600 EDL；29.97／59.94 用丟格時間碼。path 省略時先問。
+        回傳寫好的檔（沒寫是 ""）。素材軌、轉場、畫面調整不在 EDL 裡（EDL 只記剪接），結果那一行寫明。
+        """
+        if not self.media_path:
+            return ""
+        try:
+            plan = cutmarks.export_plan(self.cut_plan["marks"] if self.cut_plan else [], self.media_duration(),
+                                        self.cues, self.segment_order, self.main_splits)
+            text = markexport.timeline_edl(plan["keep"], self.media_path, self.media_fps, self._media_base())
+        except ValueError as exc:
+            self._show_export_error(str(exc))
+            return ""
+        if path is None:
+            path = self._ask_edl_path("時間軸匯出 EDL", os.path.join(
+                os.path.dirname(self.media_path), f"{self._media_base()}_時間軸.edl"))
+            if not path:
+                return ""
+        try:
+            self._write_text(path, text)
+        except OSError as exc:
+            self._show_export_error(f"EDL 沒有寫成：{exc}")
+            return ""
+        df = markexport.drop_frame(self.media_fps)
+        rate = "29.97／59.94 丟格" if df else f"{markexport.edl_fps(self.media_fps)} 格／秒"
+        self._set_last_output(path, f"匯出了時間軸 EDL（{len(plan['keep'])} 段、{rate}；素材軌、轉場、畫面調整不在 EDL 裡）")
+        self._status(f"匯出了時間軸 EDL：{path}")
+        return path
+
     def export_markers_edl(self, path=None):
         """審片標記 → Resolve 的標記 EDL。path 省略時先問。回傳 (寫好的檔或 "", 結果那一句)。"""
         if not self.media_path or not self.markers:
@@ -4503,6 +4538,9 @@ logger = logging.getLogger(__name__)
 OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變半透明（浮水印、子母畫面），預覽與輸出一樣"
 
 
+TIMELINE_EDL_TIP = ("把照剪點剪好的主片（重排過照新順序）匯出成 CMX3600 EDL，在 Premiere（檔案 → 匯入）或 Resolve"
+                    "（匯入時間軸）打開接著精修，來源指到主片。29.97／59.94 的片子用丟格時間碼。"
+                    "EDL 只記剪接：疊加、音樂、文字、轉場、畫面調整不會帶過去")
 REVEAL_TIP = "在檔案總管裡打開剛輸出的那個檔所在的資料夾（Windows 會選中那個檔）"
 MAIN_VOLUME_TIP = ("主片聲音的大小（100%＝原本的大小，0%＝靜音，最大 200%）；照剪點輸出、輸出多軌、切片籃都照這個輸出。"
                    "預覽最大放到 100%，放大的部分輸出才聽得到")
