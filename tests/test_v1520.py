@@ -548,6 +548,9 @@ if old_app_src is not None:
         # 剪輯器 E-14c3：AI 產生發佈資訊——字幕併成段只送文字（不送時間，章節回段落編號在本機換成時間）、
         # 標題／說明／章節／標籤／hashtag 整理並過發佈與章節健檢。零 GUI 依賴、不 import config。test_aipublish.py 驗。
         "subtitle/aipublish.py",
+        # 剪輯器 E-14c4a：AI 建議剪掉的段落——只送字幕文字（不送時間，回句子編號在本機換成時間）、檢查建議
+        # （一段最多 12 句、一批最多剪四成、重疊的不收）、勾了才加成手動剪點。零 GUI 依賴、不 import config。test_aicuts.py 驗。
+        "subtitle/aicuts.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

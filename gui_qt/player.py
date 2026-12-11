@@ -2459,8 +2459,8 @@ class PlayerPanel(QWidget):
         self._set_manual_cuts([])
 
     def _set_manual_cuts(self, cuts):
-        """換一份手動剪點：記進復原紀錄（跟字幕、素材軌同一條 Ctrl+Z），重算剪點。"""
-        self._set_edit(manual=cuts)
+        """換一份手動剪點：記進復原紀錄（跟字幕、素材軌同一條 Ctrl+Z），重算剪點。回傳有沒有變。"""
+        return self._set_edit(manual=cuts)
 
     def _set_edit(self, manual=None, splits=None, select=None, order=None):
         """

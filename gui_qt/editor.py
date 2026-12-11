@@ -106,7 +106,7 @@ MENUS = (
               ("在播放頭加文字", "player_panel.add_text_btn", ""), None,
               ("標入點", "@mark:in", "I"), ("標出點", "@mark:out", "O"), ("剪掉入點到出點", "@mark:cut", "X"),
               ("恢復入點到出點", "@mark:restore", "Shift+X"), ("清掉入出點", "@mark:clear", "Alt+X"),
-              ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("一鍵剪口播", "player_panel.talk_btn", ""), ("片段照時間排回", "@reset_order", ""), None,
+              ("清掉全部手動剪點", "@mark:clear_cuts", ""), ("一鍵剪口播", "player_panel.talk_btn", ""), ("AI 建議剪點…", "@open_ai_cuts", ""), ("片段照時間排回", "@reset_order", ""), None,
               ("加審片標記", "@add_marker", "M"), ("下一個標記", "@step_marker:1", "Shift+M"),
               ("上一個標記", "@step_marker:-1", "Ctrl+Shift+M"), None,
               ("入點到出點加進切片籃", "@add_to_basket", "B"), ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
@@ -1866,6 +1866,17 @@ class EditorWindow(MainWindow):
         dlg = getattr(self, "ai_proof_dialog", None)
         if dlg is None:
             dlg = self.ai_proof_dialog = ai_proof.AIProofDialog(self.player_panel, self)
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        return dlg
+
+    def open_ai_cuts(self):
+        """編輯 →〔AI 建議剪點…〕（E-14c4b）。不擋住剪輯器（邊聽邊決定）；再開是同一個。回傳對話框。"""
+        from gui_qt import ai_cuts  # noqa: PLC0415 — 用到才載入
+        dlg = getattr(self, "ai_cuts_dialog", None)
+        if dlg is None:
+            dlg = self.ai_cuts_dialog = ai_cuts.AICutsDialog(self.player_panel, self)
         dlg.refresh()
         dlg.show()
         dlg.raise_()
