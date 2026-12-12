@@ -181,6 +181,8 @@ EXPORT_NOTES = {
 }
 
 # 屬性面板（E-3a）
+TIMELINE_MIN_HEIGHT = 120  # E-18h：軌道區最矮（再矮就捲）
+TIMELINE_SHARE = 0.5       # E-18h：第一次顯示時時間軸最多佔上下的一半
 INSPECTOR_HINT = "點時間軸上的字幕或素材，這裡會換成它的屬性。"
 TRACK_TITLES = {"overlays": "疊加的畫面", "music": "音樂", "texts": "文字"}
 # 逐句清單下面那行只講位置（E-9b）；怎麼套用寫在屬性面板編輯框的提示裡，不整段攤在畫面上
@@ -1555,8 +1557,31 @@ class EditorWindow(MainWindow):
         p.timeline.durationChanged.connect(self._sync_timeline_empty)
         p.timeline.rowsChanged.connect(lambda: self.timeline_stack.setFixedHeight(p.timeline.height()))
         self._sync_timeline_empty()
-        col.addWidget(self.timeline_stack)
+        # E-18h：軌道包進只能上下捲的區域——視窗矮（1280×720 筆電）時時間軸可以縮、軌道上下捲，
+        # 預覽不會被擠到剩一條；夠高時整條攤開，跟之前一樣
+        self.timeline_scroll = _scroll(self.timeline_stack)
+        self.timeline_scroll.setObjectName("timelineScroll")
+        self.timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.timeline_scroll.setMinimumHeight(TIMELINE_MIN_HEIGHT)
+        col.addWidget(self.timeline_scroll)
         return panel
+
+    def fit_timeline_height(self):
+        """
+        E-18h：第一次顯示時上下怎麼分：時間軸要整條攤開的高度（工具列＋全部軌道），但最多佔一半（TIMELINE_SHARE），
+        剩下的給預覽與兩側面板。夠高的視窗照舊整條攤開；之後使用者拖中間那條分隔線就照拖的。回傳 [上, 下]。
+        """
+        sizes = self.vsplit.sizes()
+        total = sum(sizes)
+        if len(sizes) != 2 or total <= 0:
+            return sizes
+        panel = self.timeline_panel
+        chrome = panel.height() - self.timeline_scroll.height()  # 工具列、內距
+        want = chrome + self.timeline_stack.height() + 2
+        low = chrome + TIMELINE_MIN_HEIGHT
+        bottom = max(low, min(want, int(total * TIMELINE_SHARE)))
+        self.vsplit.setSizes([total - bottom, bottom])
+        return self.vsplit.sizes()
 
     def _sync_cut_strip(self):
         keep, duration, has_cuts = self.player_panel.kept_view()
@@ -2812,6 +2837,7 @@ class EditorWindow(MainWindow):
         if not getattr(self, "_widths_fitted", False):
             self._widths_fitted = True
             self.fit_panel_widths()
+            self.fit_timeline_height()
 
     def fit_panel_widths(self):
         """
