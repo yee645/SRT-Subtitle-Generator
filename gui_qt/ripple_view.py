@@ -175,8 +175,18 @@ class RippleView(QWidget):
                 n += 1
         for key, label, color, height in ROWS:
             rect = self.row_rect(key)
+            # E-18f：列名跟原片時間軸的軌道標頭同一個樣子（底色塊＋左邊那一軌的顏色條），一眼對上哪一條是哪一條
+            cell = QRectF(0, rect.top(), HEADER - 6, rect.height())
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(t["bg.raised"])
+            painter.drawRoundedRect(cell, designtokens.RADIUS["clip"], designtokens.RADIUS["clip"])
+            painter.setBrush(t[color])
+            painter.drawRoundedRect(QRectF(cell.left() + 4, cell.top() + 4, 3, max(cell.height() - 8, 2)), 1.5, 1.5)
+            painter.restore()
             painter.setPen(t["text.secondary"])
-            painter.drawText(QRectF(8, rect.top(), HEADER - 12, rect.height()), Qt.AlignVCenter | Qt.AlignLeft, label)
+            painter.drawText(cell.adjusted(14, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, label)
             painter.fillRect(rect, t["bg.raised"])
             items = self.model.get(key) or []
             for i, item in enumerate(items):
