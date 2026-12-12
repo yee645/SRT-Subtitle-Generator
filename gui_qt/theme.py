@@ -97,6 +97,7 @@ QPushButton:checked {{ background: {t['accent.soft']}; border-color: {t['accent'
 QPushButton[role="primary"] {{ background: {t['accent']}; color: {t['accent.text']}; border: none;
                                font-weight: 600; padding: 6px 18px; }}
 QPushButton[role="primary"]:hover {{ background: {t['accent.hover']}; }}
+QPushButton[role="primary"]:disabled {{ background: {t['bg.raised']}; color: {t['text.muted']}; }}
 QPushButton[role="list"] {{ text-align: left; padding: 7px 10px; }}
 QPushButton[role="ghost"] {{ background: transparent; border: 1px solid transparent; }}
 QPushButton[role="ghost"]:hover {{ background: {t['bg.hover']}; }}

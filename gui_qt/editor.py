@@ -2598,6 +2598,8 @@ class EditorWindow(MainWindow):
         col.addWidget(_title("匯出"))
         out.target_label.setProperty("secondary", True)
         col.addWidget(out.target_label)
+        # E-18c：這個視窗唯一該按的那一顆用主要按鈕（強調色實心）；四頁籤的④照舊
+        out.finish_btn.setProperty("role", "primary")
         body = QWidget()
         sections = QVBoxLayout(body)
         sections.setContentsMargins(0, 0, 8, 0)
