@@ -841,6 +841,8 @@ class EditorWindow(MainWindow):
         self._add_page("health", self._titled("健檢", health_area, self.health_panel.page_note))
         # 健檢的勾選項：原本固定三欄（最小 787px），左側面板放不下——依寬度排欄（E-9d）
         hp = self.health_panel
+        # 十幾個勾選框佔掉大半頁，〔開始健檢〕與結果要往下捲才看得到：收成一列，預設收起、記住開或關（E-17d）
+        hp.collapsible_checks()
         # 收合區塊的字縮短，括號裡的說明放提示（最小視窗時這兩行原本撐出橫捲軸）
         hp.publish_labels = HEALTH_PUBLISH_LABELS
         hp.thumb_labels = HEALTH_THUMB_LABELS
