@@ -160,6 +160,10 @@ QListWidget#exportNav {{ background: {t['bg.panel']}; border: none; border-right
 QListWidget#exportNav::item {{ color: {t['text.secondary']}; padding: 8px 10px; border-radius: {r}px; }}
 QListWidget#exportNav::item:hover {{ background: {t['bg.hover']}; }}
 QListWidget#exportNav::item:selected {{ background: {t['accent.soft']}; color: {t['text.primary']}; }}
+QListWidget#mediaBinList::item {{ border: 2px solid transparent; border-radius: {r}px; color: {t['text.primary']}; }}
+QListWidget#mediaBinList::item:hover {{ background: {t['bg.hover']}; }}
+QListWidget#mediaBinList::item:selected {{ background: {t['accent.soft']}; border-color: {t['accent']};
+                                            color: {t['text.primary']}; }}
 QHeaderView::section {{ background: {t['bg.raised']}; color: {t['text.secondary']}; border: none;
                         border-bottom: 1px solid {t['border']}; padding: 4px 6px; }}
 QTableCornerButton::section {{ background: {t['bg.raised']}; border: none; }}
