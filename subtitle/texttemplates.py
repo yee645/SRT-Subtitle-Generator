@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
-from subtitle import cueanim, texttrack
+from subtitle import colornames, cueanim, texttrack
 
 CONFIG_KEY = "qt_text_templates"
 MAX_USER = 30
@@ -195,7 +195,7 @@ def describe(template) -> list:
     t = normalize(template)
     s = t["style"]
     lines = [f"位置：{texttrack.PLACE_NAMES[s['place']]}，字級 {s['size']:g}%" + ("、粗體" if s["bold"] else "")]
-    lines.append(f"顏色：{s['color']}" + ("" if s["box"] else f"，邊框 {s['stroke']}"))
+    lines.append(f"顏色：{colornames.label(s['color'])}" + ("" if s["box"] else f"，邊框 {s['stroke']}"))
     lines.append(f"底板：{'半透明 ' + str(s['box_opacity']) + '%' if s['box'] else '沒有'}")
     if s["anim_in"] == "none" and s["anim_out"] == "none":
         lines.append("動畫：沒有")
