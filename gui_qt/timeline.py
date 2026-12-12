@@ -336,7 +336,7 @@ class RulerRow(_Row):
         step = tick_step(pps)
         painter.setPen(QPen(colors["tick"], 1))
         font = QFont(painter.font())
-        font.setPixelSize(11)
+        font.setPixelSize(self.timeline.text_px(11))
         painter.setFont(font)
         for t in ticks(rect.left() / pps - step, rect.right() / pps + step, pps):
             x = t * pps
@@ -711,7 +711,7 @@ class TimelineView(QGraphicsView):
         note = getattr(self, "main_effects_note", "")
         if note and self.main_segments:  # E-13e2b：主片有畫面特效時，畫面軌左上角一個小標籤
             font = QFont(self.font())
-            font.setPixelSize(designtokens.FONT_PX["small"])
+            font.setPixelSize(self.text_px(designtokens.FONT_PX["small"]))
             text = elide(f"特效 {note}", font, 260)
             fm = QFontMetrics(font)
             w, lh = fm.horizontalAdvance(text) + 10, fm.height() + 4
@@ -1204,7 +1204,7 @@ class TimelineView(QGraphicsView):
 
     def _drop_chip(self, row, x, text, bg, fg, kind):
         font = QFont(self.font())
-        font.setPixelSize(designtokens.FONT_PX["small"])
+        font.setPixelSize(self.text_px(designtokens.FONT_PX["small"]))
         top, height = self.row_y[row], self.row_h[row]
         h = min(height - 4, QFontMetrics(font).height() + 6)
         label = elide(text, font, 320)
@@ -2041,6 +2041,20 @@ class TimelineView(QGraphicsView):
         self.set_position(ms, follow=False)
         self.seekRequested.emit(ms)
 
+    text_scale = 1.0  # E-18j：剪輯器的字級（標準 1.0、大 1.15、特大 1.3）；時間軸上自己畫的字跟著放大
+
+    def text_px(self, px):
+        """時間軸上自己畫的字（刻度、字幕塊、素材塊、軌道名稱）的像素大小，乘字級。"""
+        return max(1, int(round(px * self.text_scale)))
+
+    def set_text_scale(self, factor):
+        """E-18j：換字級時重畫時間軸上的字。回傳套用的倍數。"""
+        factor = float(factor or 1.0)
+        if abs(factor - self.text_scale) > 1e-6:
+            self.text_scale = factor
+            self._relayout()
+        return self.text_scale
+
     def _relayout(self):
         width = self.scene_width()
         self.scene_.setSceneRect(0, 0, width, self.total_h)
@@ -2141,7 +2155,7 @@ class TimelineView(QGraphicsView):
                         + "；拖左右邊調整範圍")
         if width > 40:
             font = QFont(self.font())
-            font.setPixelSize(11)
+            font.setPixelSize(self.text_px(11))
             label = QGraphicsSimpleTextItem(f"{end - start:.1f}s" if enabled else "不剪", lane)
             label.setFont(font)
             label.setBrush(QBrush(self.colors["track_text"] if enabled else self.colors["cut_edge"]))
@@ -2369,7 +2383,7 @@ class TimelineView(QGraphicsView):
             hatch.setData(0, "locked")
         if rect.width() > 24:
             font = QFont(self.font())
-            font.setPixelSize(11)
+            font.setPixelSize(self.text_px(11))
             text = elide(name + (f"（{'、'.join(marks)}）" if marks else ""), font, rect.width() - 8)
             if thumbs:  # E-12n：鋪了縮圖，檔名底下墊一塊塊的顏色（縮圖上的字看不清楚）
                 plate = QGraphicsRectItem(rect.left() + 2, rect.top() + (rect.height() - 13) / 2 - 1,
@@ -2480,7 +2494,7 @@ class TimelineView(QGraphicsView):
     def _make_cue_item(self, index, cue):
         pps = self.px_per_sec
         font = QFont(self.font())
-        font.setPixelSize(12)
+        font.setPixelSize(self.text_px(12))
         start, end = self.cue_times(index)
         rect = QRectF(start * pps, self.row_y["cues"] + 3, max((end - start) * pps, 1.0), self.row_h["cues"] - 6)
         item = QGraphicsRectItem(rect)
@@ -2627,7 +2641,7 @@ class TrackHeader(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         font = QFont(self.font())
-        font.setPixelSize(designtokens.FONT_PX["small"])
+        font.setPixelSize(self.timeline.text_px(designtokens.FONT_PX["small"]))
         painter.setFont(font)
         for name, label, color in TRACK_HEADERS:
             r = self.row_rect(name)

@@ -47,6 +47,7 @@ class RippleView(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.ClickFocus)  # 拖曳中按 Esc 反悔要收得到鍵
         self.theme = "dark"
+        self.text_scale = 1.0  # E-18j：剪輯器的字級倍數
         self.model = {"length": 0.0, "main": [], "overlays": [], "music": [], "texts": [], "cues": [], "seams": []}
         self.position = 0.0  # 原片秒數
         self.error = ""
@@ -154,7 +155,7 @@ class RippleView(QWidget):
         painter = QPainter(self)
         painter.fillRect(self.rect(), t["bg.panel"])
         font = QFont(self.font())
-        font.setPixelSize(11)
+        font.setPixelSize(max(1, int(round(11 * self.text_scale))))  # E-18j：跟著字級
         painter.setFont(font)
         metrics = QFontMetrics(font)
         length = self.model["length"]
