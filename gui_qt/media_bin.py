@@ -336,9 +336,10 @@ class MediaBin(QWidget):
         self.import_btn = QPushButton("匯入素材…")
         self.import_btn.setToolTip(IMPORT_TIP)
         self.list = _BinList()
+        self.list.setObjectName("mediaBinList")  # E-18g：選取時整格（縮圖＋名字）框起來，樣式在 theme.py
         self.list.setViewMode(QListWidget.IconMode)
         self.list.setIconSize(THUMB_SIZE)
-        self.list.setGridSize(QSize(THUMB_SIZE.width() + 16, THUMB_SIZE.height() + 40))
+        self.list.setGridSize(QSize(THUMB_SIZE.width() + 16, THUMB_SIZE.height() + 48))  # E-18g：選取框 2px 上下各佔一點，名字＋長度兩行照樣放得下
         self.list.setResizeMode(QListWidget.Adjust)
         self.list.setMovement(QListWidget.Static)
         self.list.setWordWrap(True)
