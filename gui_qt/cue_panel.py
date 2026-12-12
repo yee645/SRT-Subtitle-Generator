@@ -152,6 +152,7 @@ class CueListPanel(QWidget):
         self.editor.setFixedHeight(line * 3 + 16)  # 雙行字幕放得下，多一行喘氣
         self.editor.setEnabled(False)
         self.editor.installEventFilter(self)
+        self.empty_hint = EMPTY_HINT  # 沒有字幕時那一行（剪輯器換成剪輯器的說法，E-17j）
         self.note = QLabel(EMPTY_HINT)
         self.note.setWordWrap(True)
 
@@ -477,7 +478,7 @@ class CueListPanel(QWidget):
         else:
             self.editor.setPlainText("")
             self.editor.setEnabled(False)
-            self.note.setText(self.hint if cues else EMPTY_HINT)
+            self.note.setText(self.hint if cues else self.empty_hint)
         self._update_buttons()
         self.editorChanged.emit()
 

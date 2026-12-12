@@ -184,6 +184,8 @@ INSPECTOR_HINT = "點時間軸上的字幕或素材，這裡會換成它的屬�
 TRACK_TITLES = {"overlays": "疊加的畫面", "music": "音樂", "texts": "文字"}
 # 逐句清單下面那行只講位置（E-9b）；怎麼套用寫在屬性面板編輯框的提示裡，不整段攤在畫面上
 CUE_EDIT_HINT = "文字與時間在右邊的屬性裡改。"
+# E-17j：沒有字幕時那一行——四頁籤寫「在播放器那邊按〔載入字幕〕」，剪輯器裡沒有「播放器那邊」，也沒講最常用的〔生成字幕…〕
+CUE_EMPTY_HINT = "還沒有字幕：開好影片按上面的〔生成字幕…〕；已經有字幕檔，到左邊「媒體」按〔載入字幕〕；或按〔新增一句〕自己打。"
 CUE_APPLY_TIP = "改完按 Ctrl+Enter、點別句或離開編輯框就套用，Esc 放回原本的。"
 # 健檢頁兩個收合區塊在剪輯器裡的字（E-9d）：短的放按鈕上，括號裡的說明放提示
 HEALTH_PUBLISH_LABELS = ("▸ 發佈文字與章節（選填）", "▾ 發佈文字與章節（選填）")
@@ -1164,6 +1166,7 @@ class EditorWindow(MainWindow):
         col.addWidget(_title("文字", "sectionTitle"))
         col.addWidget(self.cue_panel.editor)  # 逐句校對的編輯框搬過來（同一個，套用、Esc、新增都照舊）
         self.cue_panel.hint = CUE_EDIT_HINT
+        self.cue_panel.empty_hint = CUE_EMPTY_HINT
         self.cue_panel.editor.setToolTip(CUE_APPLY_TIP)
         self.cue_panel._load_editor(self.cue_panel.selected_index())
         # E-13d2：這一句自己的入場、出場動畫（第一項「跟著整份」＝字幕樣式視窗〔動畫〕的設定）
