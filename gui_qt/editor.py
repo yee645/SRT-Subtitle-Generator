@@ -60,7 +60,7 @@ from updater import APP_VERSION
 EDITOR_FLAG = editorguide.EDITOR_FLAG
 EDITOR_TITLE = f"SRT 字幕生成器（v{APP_VERSION}）"
 # 狀態列的開場白（E-7b 起是預設版面，拿掉「試用」）
-STATUS_INTRO = "左邊選媒體、字幕、智慧剪輯、健檢；右上角〔匯出〕。第一次用可以按頂列的〔?〕看剪輯器版面介紹。"
+STATUS_INTRO = "左邊選媒體、字幕、文字、效果、智慧剪輯、健檢；右上角〔匯出〕。第一次用可以按頂列的〔說明〕看剪輯器版面介紹。"
 GUIDE_TITLE = "剪輯器版面介紹"
 EDITOR_SIZE = (1440, 900)
 EDITOR_MIN = (1100, 700)
