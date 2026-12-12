@@ -3307,6 +3307,13 @@ class EditorWindow(MainWindow):
         self.theme_tool.setToolTip("切換為淺色" if self._theme == "dark" else "切換為深色")
         self._update_play_icon()
         p = self.player_panel
+        # E-18j：時間軸上自己畫的字（刻度、字幕塊、素材塊、軌道名稱、剪後檢視）跟著字級放大
+        factor = designtokens.font_scale(self.font_scale)
+        p.timeline.set_text_scale(factor)
+        self.track_header.setFixedWidth(int(round(timeline_mod.TrackHeader.WIDTH * factor)))  # 名字放大了，開關不能壓到
+        if hasattr(self, "ripple_view"):
+            self.ripple_view.text_scale = factor
+            self.ripple_view.update()
         p.timeline.update()
         self.track_header.update()
         self.media_bin._refresh()  # 沒有縮圖的素材用圖示：照新的顏色重畫
