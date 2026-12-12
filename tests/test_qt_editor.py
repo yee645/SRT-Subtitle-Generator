@@ -163,8 +163,13 @@ else:
     QTest.mouseClick(win.guide_tool, Qt.LeftButton)
     check("導覽打得開", win.guide_dialog is not None and win.guide_dialog.isVisible())
     win.guide_dialog.close()
-    check("〔匯出〕是唯一一顆主要按鈕",
-          [b for b in win.findChildren(QAbstractButton) if b.property("role") == "primary"] == [win.export_button])
+    # 一個畫面一顆：主視窗上只有〔匯出〕；匯出視窗、版面介紹這些另開的視窗各自只有一顆（E-18c，test_qt_primary_buttons.py）
+    check("〔匯出〕是主視窗唯一一顆主要按鈕",
+          [b for b in win.findChildren(QAbstractButton)
+           if b.property("role") == "primary" and b.window() is win] == [win.export_button])
+    check("另開的視窗各自最多一顆主要按鈕",
+          all(len([b for b in d.findChildren(QAbstractButton) if b.property("role") == "primary"]) <= 1
+              for d in {b.window() for b in win.findChildren(QAbstractButton)} if d is not win))
     QTest.mouseClick(win.export_button, Qt.LeftButton)
     check("〔匯出〕打開匯出視窗，裡面有輸出面板、照剪點輸出、輸出多軌",
           win.export_dialog.isVisible() and win.output_panel.isVisible() and p.export_btn.isVisible()

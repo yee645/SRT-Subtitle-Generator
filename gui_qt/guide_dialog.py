@@ -33,6 +33,7 @@ class GuideDialog(QDialog):
         self.never_box = QCheckBox("不再顯示這個導覽")
         self.start_btn = QPushButton("開始使用")
         self.start_btn.setDefault(True)
+        self.start_btn.setProperty("role", "primary")  # E-18c：視窗裡唯一的按鈕＝主要按鈕
         row = QHBoxLayout()
         row.addWidget(self.never_box)
         row.addStretch(1)
