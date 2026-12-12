@@ -2,7 +2,10 @@
 """
 v3.1.0（剪輯器版面 E-7c）：發版與文件講的東西對得上程式。
 
-1. APP_VERSION 是 3.1 系列（正式版那一套標題、導覽照舊）；打包的 zip 名稱跟著版本。
+1. APP_VERSION 是 3.1 以上（正式版那一套標題、導覽照舊）；打包的 zip 名稱跟著版本。
+   v3.2.0 發版時改：「3.1 系列」換成「3.x、3.1.0 以上」，確切的 3.2 系列由 tests/test_v320.py 釘住；
+   CHANGELOG 改看 v3.1.0 那一段（不是最新那一段）；快捷鍵表跟 editorguide.KEYS 比對搬到 test_v320
+   （E-17h 起 Ctrl+S 改存專案、多了 I／O／X、M、B、Ctrl+K，3.1 那份是當時的樣子，不改寫歷史）。
 2. CHANGELOG 的 v3.1.0（Release notes 抽這一段）：講剪輯器版面、怎麼切回四頁籤（按鈕名稱、--tabs）、
    連到 WHATS_NEW_3.1.md（完整網址）。
 3. docs/WHATS_NEW_3.1.md：寫到的按鈕、區塊、視窗名稱在程式裡真的有（原始碼裡找得到同一串字）；
@@ -39,16 +42,17 @@ def read(*parts):
 
 # ----- 1 -----
 version = updater.APP_VERSION
-check("APP_VERSION 是 3.1 系列", re.fullmatch(r"3\.1\.\d+", version) is not None, version)
+_vm = re.fullmatch(r"3\.(\d+)\.\d+", version)
+check("APP_VERSION 是 3.x、3.1.0 以上", _vm is not None and int(_vm.group(1)) >= 1, version)
 check("正式版那一套（標題、四頁籤導覽）照舊", qtguide.is_formal(version))
 check("zip 名稱跟著版本", qt_preview.zip_name(version, "win64") == f"SRT-Subtitle-Generator-Qt-v{version}-win64.zip")
 
 # ----- 2 -----
 changelog = read("CHANGELOG.md")
-m = re.search(rf"^## v{re.escape(version)}.*?$(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+m = re.search(r"^## v3\.1\.0.*?$(.*?)(?=^## |\Z)", changelog, re.M | re.S)
 notes = m.group(1).strip() if m else ""
 check("CHANGELOG 有這一版的段落", bool(notes))
-check("notes 講剪輯器版面是預設", "預設換成剪輯器版面" in changelog.split("\n## ")[1])
+check("notes 講剪輯器版面是預設", "預設換成剪輯器版面" in notes)
 check("notes 講怎麼切回四頁籤（按鈕名稱、--tabs）", "〔改用四頁籤版面…〕" in notes and "〔改用剪輯器版面…〕" in notes
       and "--tabs" in notes)
 check("notes 連到 WHATS_NEW_3.1.md（完整網址）",
@@ -71,8 +75,9 @@ check("介紹的名稱跟程式一致（剪輯器版面介紹）", "剪輯器版
 check("按鈕字樣跟程式一致（改用四頁籤版面…、按此取消）", "〔改用四頁籤版面…〕" in doc and "〔改用剪輯器版面…〕" in doc
       and "下次開：四頁籤版面（按此取消）" in doc and "改用{name}…" in src and "（按此取消）" in src)
 table = doc.split("### 快捷鍵")[1].split("\n### ")[0] if "### 快捷鍵" in doc else ""
-for key, _what in editorguide.KEYS:
-    check(f"快捷鍵表有 {key} 這一列（跟剪輯器版面介紹一致）", f"| {key} |" in table, key)
+for key in ("Space", "J／K／L", "←／→", "Ctrl+B", "Delete", "Ctrl+Z／Ctrl+Shift+Z", "Ctrl+E"):
+    check(f"快捷鍵表有 {key} 這一列（3.1 當時就有、現在也還在）",
+          f"| {key} |" in table and key in [k for k, _w in editorguide.KEYS], key)
 check("四頁籤的四頁都講了在哪", all(c in doc.split("## 四頁籤的東西在哪裡")[1].split("\n## ")[0] for c in "①②③④"))
 check("講了 --tabs 與 --editor", "--tabs" in doc and "--editor" in doc)
 check("講了會送出去什麼", "**會送出去的**" in doc)
