@@ -136,8 +136,7 @@ def body_text() -> str:
         lines.append(f"　{old}")
         lines.append(f"　　→ {new}")
     lines += ["", "【快捷鍵】", ""]
-    width = max(len(k) for k, _d in KEYS)
-    for key, what in KEYS:
-        lines.append(f"　{key.ljust(width)}　{what}")
+    for key, what in KEYS:  # 鍵與說明之間一個 Tab：介紹視窗照最長的鍵對齊（E-18e；比例字型用空白補齊會歪）
+        lines.append(f"　{key}\t{what}")
     lines += ["", "【想用回四頁籤】", "", f"　{SWITCH_BACK}"]
     return "\n".join(lines)
