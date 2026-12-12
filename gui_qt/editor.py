@@ -2826,8 +2826,9 @@ class EditorWindow(MainWindow):
         sizes = self.hsplit.sizes()
         total = sum(sizes)
         if total > 0:
-            # 預覽至少留 360（影片看得到），屬性面板不動
-            want = min(SECTION_WIDTH[key], total - sizes[2] - 360)
+            # 預覽至少留 360（影片看得到），屬性面板不動；E-18i：寬度照字級放大（跟第一次顯示時同一個算法）
+            factor = designtokens.font_scale(self.font_scale)
+            want = min(int(round(SECTION_WIDTH[key] * factor)), total - sizes[2] - 360)
             if want > 0:
                 self.hsplit.setSizes([want, total - want - sizes[2], sizes[2]])
         return key
