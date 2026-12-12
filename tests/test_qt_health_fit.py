@@ -62,6 +62,8 @@ else:
     win.show_section("health")
     wait(150)
     hp = win.health_panel
+    hp.show_checks(True)  # 勾選框在剪輯器預設收起（E-17d）：展開來量
+    wait(50)
     area = win.left_pages["health"].findChild(QScrollArea)
     boxes = list(hp.check_boxes.values()) + [hp.filename_box]
     grid = hp.filename_box.parentWidget().layout()

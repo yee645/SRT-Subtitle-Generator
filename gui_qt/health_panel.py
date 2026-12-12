@@ -63,6 +63,11 @@ PUBLISH_NOTE = ("標籤用逗號分隔，就是 YouTube 後台那一欄的填法
                 "這裡貼的只放在畫面上、不存檔。")
 THUMB_CLOSED = "▸ 封面圖（可多選，會依分數排名；點一下展開）"
 THUMB_OPEN = "▾ 封面圖（可多選，會依分數排名；點一下收合）"
+# E-17d：剪輯器裡「要跑哪些檢查」收成一列，〔開始健檢〕與結果一打開就看得到（四頁籤照舊攤開，這一列不顯示）
+CHECKS_TITLE = "要跑哪些檢查（自動記憶）"
+CHECKS_CLOSED = "▸ 要跑哪些檢查（勾了 {n} 項；點一下展開）"
+CHECKS_OPEN = "▾ 要跑哪些檢查（自動記憶；點一下收合）"
+CHECKS_OPEN_KEY = "qt_health_checks_open"
 SERIES_NOTE = ("系列一致性比的是「多支影片彼此之間」（音量、解析度、亮度、色調有沒有哪一支偏離整批），"
                "跟上面的檢查（單支影片合不合格）性質不同，所以另開一個視窗、不併進下面的報告。")
 THUMB_NOTE = "只要 ffmpeg、不必開影片。加入的圖只記在畫面上、不存檔；圖片本身不會被改。"
@@ -162,7 +167,16 @@ class HealthPanel(QWidget):
         self.target_label.setWordWrap(True)
         layout.addWidget(self.target_label)
 
-        box = QGroupBox("要跑哪些檢查（自動記憶）")
+        from PySide6.QtWidgets import QToolButton
+        self.checks_toggle = QToolButton()
+        self.checks_toggle.setObjectName("healthChecksToggle")
+        self.checks_toggle.setAutoRaise(True)
+        self.checks_toggle.setVisible(False)  # 剪輯器才露出來（collapsible_checks）
+        self.checks_toggle.clicked.connect(lambda _c=False: self.show_checks(not self.checks_box.isVisible(),
+                                                                              remember=True))
+        layout.addWidget(self.checks_toggle)
+        box = QGroupBox(CHECKS_TITLE)
+        self.checks_box = box
         grid = QGridLayout(box)
         chosen = hc.default_selected_keys(self.config)
         self.check_boxes = {}
@@ -174,6 +188,7 @@ class HealthPanel(QWidget):
             cb.setChecked(check.key in chosen)
             grid.addWidget(cb, index // CHECK_COLUMNS, index % CHECK_COLUMNS)
             self.check_boxes[check.key] = cb
+            cb.toggled.connect(lambda _on: self._sync_checks_toggle())
             index += 1
         # 檔名一律跟著跑（有開影片才有意義）：畫成停用的勾選，讓人知道這項還在
         self.filename_box = QCheckBox("檔名（有開影片就一併檢查）")
@@ -256,6 +271,26 @@ class HealthPanel(QWidget):
         player.cuesChanged.connect(self.refresh_target)
         self.refresh_target()
         self._update_fix()
+
+    # ----- 要跑哪些檢查：剪輯器收成一列（E-17d） -----
+    def collapsible_checks(self):
+        """剪輯器用——「要跑哪些檢查」改成收合列，照上次記住的開或關（預設收起）。"""
+        self.checks_box.setTitle("")
+        self.checks_toggle.setVisible(True)
+        self.show_checks(bool(self.config.get(CHECKS_OPEN_KEY, False)))
+
+    def show_checks(self, shown=True, remember=False):
+        self.checks_box.setVisible(shown)
+        self._sync_checks_toggle()
+        if remember:
+            self.config[CHECKS_OPEN_KEY] = bool(shown)
+
+    def _sync_checks_toggle(self):
+        if not self.checks_box.isHidden():
+            self.checks_toggle.setText(CHECKS_OPEN)
+        else:
+            n = sum(cb.isChecked() for cb in self.check_boxes.values())
+            self.checks_toggle.setText(CHECKS_CLOSED.format(n=n))
 
     # ----- 發佈文字與章節 -----
     def _build_publish(self):
