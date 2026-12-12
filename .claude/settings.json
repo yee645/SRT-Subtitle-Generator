@@ -1,11 +1,31 @@
 {
   "env": {
-    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
+    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40",
+    "ECC_HOOK_PROFILE": "standard",
+    "ECC_DISABLED_HOOKS": "stop:cost-tracker"
   },
   "permissions": {
     "allow": [
       "mcp__github__merge_pull_request",
       "Edit(.github/promote_releases.txt)"
     ]
+  },
+  "extraKnownMarketplaces": {
+    "env-rules-kit": {
+      "source": {
+        "source": "github",
+        "repo": "yee645/env-rules-kit"
+      }
+    },
+    "ecc": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/affaan-m/everything-claude-code.git"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "env-rules-kit@env-rules-kit": true,
+    "ecc@ecc": true
   }
 }
