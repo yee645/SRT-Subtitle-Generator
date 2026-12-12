@@ -112,6 +112,12 @@ QToolButton[role="rail"]:checked {{ color: {t['accent']}; background: {t['accent
 QToolButton[role="play"] {{ background: {t['accent']}; border-radius: 18px; }}
 QToolButton[role="play"]:hover {{ background: {t['accent.hover']}; }}
 QToolButton[role="play"]:disabled {{ background: {t['bg.raised']}; }}
+/* 帶選單的文字按鈕（E-17e）：外框跟一般按鈕一樣，下拉箭頭跟下拉選單一樣放右邊置中（原本沒外框、箭頭掉在右下角） */
+QToolButton[role="menu"] {{ background: {t['bg.raised']}; border: 1px solid {t['border']}; padding: 5px 24px 5px 10px; }}
+QToolButton[role="menu"]:hover {{ background: {t['bg.hover']}; }}
+QToolButton[role="menu"]:disabled {{ background: {t['bg.panel']}; }}
+QToolButton[role="menu"]::menu-indicator {{ image: url("{a['down']}"); width: 10px; height: 10px;
+                                            subcontrol-origin: padding; subcontrol-position: center right; right: 8px; }}
 /* 鍵盤焦點看得到（E-9k）：按 Tab 到按鈕上時框線換成強調色；強調色實心的按鈕（主要按鈕、播放鍵）改用主字色的框 */
 QPushButton:focus, QToolButton:focus {{ border: 1px solid {t['accent']}; }}
 QPushButton[role="primary"]:focus {{ border: 2px solid {t['text.primary']}; padding: 4px 16px; }}

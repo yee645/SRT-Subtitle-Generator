@@ -1116,6 +1116,7 @@ class EditorWindow(MainWindow):
         seam.addWidget(p.seam_spin)
         bcol.addLayout(seam)
         p.seam_more_btn.setText("更多轉場…")
+        p.seam_more_btn.setProperty("role", "menu")  # 有外框、箭頭在右邊置中，跟上面的下拉選單同一個樣子（E-17e）
         p.seam_more_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # 自己一列：面板窄，跟下拉擠會截字
         bcol.addWidget(p.seam_more_btn)
         bcol.addWidget(p.cut_reset_btn)
