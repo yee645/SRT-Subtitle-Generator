@@ -5,7 +5,7 @@
 每個圖示只用 `currentColor`，畫的時候換成主題的顏色（`subtitle/designtokens.py`）。規格見 `docs/ROADMAP_EDITOR.md`。
 """
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 _HEAD = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -108,6 +108,30 @@ def toggle_icon(off_name, on_name, color, disabled, active, size=20):
         out.addPixmap(pixmap(on_name, active, size, ratio), QIcon.Normal, QIcon.On)
         out.addPixmap(pixmap(off_name, disabled, size, ratio), QIcon.Disabled, QIcon.Off)
         out.addPixmap(pixmap(on_name, disabled, size, ratio), QIcon.Disabled, QIcon.On)
+    return out
+
+
+def tile(name, color, background, width, height, size=40, radius=4):
+    """
+    E-18d：跟縮圖一樣大的底色塊＋置中的圖示（素材庫裡沒有縮圖的聲音素材用；圖片、影片是 16:9 縮圖，
+    只放一個小圖示會浮在格子中間、名字比旁邊低一截）。顏色都從呼叫端（色票）來。
+    """
+    out = QIcon()
+    for ratio in (1.0, 2.0):
+        w, h = max(1, round(width * ratio)), max(1, round(height * ratio))
+        board = QPixmap(w, h)
+        board.fill(Qt.transparent)
+        painter = QPainter(board)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(background))
+        painter.drawRoundedRect(QRectF(0, 0, w, h), radius * ratio, radius * ratio)
+        mark = pixmap(name, color, size, ratio)
+        mark.setDevicePixelRatio(1.0)  # 這裡用實際像素畫
+        painter.drawPixmap((w - mark.width()) // 2, (h - mark.height()) // 2, mark)
+        painter.end()
+        board.setDevicePixelRatio(ratio)
+        out.addPixmap(board, QIcon.Normal, QIcon.Off)
     return out
 
 
