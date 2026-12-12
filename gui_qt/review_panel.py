@@ -97,6 +97,10 @@ CUT_KINDS = {"roughcut": ("粗剪", "_粗剪"), "highlight": ("精彩合輯", "_
 EXPORTS = (("edl", "匯出 EDL（進剪輯軟體）", "_粗剪", ".edl"), ("srt", "匯出審片標記字幕", "_審片標記", ".srt"),
            ("csv", "匯出 CSV 清單", "_審片清單", ".csv"), ("html", "匯出 HTML 審片報告", "_審片報告", ".html"))
 LIST_TITLE = "段落清單（雙擊或空白鍵切換保留／捨棄）"
+# E-18b：清單沒東西時表格裡寫下一步（還沒分析／這個篩選沒有段落）
+LIST_EMPTY = "還沒分析：按上面的〔開始分析〕，每一段會列在這裡。"
+LIST_NO_MATCH = "這個篩選沒有段落：改選「全部」看全部。"
+EMPTY_LIST_HEIGHT = 150  # 剪輯器裡清單沒東西時的高度：底下那一排按鈕整排看得到（E-17a 要清單露出 150px）
 FILTERS = (("all", "全部"), ("highlight", "只看精彩"), ("review", "只看待審視"))
 COLUMNS = ("保留", "#", "時間", "秒數", "標記", "內容")
 LEGEND = ("highlight", "normal", "review", "silence")
@@ -461,6 +465,13 @@ class ReviewPanel(QWidget):
         for col, width in enumerate((48, 44, 130, 60, 130)):
             self.tree.setColumnWidth(col, width)
         layout.addWidget(self.tree, 1)
+        self.tree_empty = QLabel(LIST_EMPTY, self.tree.viewport())
+        self.tree_empty.setObjectName("treeEmpty")
+        self.tree_empty.setProperty("secondary", True)
+        self.tree_empty.setWordWrap(True)
+        self.tree_empty.setAlignment(Qt.AlignCenter)
+        self.tree.viewport().installEventFilter(self)
+        self.compact_empty = False  # 剪輯器才開（compact_when_empty）
 
         ops = QHBoxLayout()
         self.toggle_btn = QPushButton("切換保留")
@@ -726,6 +737,7 @@ class ReviewPanel(QWidget):
         self.tree.installEventFilter(self)
         player.cuesChanged.connect(self._check_stale)
         self._update_buttons()
+        self._sync_tree_empty()
 
     # ----- 設定 -----
     def collect_settings(self):
@@ -841,6 +853,7 @@ class ReviewPanel(QWidget):
         else:
             self.stats_label.setText("")
         self._update_buttons()
+        self._sync_tree_empty()
         self.itemsChanged.emit()
 
     def set_category_colors(self, colors):
@@ -941,7 +954,25 @@ class ReviewPanel(QWidget):
         self.status_label.setText(f"「{keyword.strip()}」第 {self._hit_pos + 1}/{len(hits)} 處：第 {index + 1} 段。")
         return index
 
+    def compact_when_empty(self):
+        """E-18b：剪輯器用——清單沒東西時表格只留 EMPTY_LIST_HEIGHT 高，有段落才撐開。"""
+        self.compact_empty = True
+        self._sync_tree_empty()
+
+    def _sync_tree_empty(self):
+        """清單沒有列時，表格裡寫下一步：還沒分析寫〔開始分析〕；有段落但篩掉了寫改選「全部」。"""
+        shown = self.tree.topLevelItemCount() == 0
+        self.tree_empty.setText(LIST_NO_MATCH if self.items else LIST_EMPTY)
+        self.tree_empty.setVisible(shown)
+        self._place_tree_empty()
+        self.tree.setMaximumHeight(EMPTY_LIST_HEIGHT if self.compact_empty and not self.items else 16777215)
+
+    def _place_tree_empty(self):
+        self.tree_empty.setGeometry(self.tree.viewport().rect().adjusted(12, 8, -12, -8))
+
     def eventFilter(self, watched, event):  # noqa: N802 —— 清單上按空白鍵：切換保留
+        if watched is self.tree.viewport() and event.type() == QEvent.Resize:
+            self._place_tree_empty()
         if watched is self.tree and event.type() == QEvent.KeyPress and event.key() == Qt.Key_Space:
             self.toggle_selected()
             return True
