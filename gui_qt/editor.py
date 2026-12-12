@@ -819,6 +819,7 @@ class EditorWindow(MainWindow):
         rp.basket_btn.setVisible(True)  # 選取的段落加進切片籃（E-11e2；四頁籤沒有切片籃）
         # 偵測設定一框十幾個數字框佔掉大半頁，段落清單只露出表頭：收成一列，預設收起、記住開或關（E-17a）
         rp.collapsible_settings()
+        rp.compact_when_empty()  # E-18b：還沒分析時清單不佔一大塊空白，底下的操作列整列看得到
         self.smart_result_rows = (rp.strip, rp.stats_label.parentWidget())
         rp.itemsChanged.connect(self._sync_smart_empty)
         self._sync_smart_empty()
