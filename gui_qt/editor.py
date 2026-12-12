@@ -43,6 +43,7 @@ from gui_qt.ripple_view import RippleView
 from gui_qt.source_monitor import SourceMonitor
 from gui_qt.basket_list import BasketList
 from gui_qt.marker_list import MarkerList
+from gui_qt import media_bin as media_bin_mod
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
 from gui_qt.vfx_panel import EffectControls
@@ -730,8 +731,11 @@ class EditorWindow(MainWindow):
         m.setSpacing(6)
         m.addWidget(_title("媒體"))
         m.addWidget(_title("素材庫", "sectionTitle"))
-        self.media_bin = MediaBin(p, icon_for=lambda name: icons.icon(
-            name, theme.tokens(getattr(self, "_theme", "light"))["text.secondary"], size=40))
+        # E-18d：沒有縮圖的素材（聲音）畫成跟縮圖一樣大的底色塊＋音符，名字跟旁邊的影片、圖片對齊
+        self.media_bin = MediaBin(p, icon_for=lambda name: icons.tile(
+            name, theme.tokens(getattr(self, "_theme", "light"))["text.secondary"],
+            theme.tokens(getattr(self, "_theme", "light"))["bg.raised"],
+            media_bin_mod.THUMB_SIZE.width(), media_bin_mod.THUMB_SIZE.height(), size=32))
         p.timeline.durationChanged.connect(lambda _d: self.media_bin._update_buttons())
         self.source_monitor = None  # E-10f：第一次〔看素材〕才建
         self.seam_preview = None  # E-13c3b2b：第一次〔預覽這個轉場〕才建
