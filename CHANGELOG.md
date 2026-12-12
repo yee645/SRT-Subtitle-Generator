@@ -6,8 +6,9 @@
 3.2 的改動都在新介面，一般版沒有變。詳細介紹見
 [`docs/WHATS_NEW_3.2.md`](https://github.com/yee645/SRT-Subtitle-Generator/blob/main/docs/WHATS_NEW_3.2.md)。
 
-- **怎麼拿到**：新介面（打包版）有新版時按提示列的〔下載並安裝〕，關掉程式時自動換上。一般版 exe 照常自動更新。
-  也可以直接下載這一版的 `SRT-Subtitle-Generator-Qt-v3.2.0-win64.zip`，解壓後執行 `SRT-Subtitle-Generator-Qt.exe`。
+- **怎麼拿到**：新介面（打包版）有新版時按提示列的〔下載並安裝〕，關掉程式時自動換上。一般版 exe 照常自動更新；還沒裝新介面的，
+  重開之後按〔下載並安裝新介面〕，裝在 exe 旁邊的 `SRT-Subtitle-Generator-Qt` 資料夾。也可以直接下載這一版的
+  `SRT-Subtitle-Generator-Qt-v3.2.0-win64.zip`，解壓後執行 `SRT-Subtitle-Generator-Qt.exe`。一般版不會被刪掉、照樣能用、照樣會更新。
 - **一鍵完成輸出＝時間軸上看到的**：有剪點、素材軌、轉場或畫面調整時照時間軸輸出剪好的影片，字幕跟著剪後的時間；
   輸出完寫完整路徑，〔打開資料夾〕在檔案總管裡選中那個檔。
 - **素材**：全域素材庫（每個專案都看得到，標籤、搜尋、星號）、內建素材（純色底、倒數、圖形）、〔找免費素材…〕
@@ -28,9 +29,16 @@
   EDL 能不能匯進 Premiere／DaVinci Resolve、長片照時間軸輸出的速度（只用短測試片量過）、遊戲錄影的實際螢幕擷取與熱鍵。
   遇到問題請到 [Issues](https://github.com/yee645/SRT-Subtitle-Generator/issues) 回報。
 - 已知限制：〔有人笑就自動存（笑聲辨識）〕這一版還不能用（模型下載網址還沒確認，勾了會講原因、不下載）；
-  〔錄電腦播出的聲音〕要 PyAudioWPatch，打包版還沒帶；雲端 AI 只用假伺服器驗過請求格式；只打包 Windows 版。
+  〔錄電腦播出的聲音〕要 PyAudioWPatch，打包版還沒帶；雲端 AI 只用假伺服器驗過請求格式；只打包 Windows 版；播放器的影音同步沒有在有音效卡的機器上量過（輸出的影片不受影響，輸出走 ffmpeg）。
+- **從 3.0 直接更新的人**：3.1 起新介面預設是剪輯器版面（素材、預覽、屬性、時間軸同一個畫面），想用回四頁籤，狀態列
+  〔改用四頁籤版面…〕，見 [`docs/WHATS_NEW_3.1.md`](https://github.com/yee645/SRT-Subtitle-Generator/blob/main/docs/WHATS_NEW_3.1.md)。
+- **從 v2.3.6 直接更新的人**：3.0 的重點一起到齊——字幕疊在真的影片畫面上、時間軸（縮圖、波形、字幕塊）、
+  剪點看得見（剪停頓、剪重複、審片建議）、多段素材與多軌、畫面調整即時預覽、專案檔、新介面在程式裡更新，見
+  [`docs/WHATS_NEW_3.0.md`](https://github.com/yee645/SRT-Subtitle-Generator/blob/main/docs/WHATS_NEW_3.0.md)。
+  手動下載過 v3.0.0 那一份 zip 的話（用 Python 3.11 打包，用久了會崩潰），請換成這一版的（Python 3.12 打包）。
+- 一般版沒有變（從原始碼跑是 `python main.py --tk`）。
 - 會送出去的：AI 助手預設關著，開了只送介紹裡寫的東西到你選的那一家；〔找免費素材…〕只送關鍵字給素材網站；
-  遊戲錄影相關功能都在本機。查版本與下載只向 GitHub 下載 Release 附件。
+  遊戲錄影相關功能都在本機。查版本與下載只向 GitHub 下載 Release 附件，不送任何檔案、字幕、設定或帳號資訊。
 
 ## v3.1.0（2026-11-27）
 
