@@ -1623,13 +1623,13 @@ class EditorWindow(MainWindow):
             p.timeline.set_cues(p.cues, keep_selection=True)
             p.timeline.select_cue(index, seek=False)
             what = f"字幕「{str(p.cues[index].get('text', ''))[:12]}」"
-        elif key in ("overlays", "music"):
+        elif key in ("overlays", "music", "texts"):
             items = p.tracks.get(key, ())
             if not 0 <= index < len(items) or p.track_exporter.busy:
                 return False
             p._on_track_moved(key, index, float(items[index].get("at", 0.0)) + delta)
             p.timeline.select_track_item(key, index, seek=False)
-            what = "疊加素材" if key == "overlays" else "背景音樂"
+            what = {"overlays": "疊加素材", "music": "背景音樂", "texts": "文字"}[key]
         else:
             return False
         self._sync_ripple()  # 剪後檢視的選取（按下時選的）不動

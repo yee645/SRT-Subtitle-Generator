@@ -5,7 +5,7 @@
 時間軸照原片排：剪掉的地方還在原位、畫成紅色。剪後檢視把整條時間軸換成**剪後的座標**——剪掉的地方收起來、
 片段照排序接在一起，字幕、疊加、音樂都跟著位移，跟輸出出來的樣子一樣（同一套 `assemble.cut_preview`：
 `apply_cuts`、`cut_cues`，接縫轉場也算進去）。
-- 一列一列：畫面（每段寫原片開頭時間）、字幕（寫字）、疊加、音樂；上面一條刻度（剪後的時間）。
+- 一列一列：畫面（每段寫原片開頭時間）、字幕（寫字）、文字（E-17f）、疊加、音樂；上面一條刻度（剪後的時間）。
 - 播放頭照剪後的位置畫；點或拖：跳到那個剪後位置對應的原片秒數（不會落進剪掉的地方）。
 - E-10g2：點字幕、疊加、音樂的塊＝選取（時間軸那邊跟著選、屬性面板跟著換）；左右拖＝改時間：放開時把剪後
   移了幾秒換算回原片（`source_for_after`），送 `itemMoved(哪一列, 第幾個, 原片移了幾秒)`，由剪輯器照原本的
@@ -27,15 +27,16 @@ from gui_qt.cut_strip import short_clock
 HEADER = 64  # 左邊列名那一欄
 RULER = 22
 ROWS = (("main", "畫面", "track.video", 44), ("cues", "字幕", "track.subtitle", 30),
+        ("texts", "文字", "track.title", 24),  # E-17f：文字軌（原片時間軸有、剪後檢視原本漏了）
         ("overlays", "疊加", "track.overlay", 24), ("music", "音樂", "track.audio", 24))
 GAP = 4
 DRAG_PX = 4  # 按著移動超過這麼多像素才算拖曳
-ITEM_ROWS = ("cues", "overlays", "music")  # 可以選、可以拖的列
+ITEM_ROWS = ("cues", "texts", "overlays", "music")  # 可以選、可以拖的列
 
 
 class RippleView(QWidget):
     seekRequested = Signal(float)  # 原片的第幾秒
-    itemSelected = Signal(str, int)  # E-10g2：哪一列（"cues"／"overlays"／"music"）、原本清單的第幾個
+    itemSelected = Signal(str, int)  # E-10g2：哪一列（"cues"／"texts"／"overlays"／"music"）、原本清單的第幾個
     itemMoved = Signal(str, int, float)  # E-10g2：哪一列、第幾個、原片時間移了幾秒
 
     def __init__(self, parent=None):
@@ -46,7 +47,7 @@ class RippleView(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.ClickFocus)  # 拖曳中按 Esc 反悔要收得到鍵
         self.theme = "dark"
-        self.model = {"length": 0.0, "main": [], "overlays": [], "music": [], "cues": [], "seams": []}
+        self.model = {"length": 0.0, "main": [], "overlays": [], "music": [], "texts": [], "cues": [], "seams": []}
         self.position = 0.0  # 原片秒數
         self.error = ""
         self.selected = None  # (哪一列, 原本清單的第幾個)
@@ -63,7 +64,7 @@ class RippleView(QWidget):
         self.update()
 
     def set_model(self, model, error=""):
-        self.model = model or {"length": 0.0, "main": [], "overlays": [], "music": [], "cues": [], "seams": []}
+        self.model = model or {"length": 0.0, "main": [], "overlays": [], "music": [], "texts": [], "cues": [], "seams": []}
         self.error = error
         self.update()
 
@@ -125,7 +126,7 @@ class RippleView(QWidget):
             rect = self.row_rect(key)
             if not rect.top() <= y <= rect.bottom():
                 continue
-            for i, item in enumerate(self.model[key]):
+            for i, item in enumerate(self.model.get(key) or []):
                 if self.x_for(item[0]) <= x <= self.x_for(item[1]):
                     return key, i
         return None
@@ -177,7 +178,7 @@ class RippleView(QWidget):
             painter.setPen(t["text.secondary"])
             painter.drawText(QRectF(8, rect.top(), HEADER - 12, rect.height()), Qt.AlignVCenter | Qt.AlignLeft, label)
             painter.fillRect(rect, t["bg.raised"])
-            items = self.model[key]
+            items = self.model.get(key) or []
             for i, item in enumerate(items):
                 a, b = item[0], item[1]
                 x0, x1 = self.x_for(a), self.x_for(b)
