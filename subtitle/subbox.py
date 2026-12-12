@@ -18,6 +18,8 @@ from __future__ import annotations
 import re
 from typing import Mapping
 
+from subtitle import colornames
+
 DEFAULTS = {"enabled": False, "color": "#000000", "opacity": 60, "padding": 10}
 OPACITY_RANGE = (0, 100)
 PADDING_RANGE = (0, 40)
@@ -63,7 +65,7 @@ def describe(style: Mapping | None) -> str:
     box = settings(style)
     if not box["enabled"]:
         return "沒有底條"
-    return f"底條 {box['color']}、不透明度 {box['opacity']}%、留邊 {box['padding']}；開了底條字就不畫邊框"
+    return f"底條 {colornames.label(box['color'])}、不透明度 {box['opacity']}%、留邊 {box['padding']}；開了底條字就不畫邊框"
 
 
 def ass_colour(color: str, opacity: int) -> str:

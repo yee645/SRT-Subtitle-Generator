@@ -578,6 +578,9 @@ if old_app_src is not None:
         # 剪輯器 E-16h：設定包匯出／匯入——分組、擦掉金鑰（匯出、讀、套用三次）、詞庫合併、型別不合略過。
         # 零 GUI 依賴、不 import config。test_settingspack.py 驗。
         "subtitle/settingspack.py",
+        # 剪輯器 E-17i：色碼的白話名字（「白色（#FFFFFF）」）——文字模板、字幕底條、文字軌的說明用。
+        # 零 GUI 依賴、不 import config。test_colornames.py 驗。
+        "subtitle/colornames.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

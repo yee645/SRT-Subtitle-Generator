@@ -101,7 +101,7 @@ from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
-from subtitle import canvasaspect, effectdrop, reveal, subbox, texttrack, vfx
+from subtitle import canvasaspect, colornames, effectdrop, reveal, subbox, texttrack, vfx
 from subtitle import keyframes as keyframes_mod
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
@@ -1527,7 +1527,7 @@ class PlayerPanel(QWidget):
         where = "custom" if item.get("pos") is not None else style["place"]
         self.text_place_combo.setCurrentIndex(max(self.text_place_combo.findData(where), 0))
         self.text_size_spin.setValue(int(round(style["size"])))
-        self.text_color_btn.setToolTip(f"文字的顏色（現在 {style['color']}）")
+        self.text_color_btn.setToolTip(f"文字的顏色（現在 {colornames.label(style['color'])}）")
         swatch = QPixmap(14, 14)
         swatch.fill(QColor(style["color"]))
         self.text_color_btn.setIcon(QIcon(swatch))

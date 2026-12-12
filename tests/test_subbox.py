@@ -39,7 +39,7 @@ check("沒開就不寫欄位", subbox.style_fields({"enabled": False, "color": "
 check("開了寫四個欄位", subbox.style_fields({"enabled": True, "color": "#ff0000", "opacity": 50, "padding": 6})
       == {"box_enabled": True, "box_color": "#FF0000", "box_opacity": 50, "box_padding": 6})
 check("說明", subbox.describe({}) == "沒有底條"
-      and subbox.describe({"box_enabled": True, "box_opacity": 50}).startswith("底條 #000000、不透明度 50%"))
+      and subbox.describe({"box_enabled": True, "box_opacity": 50}).startswith("底條 黑色（#000000）、不透明度 50%"))
 check("clean_style 照樣留著底條", exporter.clean_style({"box_enabled": True})["box_enabled"] is True)
 check("ASS 顏色：#RRGGBB＋不透明度 → &HAABBGGRR", subbox.ass_colour("#102030", 60) == "&H66302010"
       and subbox.ass_colour("#FFFFFF", 100) == "&H00FFFFFF" and subbox.ass_colour("#000000", 0) == "&HFF000000")
