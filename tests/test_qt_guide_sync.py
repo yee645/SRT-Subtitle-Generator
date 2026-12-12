@@ -3,7 +3,7 @@
 剪輯器 E-17h：剪輯器版面介紹跟真的剪輯器對得上（`subtitle/editorguide.py` 對 `gui_qt/editor.py`、`gui_qt/timeline.py`）。
 
 之前介紹寫「圖示列切換四區」「六條軌」「Ctrl+S 存字幕」，後來多了文字、效果兩區、文字軌，Ctrl+S 改成存專案，介紹沒跟上。
-1. 「左邊」講到圖示列的每一區，區數寫對（中文數字）；開頭那句也講到每一區。
+1. 「左邊」講到圖示列的每一區，區數寫對（中文數字）；開頭那句、狀態列開場白也講到每一區（開場白寫的頂列按鈕名字是真的）。
 2. 「下面」講到時間軸的每一條軌，軌數寫對。
 3. 快捷鍵：介紹裡寫的每一個鍵，剪輯器真的有（快捷鍵表、選單上寫的、存檔鍵）；寫的意思對得上（存專案、存字幕、匯出）。
 4. 介紹講到〔剪後檢視〕〔切片籃〕〔時間軸匯出 EDL〕，而且這幾個在剪輯器裡真的有。
@@ -70,6 +70,10 @@ else:
     check("B 寫的是切片籃", "切片籃" in meaning.get("B", "") and "B" in ed.KEYS["add_to_basket"])
     check("四頁籤位置表裡的存專案鍵寫 Ctrl+S", any("存專案 Ctrl+S）" in new for _o, new in eg.WHERE),
           [new for _o, new in eg.WHERE if "存專案" in new])
+    check("狀態列開場白也講到每一區", all(label in ed.STATUS_INTRO for label in labels),
+          [label for label in labels if label not in ed.STATUS_INTRO])
+    check("狀態列開場白寫的頂列按鈕名字是真的（〔說明〕）", f"〔{ed.TOP_TOOL_TEXT['help']}〕" in ed.STATUS_INTRO
+          and "〔?〕" not in ed.STATUS_INTRO)
     # ----- 4 -----
     body = eg.body_text()
     menu_names = {item[0] for _menu, items in ed.MENUS for item in items if item}
