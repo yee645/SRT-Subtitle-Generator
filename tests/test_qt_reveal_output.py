@@ -37,6 +37,7 @@ else:
     from PySide6.QtWidgets import QApplication  # noqa: E402
 
     import config  # noqa: E402
+    from gui_qt import app as qt_app  # noqa: E402
     from gui_qt import editor as ed  # noqa: E402
     from gui_qt import player as pl  # noqa: E402
     from gui_qt import timeline as tl  # noqa: E402
@@ -86,6 +87,7 @@ else:
           and section.isAncestorOf(p.output_note))
     check("還沒輸出：灰掉、那一行空的", not p.reveal_btn.isEnabled() and p.output_note.text() == ""
           and p.last_output == "")
+    check("還沒輸出：〔打開資料夾〕不顯示（E-17c）", not p.reveal_btn.isVisibleTo(section))
     check("提示講會選中那個檔", "選中" in p.reveal_btn.toolTip())
 
     # ----- 2. 照剪點輸出 -----
@@ -101,7 +103,7 @@ else:
     wait(100)
     check("做完：那一行寫完整路徑", p.output_note.text() == f"剛輸出：{cut}" and p.last_output == cut,
           p.output_note.text())
-    check("〔打開資料夾〕可以按", p.reveal_btn.isEnabled())
+    check("〔打開資料夾〕可以按、出現在那一行旁邊（E-17c）", p.reveal_btn.isEnabled() and p.reveal_btn.isVisibleTo(section))
     check("剪點那一行（窄）提示放完整路徑", p.cut_label.toolTip() == cut)
     p.reveal_btn.click()
     check("按下去：開剛輸出的那一支", opened == [cut], str(opened))
@@ -130,5 +132,15 @@ else:
     pl.reveal.reveal = real
     check("沒有錯誤", not errors, str(errors))
     win.close()
+    # 四頁籤沒放這顆按鈕：輸出完不能讓它自己變成一個小視窗（E-17c）
+    tabs = qt_app.MainWindow(copy.deepcopy(config.DEFAULT_CONFIG))
+    tp = tabs.player_panel
+    tp._set_last_output(cut, "剛輸出")
+    check("四頁籤：輸出完那顆按鈕不會自己跳成一個視窗", tp.reveal_btn.parentWidget() is None
+          and not tp.reveal_btn.isVisible() and tp.reveal_btn.isEnabled())
+    tp._ask_discard = lambda *a: "discard"
+    tp._ask_project_discard = lambda *a: "discard"
+    tp.shutdown()
+    tabs.close()
     print(f"\n{'全部通過' if not failures else f'{len(failures)} 項失敗'}")
     sys.exit(1 if failures else 0)

@@ -590,6 +590,7 @@ class PlayerPanel(QWidget):
         self.reveal_btn = QPushButton("打開資料夾")
         self.reveal_btn.setToolTip(REVEAL_TIP)
         self.reveal_btn.setEnabled(False)
+        self.reveal_btn.setVisible(False)  # E-17c：輸出過才出現在結果那一行旁邊
         self.reveal_btn.clicked.connect(lambda _c=False: self.reveal_last_output())
 
         # 素材軌（3.0 第 7 項第二階段）：疊加的畫面與背景音樂，照 assemble 的時間軸格式
@@ -1310,6 +1311,8 @@ class PlayerPanel(QWidget):
         self.output_note.setText(f"{what}：{path}" if path else "")
         self.output_note.setToolTip(path or "")
         self.reveal_btn.setEnabled(bool(path))
+        if self.reveal_btn.parentWidget() is not None:  # 四頁籤沒放這顆：不能讓它自己變成一個視窗
+            self.reveal_btn.setVisible(bool(path))
 
     def reveal_last_output(self):
         """〔打開資料夾〕：在檔案總管裡打開剛輸出的檔（選中它）。開不了在那一行講原因，回傳有沒有開。"""

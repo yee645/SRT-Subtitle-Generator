@@ -204,6 +204,7 @@ class OutputPanel(QWidget):
         self.reveal_btn = QPushButton("打開資料夾")
         self.reveal_btn.setToolTip("在檔案總管裡打開剛輸出的檔所在的資料夾（Windows 會選中那個檔）")
         self.reveal_btn.setEnabled(False)
+        self.reveal_btn.setVisible(False)  # E-17c：還沒輸出過不顯示（一顆按不了的按鈕孤單地浮在清單上面）
         self.reveal_btn.clicked.connect(lambda _c=False: self.reveal_output())
         status_row = QHBoxLayout()
         status_row.addWidget(self.status_label, 1)
@@ -282,6 +283,7 @@ class OutputPanel(QWidget):
             widget.setEnabled(not busy)
         self.finish_btn.setEnabled(not busy)
         self.reveal_btn.setEnabled(not busy and bool(self.reveal_target()))
+        self.reveal_btn.setVisible(bool(self.reveal_target()))  # E-17c：輸出過才出現
         for btn in self.export_btns.values():
             btn.setEnabled(not busy and count > 0)
 
