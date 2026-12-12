@@ -1136,10 +1136,12 @@ class EditorWindow(MainWindow):
         bcol.addWidget(_secondary(p.track_label))
         bcol.addWidget(p.preview_box)
         col.addWidget(self.inspector_body)
+        # E-18a：「點時間軸上的…」那句沒片子時藏起來（還沒有時間軸可以點），跟空狀態一起換
+        self.inspector_hint = _secondary(QLabel(INSPECTOR_HINT))
         p.timeline.durationChanged.connect(self._sync_inspector_empty)
         self._sync_inspector_empty()
         col.addStretch(1)
-        col.addWidget(_secondary(QLabel(INSPECTOR_HINT)))
+        col.addWidget(self.inspector_hint)
 
         # 字幕（選了一句，或「新增一句」打字中）
         col, self.cue_page_title = self._inspector_page("cue", "字幕")
@@ -2537,11 +2539,17 @@ class EditorWindow(MainWindow):
         empty = self.player_panel.timeline.duration <= 0
         self.inspector_empty.setVisible(empty)
         self.inspector_body.setVisible(not empty)
+        self.inspector_hint.setVisible(not empty)
         return empty
 
     def _sync_timeline_empty(self, *_args):
         """時間軸沒有片子時顯示空狀態，有片長就換回軌道。回傳現在是不是空狀態。"""
         empty = self.player_panel.timeline.duration <= 0
+        # E-18a：〔剪後檢視〕沒片子時停用（按了只會在狀態列講一句）；開著的時候片子關了就先切回原片
+        if hasattr(self, "ripple_tool"):
+            if empty and self.ripple_tool.isChecked():
+                self.ripple_tool.setChecked(False)
+            self.ripple_tool.setEnabled(not empty)
         ripple = hasattr(self, "ripple_tool") and self.ripple_tool.isChecked()
         self.timeline_stack.setCurrentIndex(0 if empty else (2 if ripple else 1))
         # 沒有片子就沒有東西可以縮放：拉近、拉遠、整支、縮放滑桿跟著停用（E-9g）
