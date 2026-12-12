@@ -116,6 +116,7 @@ MENUS = (
               ("切片籃全部輸出…", "basket_list.export_btn", ""), None,
               ("尋找取代", "@_find", "Ctrl+F"), ("AI 校對字幕…", "@open_ai_proof", ""), ("AI 指令…", "@open_ai_command", "Ctrl+K"))),
     ("檢視", (("媒體", "@show_section:media", ""), ("字幕", "@show_section:subtitles", ""),
+              ("文字", "@show_section:text", ""),  # E-17g：左邊圖示列有「文字」，選單原本漏了
               ("效果", "@show_section:effects", ""), ("智慧剪輯", "@show_section:smart", ""), ("健檢", "@show_section:health", ""), None,
               ("拉近", "player_panel.zoom_in_btn", "Ctrl+="), ("拉遠", "player_panel.zoom_out_btn", "Ctrl+-"),
               ("整支", "player_panel.fit_btn", "Shift+Z"), None,
@@ -2776,7 +2777,7 @@ class EditorWindow(MainWindow):
 
     # ----- 動作 -----
     def show_section(self, key):
-        """左邊圖示列切到某一區（media／subtitles／effects／smart／health）。"""
+        """左邊圖示列切到某一區（media／subtitles／text／effects／smart／health）。"""
         self.rail_buttons[key].setChecked(True)
         self.left_stack.setCurrentWidget(self.left_pages[key])
         sizes = self.hsplit.sizes()
