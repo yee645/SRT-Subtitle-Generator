@@ -152,6 +152,7 @@ ARROW_OWNERS = (QAbstractItemView, QAbstractSpinBox, QComboBox, QAbstractSlider,
 TIMECODE_SAMPLE = "00:00:00.00"
 TIMECODE_TIP = "播放頭／片長（時:分:秒.百分之一秒）"
 TIMELINE_EMPTY_TEXT = "開啟影片後，縮圖、波形與字幕會排在這裡。"
+INSPECTOR_EMPTY_TEXT = "開啟影片後，可以在這裡調整主片段的音量、畫面、比例與剪點。"
 
 # 左邊圖示列：(鍵, 圖示, 名稱, 提示)
 RAIL = (
@@ -1047,68 +1048,90 @@ class EditorWindow(MainWindow):
         p.info_sep = "\n"  # 窄的面板裡一項一行（E-9i）；四頁籤照舊一整行
         p._refresh_info()
         col.addWidget(_secondary(p.info_label))
-        col.addWidget(_title("主片段", "sectionTitle"))
+        # E-17b：還沒開影片時，主片段那一排全是停用的控制項，看起來像壞掉——換成一句話＋〔開啟影片…〕，開了才露出來
+        self.inspector_empty = QWidget()
+        self.inspector_empty.setObjectName("inspectorEmpty")
+        ecol = QVBoxLayout(self.inspector_empty)
+        ecol.setContentsMargins(0, 8, 0, 0)
+        ecol.setSpacing(8)
+        empty_label = _secondary(QLabel(INSPECTOR_EMPTY_TEXT))
+        empty_label.setWordWrap(True)
+        ecol.addWidget(empty_label)
+        self.inspector_open_btn = QPushButton("開啟影片…")
+        self.inspector_open_btn.setToolTip(p.open_btn.toolTip() or "開啟要上字幕或剪輯的影片")
+        self.inspector_open_btn.clicked.connect(p.open_btn.click)
+        ecol.addWidget(self._iconify(self.inspector_open_btn, "open"), 0, Qt.AlignLeft)
+        col.addWidget(self.inspector_empty)
+        self.inspector_body = QWidget()
+        self.inspector_body.setObjectName("inspectorBody")
+        bcol = QVBoxLayout(self.inspector_body)
+        bcol.setContentsMargins(0, 0, 0, 0)
+        bcol.setSpacing(6)
+        bcol.addWidget(_title("主片段", "sectionTitle"))
         volume_row = QHBoxLayout()  # E-12g：主片音量（四頁籤在底下那一列）；E-12l：右邊一顆靜音
         volume_row.setSpacing(4)
         volume_row.addWidget(p.main_volume_spin, 1)
         p.main_mute_btn.setText("")  # 只留圖示（說明在提示文字裡）
         p.main_mute_btn.setObjectName("mainMute")
         volume_row.addWidget(p.main_mute_btn)
-        col.addLayout(volume_row)
+        bcol.addLayout(volume_row)
         # E-8d：畫面調整直接攤在這裡（四頁籤照舊開小視窗）。原本那顆按鈕留在這一頁、藏起來（能不能調照它）
-        col.addWidget(self._iconify(p.picture_btn, "picture", role="list"))
+        bcol.addWidget(self._iconify(p.picture_btn, "picture", role="list"))
         p.picture_btn.setVisible(False)
         self.main_picture = PictureControls(p.set_main_adjust, compact=True)
         self.main_picture.setObjectName("mainPicture")
         self._main_picture_mirror = _EnabledMirror(p.picture_btn, self.main_picture)
-        col.addWidget(self.main_picture)
+        bcol.addWidget(self.main_picture)
         # E-13e1：畫面特效（黑白、懷舊、模糊、暈影…）；能不能改跟畫面調整一樣照那顆按鈕
-        col.addWidget(_title("畫面特效", "sectionTitle"))
+        bcol.addWidget(_title("畫面特效", "sectionTitle"))
         self.main_effects = EffectControls(p.set_main_effects)
         self.main_effects.setObjectName("mainEffects")
         self._main_effects_mirror = _EnabledMirror(p.picture_btn, self.main_effects)
-        col.addWidget(self.main_effects)
+        bcol.addWidget(self.main_effects)
         # E-13h2b2：專案畫面比例（9:16 直式等；主片縮進畫布補黑邊，下面的縮放可以放大填滿）
-        col.addWidget(_title("畫面比例", "sectionTitle"))
-        col.addWidget(p.aspect_combo)
+        bcol.addWidget(_title("畫面比例", "sectionTitle"))
+        bcol.addWidget(p.aspect_combo)
         # E-13g4b2：主片縮放（關鍵影格）：框改這一刻的倍數，〔◆ 縮放〕打或拿掉
-        col.addWidget(_title("縮放", "sectionTitle"))
-        col.addWidget(p.main_zoom_spin)
-        col.addWidget(p.zoom_anchor_combo)  # E-13g7：往哪裡放大
-        col.addWidget(p.main_keys_box)
-        col.addWidget(p.proxy_box)
-        col.addWidget(_title("剪點", "sectionTitle"))
-        col.addWidget(p.talk_btn)
+        bcol.addWidget(_title("縮放", "sectionTitle"))
+        bcol.addWidget(p.main_zoom_spin)
+        bcol.addWidget(p.zoom_anchor_combo)  # E-13g7：往哪裡放大
+        bcol.addWidget(p.main_keys_box)
+        bcol.addWidget(p.proxy_box)
+        bcol.addWidget(_title("剪點", "sectionTitle"))
+        bcol.addWidget(p.talk_btn)
         gap = QHBoxLayout()
         gap_label = QLabel("停頓門檻")
         gap_label.setToolTip(p.gap_spin.toolTip())
         gap.addWidget(gap_label, 1)
         gap.addWidget(p.gap_spin)
-        col.addLayout(gap)
-        col.addWidget(p.cut_combo)
+        bcol.addLayout(gap)
+        bcol.addWidget(p.cut_combo)
         p.cut_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        col.addWidget(_secondary(p.cut_label))
-        col.addWidget(p.preview_cut_box)
+        bcol.addWidget(_secondary(p.cut_label))
+        bcol.addWidget(p.preview_cut_box)
         seam = QHBoxLayout()
         seam.addWidget(p.seam_combo, 1)
         seam.addWidget(p.seam_spin)
-        col.addLayout(seam)
+        bcol.addLayout(seam)
         p.seam_more_btn.setText("更多轉場…")
         p.seam_more_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)  # 自己一列：面板窄，跟下拉擠會截字
-        col.addWidget(p.seam_more_btn)
-        col.addWidget(p.cut_reset_btn)
+        bcol.addWidget(p.seam_more_btn)
+        bcol.addWidget(p.cut_reset_btn)
         # E-10c：審片標記（M 加、Shift+M／Ctrl+Shift+M 跳下一個／上一個、寫備註）
-        col.addWidget(_title("審片標記", "sectionTitle"))
+        bcol.addWidget(_title("審片標記", "sectionTitle"))
         self.marker_list = MarkerList(p)
-        col.addWidget(self.marker_list)
+        bcol.addWidget(self.marker_list)
         # E-11e1：切片籃（I／O 標好按 B 加進來、取名、排順序、一次輸出多支）
-        col.addWidget(_title("切片籃", "sectionTitle"))
+        bcol.addWidget(_title("切片籃", "sectionTitle"))
         self.basket_list = BasketList(p)
-        col.addWidget(self.basket_list)
-        col.addWidget(_title("疊加與音樂", "sectionTitle"))
+        bcol.addWidget(self.basket_list)
+        bcol.addWidget(_title("疊加與音樂", "sectionTitle"))
         p.track_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        col.addWidget(_secondary(p.track_label))
-        col.addWidget(p.preview_box)
+        bcol.addWidget(_secondary(p.track_label))
+        bcol.addWidget(p.preview_box)
+        col.addWidget(self.inspector_body)
+        p.timeline.durationChanged.connect(self._sync_inspector_empty)
+        self._sync_inspector_empty()
         col.addStretch(1)
         col.addWidget(_secondary(QLabel(INSPECTOR_HINT)))
 
@@ -2501,6 +2524,13 @@ class EditorWindow(MainWindow):
             self.statusBar().showMessage("已刪掉主片的那一段：播放跳過、輸出照剪（Ctrl+Z 可以復原）", 5000)
         self._update_timeline_tools()
         return what
+
+    def _sync_inspector_empty(self, *_args):
+        """E-17b：屬性面板「專案」頁沒有片子時只寫一句話＋〔開啟影片…〕。回傳現在是不是空狀態。"""
+        empty = self.player_panel.timeline.duration <= 0
+        self.inspector_empty.setVisible(empty)
+        self.inspector_body.setVisible(not empty)
+        return empty
 
     def _sync_timeline_empty(self, *_args):
         """時間軸沒有片子時顯示空狀態，有片長就換回軌道。回傳現在是不是空狀態。"""

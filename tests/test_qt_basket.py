@@ -111,7 +111,8 @@ else:
         wait(20)
 
     # ----- 1 -----
-    check("在屬性面板", win.inspector.isAncestorOf(bl) if hasattr(win, "inspector") else bl.isVisibleTo(win))
+    check("在屬性面板（專案頁；沒開影片時跟著整頁空狀態藏起來，E-17b）", win.inspector_pages["project"].isAncestorOf(bl)
+          and bl.isVisibleTo(win.inspector_body))
     check("FEATURE_MAP：切片籃在屬性面板", any(path == "basket_list" and where == "inspector"
                                          for _n, path, where in ed.FEATURE_MAP))
     check("編輯選單：加進切片籃（B）、全部輸出", "編輯/入點到出點加進切片籃" in win.menu_actions

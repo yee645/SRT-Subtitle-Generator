@@ -91,10 +91,10 @@ else:
     check("沒開影片：M 不動作、講原因", win.add_marker() == -1 and p.markers == []
           and "先開影片" in win.statusBar().currentMessage(), win.statusBar().currentMessage())
     check("清單是空的：寫「按 M」、上一個下一個刪除都不能按",
-          ml.empty_label.isVisibleTo(win) and not ml.list.isVisibleTo(win) and "M" in ml.empty_label.text()
+          ml.empty_label.isVisibleTo(ml) and not ml.list.isVisibleTo(ml) and "M" in ml.empty_label.text()
           and not any(b.isEnabled() for b in (ml.prev_btn, ml.next_btn, ml.remove_btn)))
-    check("屬性面板「專案」頁有審片標記這一區", ml.isVisibleTo(win.inspector_pages["project"])
-          if hasattr(win, "inspector_pages") else True)
+    check("屬性面板「專案」頁有審片標記這一區（沒開影片時跟著整頁空狀態藏起來，E-17b）",
+          win.inspector_pages["project"].isAncestorOf(ml) and ml.isVisibleTo(win.inspector_body))
     check("編輯選單有標記的三項（寫著快捷鍵）",
           all(f"編輯/{t}" in win.menu_actions for t in ("加審片標記", "下一個標記", "上一個標記"))
           and "Shift+M" in win.menu_actions["編輯/下一個標記"].text())

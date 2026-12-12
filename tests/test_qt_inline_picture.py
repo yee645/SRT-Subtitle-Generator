@@ -110,7 +110,7 @@ else:
 
     # ----- 1 -----
     check("專案頁有主片的畫面調整（窄版）", isinstance(mp, PictureControls) and inside(mp, win.inspector_pages["project"])
-          and mp.isVisible())
+          and mp.isVisibleTo(win.inspector_body))  # 沒開影片時整頁是空狀態（E-17b），開了才露出來
     check("原本的〔畫面調整…〕藏起來", not p.picture_btn.isVisible())
     check("沒開影片：不能調", not mp.isEnabled())
     p.open_video(main)
