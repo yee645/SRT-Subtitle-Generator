@@ -589,6 +589,12 @@ if old_app_src is not None:
         # 沿用 jumpcut.compute_keep_segments）；純計算＋一次 ffmpeg 呼叫、零 GUI 依賴、不 import config（全新檔案）。
         # 剪點來源接在 cutmarks（E-19b2），test_silencecut.py 驗規則。
         "subtitle/silencecut.py",
+        # 剪輯器 E-19c：翻譯術語表——「原文=譯文」的解析、只挑這一批字幕出現的詞條、附進系統提示的文字；
+        # 純文字處理、零 GUI 依賴、不 import config（全新檔案）。test_glossary.py 驗規則。
+        "subtitle/glossary.py",
+        # 剪輯器 E-19c：translate_texts／translate_cues 多一個可省略的 glossary 參數（只加不改：沒給時
+        # 送出的系統提示與呼叫法跟原本一模一樣），test_glossary.py 驗。
+        "subtitle/translator.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**

@@ -23,16 +23,19 @@ import threading
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLayout, QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QVBoxLayout,
+    QLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QVBoxLayout,
 )
 
 from subtitle import endpoint as ep
-from subtitle import multilang, translator
+from subtitle import glossary, multilang, translator
 
 SERVICE_TIP = ("<p>翻譯字幕、多語字幕包、即時查譯要送去哪裡翻。</p>"
                "<p>自訂服務：公司內部或這台電腦上 OpenAI 相容的服務（例如 Ollama、LM Studio、vLLM），"
                "字幕只送到你填的網址、不送 OpenAI；OpenAI 的金鑰也不會送給它。</p>")
 MODE_LABELS = (("bilingual", "雙語（原文在上、譯文在下）"), ("replace", "只留譯文（取代原文）"))
+GLOSSARY_TIP = ("<p>專有名詞的固定譯法，一行一組「原文=譯文」，例如 鴻海=Foxconn。</p>"
+                "<p>翻譯時只把這份字幕裡真的出現的詞條附上去，沒出現的不送出。只用在〔開始翻譯〕；"
+                "多語字幕包一次翻好幾種語言，不套用這份。</p>")
 NO_KEY = "還沒有 OpenAI API 金鑰：請先按主視窗右上角的〔轉寫與金鑰…〕填好，再回來翻譯。"
 
 
@@ -53,17 +56,17 @@ class TranslateWorker(QObject):
         self.busy = False
         self._stop = threading.Event()
 
-    def start(self, cues, settings, api_key, endpoint=None):
+    def start(self, cues, settings, api_key, endpoint=None, terms=None):
         self.busy = True
         self._stop.clear()
         threading.Thread(target=self._run, args=([dict(c) for c in cues], dict(settings), api_key,
-                                                  dict(endpoint) if endpoint else None),
+                                                  dict(endpoint) if endpoint else None, list(terms or ())),
                          daemon=True).start()
 
     def stop(self):
         self._stop.set()
 
-    def _run(self, cues, settings, api_key, endpoint=None):
+    def _run(self, cues, settings, api_key, endpoint=None, terms=None):
         last = [""]
 
         def report(ratio, message):
@@ -74,6 +77,8 @@ class TranslateWorker(QObject):
 
         try:
             extra = {"endpoint": endpoint} if endpoint else {}  # 沒用自訂服務照舊的呼叫法
+            if terms:  # E-19c：術語表
+                extra["glossary"] = terms
             result = translator.translate_cues(cues, settings, api_key, progress_cb=report, **extra)
         except _Stopped:
             self.busy = False
@@ -156,6 +161,21 @@ class TranslateDialog(QDialog):
             self.mode_buttons[value] = button
             modes.addWidget(button)
 
+        # E-19c：術語表（固定譯法），存在設定 translate.glossary
+        self.glossary_edit = QPlainTextEdit(str((player._config.get("translate") or {}).get("glossary") or ""))
+        self.glossary_edit.setPlaceholderText(f"一行一組：原文=譯文，例如 {glossary.EXAMPLE}")
+        self.glossary_edit.setToolTip(GLOSSARY_TIP)
+        self.glossary_edit.setTabChangesFocus(True)
+        self.glossary_edit.setFixedHeight(self.glossary_edit.fontMetrics().lineSpacing() * 4 + 16)
+        self.glossary_note = QLabel()
+        self.glossary_note.setWordWrap(True)
+        self.glossary_note.setProperty("secondary", True)
+        glossary_box = QGroupBox("術語表（固定譯法）")
+        glossary_layout = QVBoxLayout(glossary_box)
+        glossary_layout.addWidget(self.glossary_edit)
+        glossary_layout.addWidget(self.glossary_note)
+        self.glossary_group = glossary_box
+
         self.notice = QLabel()
         self.notice.setWordWrap(True)
         self.status = QLabel()
@@ -227,6 +247,7 @@ class TranslateDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(service_box)
+        layout.addWidget(glossary_box)
         layout.addWidget(self.notice)
         layout.addWidget(pack_box)
         layout.addWidget(self.progress)
@@ -243,6 +264,7 @@ class TranslateDialog(QDialog):
         self.worker.finished.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)
         self.worker.stopped.connect(self._on_stopped)
+        self.glossary_edit.textChanged.connect(self._glossary_changed)
         self.pack_btn.clicked.connect(self.start_pack)
         self.pack_edit.textChanged.connect(lambda *_a: self.refresh())
         self.pack_dedupe.toggled.connect(lambda *_a: self.refresh())
@@ -268,6 +290,16 @@ class TranslateDialog(QDialog):
         source = str((self.player._config.get("transcription") or {}).get("language") or "").strip()
         skip = multilang.resolve_multilang_settings(self.player._config)["skip_source"]
         return multilang.parse_languages(self.pack_edit.text(), source_language=source, skip_source=skip)
+
+    def glossary_terms(self):
+        """E-19c：術語表整理好的 [(原文, 譯文)]。"""
+        return glossary.parse(self.glossary_edit.toPlainText())
+
+    def _glossary_changed(self):
+        """術語表改了：寫進設定（關掉 Qt 版時存回 config.json），重寫說明。"""
+        self.player._config["translate"] = dict(self.player._config.get("translate") or {},
+                                                glossary=self.glossary_edit.toPlainText())
+        self.refresh()
 
     def busy(self):
         return self.worker.busy or self.pack_worker.busy
@@ -340,10 +372,16 @@ class TranslateDialog(QDialog):
                 f"按「開始翻譯」會把這 {summary['lines']} 句字幕的文字（約 {summary['chars']} 個字）送到 "
                 "OpenAI 翻譯；時間、檔名、影片和聲音都不會送出。用的是「轉寫與金鑰」裡的金鑰，"
                 "OpenAI 會照用量收費。譯文是 AI 產生的，建議抽查幾句；翻完按 Ctrl+Z 可以一次退回。")
+        terms = self.glossary_terms()
+        self.glossary_note.setText(glossary.describe(terms, [c.get("text", "") for c in self.player.cues]))
+        used = glossary.relevant(terms, [c.get("text", "") for c in self.player.cues])
+        if used and self.player.cues and self.has_key() and not blocked:
+            self.notice.setText(self.notice.text() + f"術語表用到的 {len(used)} 組也會一起送出（只送用到的）。")
         ready = bool(self.player.cues) and self.has_key() and not blocked
         self.start_btn.setEnabled(ready and not busy)
         self.stop_btn.setEnabled(busy)
         self.language_box.setEnabled(not busy)
+        self.glossary_edit.setReadOnly(busy)
         for button in self.mode_buttons.values():
             button.setEnabled(not busy)
 
@@ -383,7 +421,7 @@ class TranslateDialog(QDialog):
         self._snapshot = [dict(c) for c in self.player.cues]
         self.progress.setValue(0)
         self.status.setText("準備送出…")
-        self.worker.start(self._snapshot, settings, self.api_key(), self.endpoint())
+        self.worker.start(self._snapshot, settings, self.api_key(), self.endpoint(), self.glossary_terms())
         self.refresh()
         return True
 
