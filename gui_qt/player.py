@@ -694,6 +694,18 @@ class PlayerPanel(QWidget):
         self.text_size_spin.setToolTip("字多大：畫面高的幾 %（8% 是標題、5% 左右是字條）")
         self.text_color_btn = QPushButton("文字顏色…")
         self.text_bold_box = QCheckBox("粗體")
+        # E-19f：文字卡的字型、描邊粗細與描邊顏色（資料格式本來就有，屬性面板之前沒開放）
+        from gui_qt.style_panel import FONT_CHOICES  # 延後匯入：style_panel 經 style_templates 匯入 player
+        self.text_font_box = QComboBox()
+        self.text_font_box.setEditable(True)
+        self.text_font_box.addItems(list(FONT_CHOICES))
+        self.text_font_box.setToolTip(TEXT_FONT_TIP)
+        self.text_stroke_spin = QSpinBox()
+        self.text_stroke_spin.setRange(*texttrack.STROKE_RANGE)
+        self.text_stroke_spin.setPrefix("描邊 ")
+        self.text_stroke_spin.setSuffix(" px")
+        self.text_stroke_spin.setToolTip(TEXT_STROKE_TIP)
+        self.text_stroke_color_btn = QPushButton("描邊顏色…")
         self.text_box_box = QCheckBox("底板")
         self.text_box_box.setToolTip("字後面墊一塊半透明的黑底（跟字幕底條同一種畫法；開了底板不畫邊框）")
         self.text_anim_combos = {}
@@ -732,7 +744,8 @@ class PlayerPanel(QWidget):
                                            self.fade_spins["fade_out"], self.overlay_audio_box,
                                            self.overlay_picture_btn),
                               "texts": (self.text_edit, self.text_place_combo, self.text_size_spin,
-                                        self.text_color_btn, self.text_bold_box, self.text_box_box,
+                                        self.text_color_btn, self.text_font_box, self.text_stroke_spin,
+                                        self.text_stroke_color_btn, self.text_bold_box, self.text_box_box,
                                         self.text_anim_combos["anim_in"], self.text_anim_combos["anim_out"])}
         self.last_assemble = None  # 上一次多軌輸出成功的結果
 
@@ -844,6 +857,10 @@ class PlayerPanel(QWidget):
         self.text_size_spin.valueChanged.connect(lambda v: self._set_track_props_merged("size", size=float(v)))
         self.text_color_btn.clicked.connect(lambda: self.choose_text_color())
         self.text_bold_box.toggled.connect(lambda on: self.set_track_props(bold=bool(on)))
+        self.text_font_box.activated.connect(lambda _i: self._on_text_font())
+        self.text_font_box.lineEdit().editingFinished.connect(self._on_text_font)
+        self.text_stroke_spin.valueChanged.connect(lambda v: self._set_track_props_merged("stroke", stroke=int(v)))
+        self.text_stroke_color_btn.clicked.connect(lambda: self.choose_text_stroke_color())
         self.text_box_box.toggled.connect(lambda on: self.set_track_props(box=bool(on)))
         for key, combo in self.text_anim_combos.items():
             combo.currentIndexChanged.connect(lambda _i, k=key, c=combo: self.set_track_props(**{k: c.currentData()}))
@@ -1551,6 +1568,13 @@ class PlayerPanel(QWidget):
         swatch = QPixmap(14, 14)
         swatch.fill(QColor(style["color"]))
         self.text_color_btn.setIcon(QIcon(swatch))
+        self.text_font_box.setEditText(style["font"])
+        self.text_stroke_spin.setValue(int(style["stroke"]))
+        self.text_stroke_color_btn.setToolTip(f"字的外框顏色（現在 {colornames.label(style['stroke_color'])}）"
+                                              + ("；開了底板不畫描邊" if style["box"] else ""))
+        stroke_swatch = QPixmap(14, 14)
+        stroke_swatch.fill(QColor(style["stroke_color"]))
+        self.text_stroke_color_btn.setIcon(QIcon(stroke_swatch))
         self.text_bold_box.setChecked(style["bold"])
         self.text_box_box.setChecked(style["box"])
         for key, combo in self.text_anim_combos.items():
@@ -1591,6 +1615,25 @@ class PlayerPanel(QWidget):
             return False
         color = self._ask_color(texttrack.style_of(self.tracks["texts"][index])["color"])
         return bool(color) and self.set_track_props(color=color)
+
+    def _on_text_font(self):
+        """E-19f：字型選好或打完（按 Enter、離開）就改；空的不改（回到現在的字型）。"""
+        index = self.selected_text()
+        if index < 0:
+            return False
+        family = self.text_font_box.currentText().strip()
+        if not family:
+            self.text_font_box.setEditText(texttrack.style_of(self.tracks["texts"][index])["font"])
+            return False
+        return self.set_track_props(font=family)
+
+    def choose_text_stroke_color(self):
+        """E-19f〔描邊顏色…〕：選了文字才問；選好就改（一筆復原）。"""
+        index = self.selected_text()
+        if index < 0:
+            return False
+        color = self._ask_color(texttrack.style_of(self.tracks["texts"][index])["stroke_color"])
+        return bool(color) and self.set_track_props(stroke_color=color)
 
     def add_text(self, at=None, text="文字", style=None):
         """
@@ -4564,6 +4607,8 @@ OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變�
 TIMELINE_EDL_TIP = ("把照剪點剪好的主片（重排過照新順序）匯出成 CMX3600 EDL，在 Premiere（檔案 → 匯入）或 Resolve"
                     "（匯入時間軸）打開接著精修，來源指到主片。29.97／59.94 的片子用丟格時間碼。"
                     "EDL 只記剪接：疊加、音樂、文字、轉場、畫面調整不會帶過去")
+TEXT_FONT_TIP = "這段文字的字型（可以自己打字型名稱）；這台電腦沒有的字型，預覽與輸出會用替代字型"
+TEXT_STROKE_TIP = "字的外框多粗（1080 高時的像素；0＝不描邊）；開了底板不畫描邊"
 SILENCE_FAILED = "聽不到這支片的聲音：沒有 ffmpeg、沒有聲音軌，或還沒開影片"
 REVEAL_TIP = "在檔案總管裡打開剛輸出的那個檔所在的資料夾（Windows 會選中那個檔）"
 MAIN_VOLUME_TIP = ("主片聲音的大小（100%＝原本的大小，0%＝靜音，最大 200%）；照剪點輸出、輸出多軌、切片籃都照這個輸出。"
