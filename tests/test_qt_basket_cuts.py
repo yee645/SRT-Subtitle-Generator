@@ -3,7 +3,7 @@
 剪輯器 E-16d2：切片籃輸出照時間軸（核心在 test_basket_cuts.py）。真的剪、真的輸出：
 1. 段內的剪點照樣剪掉：片長變短、.srt 照剪後的時間、結果寫段內剪掉幾處。
 2. 〔帶上疊加、文字、音樂〕預設勾著、記在設定：段內的疊加照時間軸帶進去；不勾就只有主片（剪點照剪）。
-3. 段內沒剪點、也沒要帶的：照舊只輸出主片那一段。直式的段落照舊（不套段內剪點）。
+3. 段內沒剪點、也沒要帶的：照舊只輸出主片那一段。直式的段落也套段內剪點（E-19h 起；細節在 test_qt_basket_vertical_cuts.py）。
 4. 整段都剪光：不開始、講哪一段。
 """
 import copy
@@ -152,8 +152,9 @@ else:
     wait(60)
     p._set_basket([{"start": 1.0, "end": 5.0, "name": "直", "vertical": True}])
     started, outs = export(os.path.join(tmp, "e"))
-    check("直式的段落：開始（還不套段內剪點）", started)
-    check("直式照舊輸出（4 秒）", len(outs) == 1 and abs(duration(outs[0]) - 4.0) < 0.3, str(outs))
+    check("直式的段落：開始", started)
+    check("直式也套段內剪點（E-19h：剪掉 1 秒，剩 3 秒）", len(outs) == 1 and abs(duration(outs[0]) - 3.0) < 0.3,
+          str([(o, duration(o)) for o in outs]))
 
     # ----- 4. 整段剪光 -----
     p._set_manual_cuts([(1.0, 5.0)])
