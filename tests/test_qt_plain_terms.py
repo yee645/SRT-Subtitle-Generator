@@ -106,7 +106,7 @@ else:
           and plainterms.MARK in win.mark_in_tool.toolTip())
 
     # ----- 3 -----
-    tools = {"金鑰": win.transcription_tool, "查譯": win.lookup_tool, "說明": win.guide_tool, "深淺色": win.theme_tool}
+    tools = {"轉寫與金鑰": win.transcription_tool, "查譯": win.lookup_tool, "說明": win.guide_tool, "深淺色": win.theme_tool}
     for text, btn in tools.items():
         check(f"右上角：{text} 有字、圖示旁邊", btn.text() == text
               and btn.toolButtonStyle() == Qt.ToolButtonTextBesideIcon and btn.toolTip() and not btn.icon().isNull())

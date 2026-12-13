@@ -14,7 +14,7 @@
 * 按〔套用〕才寫進這次開啟的設定（`player._config["transcription"]`，關掉 Qt 版時存回 config.json）；
   〔取消〕什麼都不改。套用之後，生成、翻譯、即時查譯、批次下一次用的就是這組。
 """
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QVBoxLayout,
@@ -23,6 +23,14 @@ from PySide6.QtWidgets import (
 from subtitle import transcribecfg as tc
 from subtitle.transcriber import LANGUAGE_LABELS
 
+# E-19e：模型名稱只有 tiny～large 看不出差別，旁邊寫白話的速度與準確度（選項文字照舊是模型名稱）
+MODEL_NOTES = {
+    "tiny": "tiny：最快、最不準，適合先試試看。",
+    "base": "base：快、準確度普通（預設），一般筆電也跑得動。",
+    "small": "small：慢一些、明顯比較準，建議先試這個。",
+    "medium": "medium：慢、準確，有獨立顯示卡比較順。",
+    "large": "large：最慢、最準，建議有獨立顯示卡；第一次要下載比較大的模型。",
+}
 PYTHON_NOTE = "留空則自動偵測；指向已安裝 openai-whisper 的 python.exe 即可使用本地轉錄。"
 PROMPT_NOTE = ("可填入常出現的專有名詞、人名或易聽錯的詞彙（以空白或逗號分隔），用於導正辨識結果。"
                "「文字稿對齊」也會一併使用。")
@@ -40,6 +48,12 @@ class TranscriptionDialog(QDialog):
         self.cfg = cfg
         self.model_box = QComboBox()
         self.model_box.addItems(list(tc.MODELS))
+        for index, name in enumerate(tc.MODELS):
+            self.model_box.setItemData(index, MODEL_NOTES.get(name, ""), Qt.ToolTipRole)
+        self.model_box.setToolTip("字幕辨識用的語音模型：越大越準、也越慢")
+        self.model_note = QLabel()
+        self.model_note.setWordWrap(True)
+        self.model_note.setProperty("secondary", True)
         self.language_box = QComboBox()
         self.language_box.setEditable(True)
         for code in tc.LANGUAGES:
@@ -67,6 +81,7 @@ class TranscriptionDialog(QDialog):
 
         form = QFormLayout()
         form.addRow("本地模型", self.model_box)
+        form.addRow("", self.model_note)
         form.addRow("語言", self.language_box)
         form.addRow("", self.use_api_box)
         form.addRow("", self.use_cache_box)
@@ -98,10 +113,14 @@ class TranscriptionDialog(QDialog):
         self.python_btn.clicked.connect(lambda _c=False: self.choose_python())
         self.apply_btn.clicked.connect(lambda _c=False: self.apply())
         self.cancel_btn.clicked.connect(self.reject)
+        self.model_box.currentIndexChanged.connect(lambda _i: self._sync_model_note())
         self.use_api_box.toggled.connect(self.refresh)
         self.key_edit.textChanged.connect(self.refresh)
         self.prompt_edit.textChanged.connect(self.refresh)
         self.reload()
+
+    def _sync_model_note(self):
+        self.model_note.setText(MODEL_NOTES.get(self.model_box.currentText(), ""))
 
     # ---- 對外 ----------------------------------------------------------
 
@@ -116,6 +135,7 @@ class TranscriptionDialog(QDialog):
             self.language_box.setEditText(cfg["language"])
         self.use_api_box.setChecked(cfg["use_api"])
         self.use_cache_box.setChecked(cfg["use_cache"])
+        self._sync_model_note()
         self.key_edit.setText(cfg["api_key"])
         self.show_key_btn.setChecked(False)
         self.python_edit.setText(cfg["python_path"])

@@ -147,7 +147,10 @@ VERTICAL_FRAME_LABEL = "顯示直式框（9:16）"
 VERTICAL_FRAME_TIP = ("預覽上畫出直式短片（9:16）會留下的範圍，框外調暗。左右拖框改焦點，"
                       "智慧剪輯「直式短片」與切片籃的直式輸出跟著用這個焦點。")
 # 右上角圖示旁邊的字（E-11g）
-TOP_TOOL_TEXT = {"key": "金鑰", "translate": "查譯", "help": "說明", "moon": "深淺色"}
+# E-19e：右上角原本只寫「金鑰」，字幕辨識的模型、語言、專有名詞提示都在裡面卻看不出來
+TRANSCRIPTION_TOOL_TIP = ("轉寫與金鑰：字幕辨識用的 Whisper 模型、語言、專有名詞提示（提示詞），和 OpenAI API 金鑰"
+                          "（跟一般版「轉寫設定」同一份）")
+TOP_TOOL_TEXT = {"key": "轉寫與金鑰", "translate": "查譯", "help": "說明", "moon": "深淺色"}
 
 # 這些元件自己要用方向鍵（清單、數字欄、選單、滑桿、打字的地方）：焦點在它們上面時 ←／→ 不拿去逐格
 ARROW_OWNERS = (QAbstractItemView, QAbstractSpinBox, QComboBox, QAbstractSlider, QLineEdit, QPlainTextEdit, QTextEdit)
@@ -170,6 +173,13 @@ RAIL = (
 # 匯出視窗（E-5）：四段的說明
 EXPORT_SIZE = (1080, 760)
 CREDITS_TITLE = "素材出處"  # E-13a3c
+# E-10a〔剪掉〕的說明；E-19d：按不下去時前面先講下一步（保留業界術語「入點」「出點」）
+CUT_RANGE_TIP = ("<p>剪掉入點到出點那一段（X）：播放時跳過、照剪點輸出照它剪，Ctrl+Z 可以復原。"
+                 "只標入點＝剪到播放頭；Shift+X 把那一段恢復。</p>")
+CUT_NEEDS_MARKS = ("<p><b>還不能剪：先把播放頭移到要剪掉那段的開頭，按〔入點〕（I）；"
+                   "再移到結尾，按〔出點〕（O）；然後按〔剪掉〕（X）。</b></p>")
+CUT_NEEDS_VIDEO = "<p><b>還不能剪：先開影片。</b></p>"
+
 EXPORT_NOTES = {
     "finish": "照下面的輸出設定一次做完：勾選的字幕檔、燒錄硬字幕影片。檔名跟著影片、同名加編號，不問存到哪裡。"
               "時間軸上有剪輯（剪點、素材軌、轉場、畫面調整…）就照時間軸輸出剪好的影片，字幕照剪後的時間；沒有剪輯照原片。",
@@ -672,7 +682,7 @@ class EditorWindow(MainWindow):
             self._iconify(btn, icon_name, role="ghost")
             row.addWidget(btn)
         row.addStretch(1)
-        self.transcription_tool = self._tool("key", "轉寫與金鑰：" + self.transcription_btn.toolTip(),
+        self.transcription_tool = self._tool("key", TRANSCRIPTION_TOOL_TIP,
                                              self.open_transcription_settings, text=TOP_TOOL_TEXT["key"])
         self.lookup_tool = self._tool("translate", "即時查譯：" + self.lookup_btn.toolTip(), self.open_lookup,
                                       text=TOP_TOOL_TEXT["translate"])
@@ -1463,9 +1473,7 @@ class EditorWindow(MainWindow):
         # E-10a：人工剪掉一段（入點、出點、剪掉；Premiere／剪映的 I、O 與擷取）
         self.mark_in_tool = self._tool("mark_in", "在播放頭標入點（I）", lambda: self.mark("in"), text="入點")
         self.mark_out_tool = self._tool("mark_out", "在播放頭標出點（O）", lambda: self.mark("out"), text="出點")
-        self.cut_range_tool = self._tool(
-            "cut", "<p>剪掉入點到出點那一段（X）：播放時跳過、照剪點輸出照它剪，Ctrl+Z 可以復原。"
-                   "只標入點＝剪到播放頭；Shift+X 把那一段恢復。</p>", lambda: self.mark("cut"), text="剪掉")
+        self.cut_range_tool = self._tool("cut", CUT_RANGE_TIP, lambda: self.mark("cut"), text="剪掉")
         self.mark_tools = (self.mark_in_tool, self.mark_out_tool, self.cut_range_tool)
         for tool in self.mark_tools:
             tool.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -1725,7 +1733,11 @@ class EditorWindow(MainWindow):
                                     or t.main_selected >= 0)
         for tool in (self.mark_in_tool, self.mark_out_tool):
             tool.setEnabled(t.duration > 0)
-        self.cut_range_tool.setEnabled(t.duration > 0 and p.marked_range() is not None)
+        can_cut = t.duration > 0 and p.marked_range() is not None
+        self.cut_range_tool.setEnabled(can_cut)
+        # E-19d：按不下去時，提示先講下一步（還沒開影片、還沒標入出點），再接原本的說明
+        need = "" if can_cut else (CUT_NEEDS_VIDEO if t.duration <= 0 else CUT_NEEDS_MARKS)
+        self.cut_range_tool.setToolTip(plainterms.annotate(need + CUT_RANGE_TIP, "剪掉"))
 
     # E-12o：時間軸右鍵選單。項目都接現有的動作（工具列的〔分割〕〔刪除〕、軌道標頭的鎖頭與眼睛／喇叭），不另寫一份
     TIMELINE_MENU_LOCKED = "（軌道鎖住了）"
