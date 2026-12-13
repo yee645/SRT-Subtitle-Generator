@@ -41,7 +41,7 @@
 
 import os
 
-from . import burner, jumpcut, retakes, review
+from . import burner, jumpcut, retakes, review, silencecut
 
 JUMPCUT = "jumpcut"
 RETAKES = "retakes"
@@ -59,6 +59,15 @@ SOURCE_LABELS = {
 SOURCE_HINTS = {
     TALK: "停頓＋重講＋口頭禪一次標好（不照審片分數整段捨棄）",
 }
+
+# E-19b2：聽聲音找停頓（silencecut）。不放進 SOURCES：它不是從字幕算的，要先把整支片的聲音聽過一遍；
+# 選單用 MENU_SOURCES（SOURCES 之後加這一種）。
+SILENCE = "silence"
+SOURCE_LABELS[SILENCE] = "靜音（聽聲音）"
+SOURCE_HINTS[SILENCE] = ("聽聲音找沒講話的地方：字幕沒寫到的空白、句子中間的停頓也找得到；"
+                         "門檻沿用「最短停頓秒數」，第一次要把整支片的聲音聽過一遍")
+MENU_SOURCES = SOURCES + (SILENCE,)
+SILENCE_PENDING = "正在聽這支片的聲音找停頓…"
 
 _EPS = 0.001  # 小於 1 毫秒的剪點不算（浮點誤差）
 MIN_CUT = 0.05  # 拖剪點的邊時，一段剪點至少多長（秒）
@@ -226,15 +235,37 @@ def talk_marks(cues, duration, config=None):
     return result
 
 
+def silence_marks(silences, duration, config=None):
+    """
+    E-19b2：聽聲音找到的靜音（silencecut.detect 的結果）→ 剪點。silences 是 None＝還沒聽完（或聽不到），
+    回傳沒有剪點、note 寫原因。剪太多（超過片長的 max_cut_ratio）照停頓跳剪的規則在 note 警告。
+    """
+    settings = silencecut.resolve_settings(config)
+    if silences is None:
+        return _result(SILENCE, [], SILENCE_PENDING)
+    found = silencecut.cut_plan(silences, duration, settings)
+    result = _result(SILENCE, _marks(SILENCE, found["spans"], found["reasons"]))
+    if not found["found"]:
+        result["note"] = f"沒有超過 {settings['min_gap']:g} 秒的靜音（音量低於 {settings['noise_db']:g} dB）"
+    elif not found["spans"]:
+        result["note"] = "靜音扣掉兩側緩衝後都不夠剪"
+    elif duration and result["removed_seconds"] / float(duration) > settings["max_cut_ratio"]:
+        result["note"] = (f"靜音總長超過片長的 {settings['max_cut_ratio'] * 100:.0f}%，可能是聲音太小被當成靜音"
+                          "——請調低靜音門檻或調高「最短停頓秒數」")
+    return result
+
+
 _BUILDERS = {TALK: talk_marks, JUMPCUT: jumpcut_marks, RETAKES: retake_marks, REVIEW: review_marks}
 
 
-def plan(source, cues, duration, config=None):
+def plan(source, cues, duration, config=None, silences=None):
     """
     算某一種來源的剪點。回傳 {"source", "marks": [{"source", "start", "end",
     "reasons": [說明…]}], "removed_seconds": 剪掉的總秒數, "note": 一行說明（沒有
     剪點的原因、一般版會拒絕剪的警告），沒有就是空字串}。
     """
+    if source == SILENCE:  # E-19b2：聽聲音，不需要字幕；silences 由呼叫端先跑 silencecut.detect
+        return silence_marks(silences, float(duration or 0.0), config)
     if source not in _BUILDERS:
         raise ValueError(f"不認得的剪點來源：{source!r}")
     if not _playable(cues):

@@ -585,6 +585,10 @@ if old_app_src is not None:
         # 對到哪個用途；純資料與純計算、零 GUI 依賴、不 import config（全新檔案）。選單在 gui_qt/export_purpose.py，
         # test_exportpurpose.py 驗規則。
         "subtitle/exportpurpose.py",
+        # 剪輯器 E-19b1：用聲音偵測停頓——ffmpeg silencedetect 的指令與輸出解析、夠長的靜音轉成剪點（保留片段
+        # 沿用 jumpcut.compute_keep_segments）；純計算＋一次 ffmpeg 呼叫、零 GUI 依賴、不 import config（全新檔案）。
+        # 剪點來源接在 cutmarks（E-19b2），test_silencecut.py 驗規則。
+        "subtitle/silencecut.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
