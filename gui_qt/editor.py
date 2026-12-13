@@ -43,6 +43,7 @@ from gui_qt.ripple_view import RippleView
 from gui_qt.source_monitor import SourceMonitor
 from gui_qt.basket_list import BasketList
 from gui_qt.marker_list import MarkerList
+from gui_qt import export_purpose
 from gui_qt import media_bin as media_bin_mod
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
@@ -339,6 +340,8 @@ FEATURE_MAP = (
     ("打開輸出的資料夾", "player_panel.reveal_btn", "export"),
     ("字幕燒進畫面（E-11a，新功能：剪好的影片照剪後時間燒字幕，照剪點輸出與輸出多軌都看它）", "player_panel.burn_box", "export"),
     ("一鍵完成輸出（輸出設定、字幕檔、燒錄）", "output_panel", "export"),
+    ("匯出用途（E-19a，新功能：選上傳 YouTube、社群短影音、傳 LINE 或手機、自己留存，一次設好尺寸、品質與字幕壓不壓進畫面）",
+     "export_purpose", "export"),
     ("單獨匯出一種字幕檔（E-5 獨立成「字幕檔」一段）", "output_panel.single_section", "export"),
     ("素材出處（E-13a3c，新功能：用到 CC BY 等要附出處的線上素材，整理成一段文字，可以複製、存成文字檔；"
      "輸出完沒附就提醒）", "credits_box", "export"),
@@ -2656,7 +2659,9 @@ class EditorWindow(MainWindow):
             self.export_nav.addItem(item)
 
         out.page_note.hide()  # 寫的是四頁籤的位置（②④）；各段自己有說明
-        section("finish", "一鍵完成輸出", EXPORT_NOTES["finish"], out)
+        # E-19a：最上面先選用途，一次設好下面兩段的規格與燒錄
+        self.export_purpose = export_purpose.PurposeRow(p, out)
+        section("finish", "一鍵完成輸出", EXPORT_NOTES["finish"], self.export_purpose, out)
         out.show()  # 原本在④頁籤裡（收起來的那一份外殼）
         out.output_box.setTitle("")  # 段落標題已經寫了
         videos = QHBoxLayout()
