@@ -103,6 +103,8 @@ from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
 from subtitle import canvasaspect, colornames, effectdrop, reveal, subbox, texttrack, vfx
 from subtitle import keyframes as keyframes_mod
+from subtitle import silencecut
+from gui_qt import silence_worker
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle import project as project_mod
@@ -482,13 +484,16 @@ class PlayerPanel(QWidget):
 
         self.cut_combo = QComboBox()
         self.cut_combo.addItem("不顯示", "")
-        for source in cutmarks.SOURCES:
+        for source in cutmarks.MENU_SOURCES:  # E-19b2：最後多一種「靜音（聽聲音）」
             self.cut_combo.addItem(cutmarks.SOURCE_LABELS[source], source)
             if source in cutmarks.SOURCE_HINTS:  # E-11c：名稱放短（窄面板放得下），細節放提示
                 self.cut_combo.setItemData(self.cut_combo.count() - 1, cutmarks.SOURCE_HINTS[source], Qt.ToolTipRole)
         self.cut_combo.setToolTip("把自動剪輯會剪掉的段落畫在時間軸上（只是看，不會剪片）；"
                                   "參數跟一般版的設定同一份")
         self.cut_label = QLabel("")
+        # E-19b2：聽聲音找靜音在背景跑，聽完再重算剪點（同一支片、同一個門檻只聽一次）
+        self.silence_worker = silence_worker.SilenceWorker(self)
+        self.silence_worker.done.connect(self._on_silence_done)
         # 預覽剪後（第 8 項第三階段）：播放時跳過啟用中的剪點
         self.preview_cut_box = QCheckBox("預覽剪後")
         self.preview_cut_box.setToolTip("播放時跳過剪掉的段落，聽看剪完接起來順不順（停下來時照樣可以點進剪點裡看）；"
@@ -1021,7 +1026,7 @@ class PlayerPanel(QWidget):
         if settings.get("min_gap") == value:
             return
         settings["min_gap"] = float(value)
-        if self.cut_combo.currentData() in (cutmarks.TALK, cutmarks.JUMPCUT):
+        if self.cut_combo.currentData() in (cutmarks.TALK, cutmarks.JUMPCUT, cutmarks.SILENCE):
             self.refresh_cut_marks()
 
     def refresh_cut_marks(self):
@@ -1041,7 +1046,8 @@ class PlayerPanel(QWidget):
             self._refresh_info()
             return
         duration = self.media_duration()
-        plan = cutmarks.plan(source, self.cues, duration, self._config) if source else None
+        silences = self._silences() if source == cutmarks.SILENCE else None
+        plan = cutmarks.plan(source, self.cues, duration, self._config, silences=silences) if source else None
         plan = cutmarks.with_manual(plan, self.manual_cuts)  # 手動剪點一直生效（不用選來源）
         plan["marks"] = cutmarks.apply_overrides(plan["marks"], self.cut_overrides)
         self.cut_plan = cutmarks.recount(plan)
@@ -1050,12 +1056,26 @@ class PlayerPanel(QWidget):
             m.get("edited") or not m.get("enabled", True) for m in self.cut_plan["marks"]
             if m.get("source") == source))
         text = cutmarks.combined_summary(self.cut_plan)
+        if source == cutmarks.SILENCE and getattr(self, "_silence_state", "") == silence_worker.FAILED:
+            text = text.replace(cutmarks.SILENCE_PENDING, SILENCE_FAILED)
         if self.cut_plan["marks"] and not duration:
             text += "　還沒開影片：片尾的空白先不算"
         if not self.exporter.busy:  # 輸出中這一行寫進度，別蓋掉
             self.cut_label.setText(text)
         self._update_export_button()
         self._refresh_info()  # 剪點微調算專案的變更
+
+    def _silences(self):
+        """E-19b2：這支片的靜音（聽過就用快取）；還沒聽完回傳 None，聽不到也是 None（剪點說明分開寫）。"""
+        settings = silencecut.resolve_settings(self._config)
+        state, found = self.silence_worker.lookup(self.media_path, settings, self.media_duration() or None)
+        self._silence_state = state
+        return found
+
+    def _on_silence_done(self, _key):
+        """聽完一支：正在看「靜音」剪點就重算（換片、換門檻後晚到的，重算時會對不上快取的鍵而再聽一次新的）。"""
+        if self.cut_combo.currentData() == cutmarks.SILENCE:
+            self.refresh_cut_marks()
 
     def _refresh_seams(self):
         """時間軸剪點列上標出接縫轉場吃掉的地方（硬切或沒有剪點就不標：沒有保留片段就沒有接縫）。"""
@@ -4544,6 +4564,7 @@ OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變�
 TIMELINE_EDL_TIP = ("把照剪點剪好的主片（重排過照新順序）匯出成 CMX3600 EDL，在 Premiere（檔案 → 匯入）或 Resolve"
                     "（匯入時間軸）打開接著精修，來源指到主片。29.97／59.94 的片子用丟格時間碼。"
                     "EDL 只記剪接：疊加、音樂、文字、轉場、畫面調整不會帶過去")
+SILENCE_FAILED = "聽不到這支片的聲音：沒有 ffmpeg、沒有聲音軌，或還沒開影片"
 REVEAL_TIP = "在檔案總管裡打開剛輸出的那個檔所在的資料夾（Windows 會選中那個檔）"
 MAIN_VOLUME_TIP = ("主片聲音的大小（100%＝原本的大小，0%＝靜音，最大 200%）；照剪點輸出、輸出多軌、切片籃都照這個輸出。"
                    "預覽最大放到 100%，放大的部分輸出才聽得到")
