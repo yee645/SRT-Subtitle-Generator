@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 from typing import Callable, Optional
 
+from . import glossary as glossary_mod
+
 # 使用者可調參數（config["translate"]）。
 DEFAULT_TRANSLATE = {
     "target_language": "en",   # 目標語言代碼
@@ -118,6 +120,7 @@ def translate_texts(
     progress_cb: Optional[Callable[[float, str], None]] = None,
     batch_size: int = 30,
     endpoint: Optional[dict] = None,
+    glossary: Optional[list] = None,
 ) -> list:
     """
     呼叫 OpenAI API 把字幕文字批次翻成目標語言。
@@ -131,6 +134,8 @@ def translate_texts(
         batch_size: 每次 API 請求的句數。
         endpoint: 剪輯器 E-11h2 自訂服務（OpenAI 相容）{"base_url", "model", "api_key"}；
             給了就送那裡、用它的模型與金鑰（**不用 api_key**），沒給照舊送 OpenAI。
+        glossary: 剪輯器 E-19c 術語表 [(原文, 譯文)]；每一批只把那一批裡出現的詞條附進系統提示，
+            沒給或這一批沒用到時系統提示跟原本一模一樣。
     回傳：
         與 texts 等長的譯文清單。單句解析失敗或批次長度不符時，
         該筆保留原文並計入 fallback，絕不因此中斷整體流程或漏句。
@@ -167,6 +172,9 @@ def translate_texts(
             "Return ONLY a JSON array of the translated strings, with no "
             "extra text, explanation, or markdown."
         )
+        terms = glossary_mod.instruction(glossary_mod.relevant(glossary or (), batch))
+        if terms:  # E-19c：只附這一批用到的術語
+            system_prompt += "\n" + terms
         user_prompt = json.dumps(batch, ensure_ascii=False)
         try:
             response = client.chat.completions.create(
@@ -212,6 +220,7 @@ def translate_cues(
     api_key: str,
     progress_cb: Optional[Callable[[float, str], None]] = None,
     endpoint: Optional[dict] = None,
+    glossary: Optional[list] = None,
 ) -> list:
     """
     把整份字幕 cue 清單翻譯成雙語或取代版本，回傳全新的 cue 清單。
@@ -228,6 +237,8 @@ def translate_cues(
         return []
     texts = [cue.get("text", "") for cue in cues]
     extra = {"endpoint": endpoint} if endpoint else {}  # 沒給照舊的呼叫法（E-11h2）
+    if glossary:  # E-19c：術語表（沒給照舊的呼叫法）
+        extra["glossary"] = glossary
     translated = translate_texts(
         texts, settings["target_language"], api_key,
         progress_cb=progress_cb, batch_size=settings["batch_size"], **extra)
