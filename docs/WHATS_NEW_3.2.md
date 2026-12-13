@@ -140,9 +140,10 @@
 | Ctrl+S／Ctrl+Shift+S | 存專案 |
 | Ctrl+Alt+S | 存字幕 |
 | Ctrl+E | 匯出 |
+| Ctrl+G | 跳到指定時間（也可以點預覽下方的時間碼打字） |
 | Ctrl+K | AI 指令 |
 
-和 3.1 不一樣的地方：**Ctrl+S 改成存專案**（存字幕是 Ctrl+Alt+S）。
+和 3.1 不一樣的地方：**Ctrl+S 改成存專案**（存字幕是 Ctrl+Alt+S）。Ctrl+G 是 3.2.0 之後才加的（下一版會帶）。
 
 ---
 
