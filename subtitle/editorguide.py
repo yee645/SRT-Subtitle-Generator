@@ -95,6 +95,7 @@ KEYS = [
     ("Ctrl+S／Ctrl+Shift+S", "存專案"),
     ("Ctrl+Alt+S", "存字幕"),
     ("Ctrl+E", "匯出"),
+    ("Ctrl+G", "跳到指定時間（也可以點預覽下方的時間碼打字）"),
     ("Ctrl+K", "AI 指令"),
 ]
 

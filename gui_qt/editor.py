@@ -44,6 +44,7 @@ from gui_qt.source_monitor import SourceMonitor
 from gui_qt.basket_list import BasketList
 from gui_qt.marker_list import MarkerList
 from gui_qt import export_purpose
+from gui_qt import timecode_entry
 from gui_qt import media_bin as media_bin_mod
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
@@ -88,7 +89,9 @@ KEYS = {"play": ("Space",), "rewind": ("J",), "pause": ("K",), "forward": ("L",)
         # E-10c：審片標記（Premiere 的 M；下一個／上一個標記）
         "add_marker": ("M",), "next_marker": ("Shift+M",), "prev_marker": ("Ctrl+Shift+M",),
         # E-11e1：入點到出點加進切片籃
-        "add_to_basket": ("B",)}
+        "add_to_basket": ("B",),
+        # E-19g：跳到指定時間（同點預覽下方的時間碼）
+        "goto_time": ("Ctrl+G",)}
 # 選單列（E-6b）：(選單, [(項目, 目標, 快捷鍵提示) 或 None＝分隔線])。目標是元件路徑（按了＝按那顆，能不能按也照它）
 # 或 "@方法名稱"。快捷鍵只寫在選單上給人看，真正的按鍵在 _install_shortcuts（同一組鍵註冊兩次 Qt 會兩個都不觸發）。
 MENUS = (
@@ -126,7 +129,8 @@ MENUS = (
               ("切換下次開啟的版面（四頁籤／剪輯器）", "layout_btn", ""))),
     ("播放", (("播放／暫停", "play_tool", "Space"), ("上一格", "prev_frame_tool", "←"),
               ("下一格", "next_frame_tool", "→"), None,
-              ("倒退 1 秒", "@jkl:J", "J"), ("暫停", "@jkl:K", "K"), ("播放／快轉", "@jkl:L", "L"))),
+              ("倒退 1 秒", "@jkl:J", "J"), ("暫停", "@jkl:K", "K"), ("播放／快轉", "@jkl:L", "L"), None,
+              ("跳到時間…", "@start_timecode_entry", "Ctrl+G"))),
     ("說明", (("剪輯器版面介紹", "guide_tool", ""), ("不用金鑰也能生字幕", "@explain_free_subtitles", ""),
               ("轉寫與金鑰", "transcription_tool", ""),
               ("即時查譯", "lookup_tool", ""))),
@@ -156,7 +160,8 @@ TOP_TOOL_TEXT = {"key": "轉寫與金鑰", "translate": "查譯", "help": "說�
 ARROW_OWNERS = (QAbstractItemView, QAbstractSpinBox, QComboBox, QAbstractSlider, QLineEdit, QPlainTextEdit, QTextEdit)
 # 時間碼（E-9f）：量寬度用的樣本（等寬字，每一位都一樣寬）與提示
 TIMECODE_SAMPLE = "00:00:00.00"
-TIMECODE_TIP = "播放頭／片長（時:分:秒.百分之一秒）"
+TIMECODE_TIP = "播放頭／片長（時:分:秒.百分之一秒）；點一下可以輸入時間跳過去（Ctrl+G）"
+TIMECODE_EDIT_TIP = "打時間按 Enter 跳過去：1:23、00:01:23.50 或 83（秒）都可以；Esc 取消"
 TIMELINE_EMPTY_TEXT = "開啟影片後，縮圖、波形與字幕會排在這裡。"
 INSPECTOR_EMPTY_TEXT = "開啟影片後，可以在這裡調整主片段的音量、畫面、比例與剪點。"
 
@@ -962,10 +967,18 @@ class EditorWindow(MainWindow):
         row = QHBoxLayout()
         # E-6a：時間碼改成「時:分:秒.百分之一秒」（播放器原本那個「分:秒.十分之一秒」收起來，四頁籤照舊）
         p.time_label.setParent(self.legacy_central)  # 換父元件就藏起來了（收起來的外殼）
-        self.timecode_label = QLabel()
+        self.timecode_label = timecode_entry.ClickableTimecode()  # E-19g：點一下可以輸入時間跳過去
         self.timecode_label.setObjectName("timecode")
         self.timecode_label.setToolTip(TIMECODE_TIP)
+        self.timecode_label.clicked.connect(self.start_timecode_entry)
         row.addWidget(self.timecode_label)
+        self.timecode_edit = timecode_entry.TimecodeEdit()
+        self.timecode_edit.setObjectName("timecodeEdit")
+        self.timecode_edit.setToolTip(TIMECODE_EDIT_TIP)
+        self.timecode_edit.hide()
+        self.timecode_edit.submitted.connect(self.finish_timecode_entry)
+        self.timecode_edit.cancelled.connect(self.cancel_timecode_entry)
+        row.addWidget(self.timecode_edit)
         row.addStretch(1)
         self.prev_frame_tool = self._tool("step_back", "上一格（←）", lambda: self.step_frame(-1))
         self.prev_frame_tool.setProperty("role", "ghost")
@@ -2922,7 +2935,8 @@ class EditorWindow(MainWindow):
                    "cut_range": lambda: self.mark("cut"), "restore_range": lambda: self.mark("restore"),
                    "clear_in_out": lambda: self.mark("clear"),
                    "add_marker": self.add_marker, "next_marker": lambda: self.step_marker(1),
-                   "prev_marker": lambda: self.step_marker(-1), "add_to_basket": self.add_to_basket}
+                   "prev_marker": lambda: self.step_marker(-1), "add_to_basket": self.add_to_basket,
+                   "goto_time": self.start_timecode_entry}
         self.key_shortcuts = {}
         for name, keys in KEYS.items():
             for key in keys:
@@ -3107,6 +3121,42 @@ class EditorWindow(MainWindow):
             self.timecode_label.setText(text)
             self.timecode_label.setToolTip(f"{TIMECODE_TIP}：{full}")
         return text
+
+    def start_timecode_entry(self):
+        """E-19g：時間碼換成輸入框（點時間碼或 Ctrl+G）。沒開影片講原因。回傳有沒有換。"""
+        p = self.player_panel
+        if not p.media_path or p.player.duration() <= 0:
+            self.statusBar().showMessage("先開影片，才能跳到指定時間", 3000)
+            return False
+        edit = self.timecode_edit
+        edit.setFixedWidth(max(self.timecode_label.width(), edit.fontMetrics().horizontalAdvance(TIMECODE_SAMPLE) + 24))
+        edit.setText(playhead.format_timecode(p.player.position()))
+        self.timecode_label.hide()
+        edit.show()
+        edit.setFocus()
+        edit.selectAll()
+        return True
+
+    def finish_timecode_entry(self, text):
+        """Enter：看得懂就跳過去（超過片長停在片尾）、換回時間碼；看不懂講原因、留在輸入框。回傳跳到的毫秒或 None。"""
+        ms = playhead.parse_timecode(text)
+        if ms is None:
+            self.statusBar().showMessage(f"看不懂「{str(text).strip()}」：請打 1:23、00:01:23.50 或 83（秒）", 5000)
+            self.timecode_edit.selectAll()
+            return None
+        pl = self.player_panel.player
+        ms = min(ms, max(0, pl.duration()))
+        pl.setPosition(ms)
+        self.cancel_timecode_entry()
+        self.statusBar().showMessage(f"跳到 {playhead.format_timecode(ms)}", 2000)
+        return ms
+
+    def cancel_timecode_entry(self):
+        """Esc、點到別處：換回時間碼（不跳）。"""
+        if not self.timecode_edit.isVisible():
+            return
+        self.timecode_edit.hide()
+        self.timecode_label.show()
 
     def _fit_timecode(self):
         """

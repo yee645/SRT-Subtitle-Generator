@@ -4,6 +4,8 @@
 
 只放純計算（零 GUI 依賴、不 import config）；按鍵與按鈕在 `gui_qt/editor.py`。
 """
+import re
+
 DEFAULT_FPS = 30.0
 MIN_FPS, MAX_FPS = 1.0, 240.0
 JKL_RATES = (1.0, 2.0, 4.0)   # L 每按一次快一級，到 4 倍為止
@@ -28,6 +30,29 @@ def format_timecode(ms):
     minutes, rest = divmod(rest, 60000)
     seconds, rest = divmod(rest, 1000)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{rest // 10:02d}"
+
+
+def parse_timecode(text):
+    """
+    E-19g：使用者打的時間 → 毫秒；看不懂回傳 None。認得：
+    「時:分:秒.小數」「分:秒」「秒」（可以有小數）；全形冒號、全形句點、全形數字、前後空白都可以。
+    分、秒（有更大的單位時）要小於 60；負的、空的、科學記號回傳 None。
+    """
+    raw = str(text or "").strip().translate(_FULLWIDTH)
+    match = _TIMECODE_INPUT.match(raw)
+    if not match:
+        return None
+    hours, minutes, seconds = match.group("h"), match.group("m"), float(match.group("s"))
+    if minutes is not None and seconds >= 60:
+        return None
+    if hours is not None and int(minutes) >= 60:
+        return None
+    total = seconds + int(minutes or 0) * 60 + int(hours or 0) * 3600
+    return int(round(total * 1000))
+
+
+_TIMECODE_INPUT = re.compile(r"^(?:(?:(?P<h>\d{1,3}):)?(?P<m>\d{1,4}):)?(?P<s>\d{1,6}(?:\.\d{0,3})?)$")
+_FULLWIDTH = str.maketrans("０１２３４５６７８９：．", "0123456789:.")
 
 
 def frame_index(ms, fps):
