@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-剪輯器 E-19b2：剪點來源「靜音（聽聲音）」（`subtitle/cutmarks.py` 的 SILENCE、silence_marks）。
+剪輯器 E-19b2：剪點來源「靜音偵測」（`subtitle/cutmarks.py` 的 SILENCE、silence_marks）。
 
 1. 選單多一種：MENU_SOURCES＝SOURCES 之後加 SILENCE；SOURCES 本身不變（從字幕算的那幾種）；有名稱與提示。
 2. 還沒聽完（silences=None）：沒有剪點，說明寫「正在聽」。
@@ -32,7 +32,7 @@ SIL = [(2.0, 4.0), (6.0, 6.8), (10.0, 13.0)]
 # ----- 1 -----
 check("選單多一種、排最後", cutmarks.MENU_SOURCES == cutmarks.SOURCES + (cutmarks.SILENCE,))
 check("SOURCES 不含它（照舊是從字幕算的）", cutmarks.SILENCE not in cutmarks.SOURCES)
-check("有名稱", cutmarks.SOURCE_LABELS[cutmarks.SILENCE] == "靜音（聽聲音）")
+check("有名稱", cutmarks.SOURCE_LABELS[cutmarks.SILENCE] == "靜音偵測")
 check("有提示、講沿用最短停頓秒數", "最短停頓秒數" in cutmarks.SOURCE_HINTS[cutmarks.SILENCE])
 
 # ----- 2 -----
@@ -67,7 +67,7 @@ many = cutmarks.plan(cutmarks.SILENCE, [], 10.0, silences=[(0.0, 9.0)])
 check("剪太多：照樣畫、說明警告", many["marks"] and "超過片長" in many["note"], many)
 
 # ----- 7 -----
-check("摘要用這種的名稱", cutmarks.summary(got).startswith("靜音（聽聲音）：2 處"), cutmarks.summary(got))
+check("摘要用這種的名稱", cutmarks.summary(got).startswith("靜音偵測：2 處"), cutmarks.summary(got))
 key = got["marks"][0]["key"]
 off = cutmarks.apply_overrides(got["marks"], {key: {"enabled": False}})
 check("停用照一般剪點的規則套回去", off[0]["enabled"] is False and off[1]["enabled"] is True, off)

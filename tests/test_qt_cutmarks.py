@@ -188,9 +188,10 @@ else:
     panel = win.player_panel
     combo = panel.cut_combo
     # E-11c：多了「剪口播」排第一個（原本是「不顯示＋三種來源」）
-    check("選單：不顯示＋剪口播＋三種來源（名稱與 cutmarks 一致），預設不顯示",
+    # E-19b：最後多了「靜音偵測」（聽聲音，見 test_qt_silence_cut.py）
+    check("選單：不顯示＋剪口播＋三種來源＋靜音偵測（名稱與 cutmarks 一致），預設不顯示",
           [combo.itemText(i) for i in range(combo.count())]
-          == ["不顯示", "剪口播", "停頓跳剪", "重複片段", "審片建議"]
+          == ["不顯示", "剪口播", "停頓跳剪", "重複片段", "審片建議", "靜音偵測"]
           and combo.currentIndex() == 0 and panel.cut_plan is None,
           str([combo.itemText(i) for i in range(combo.count())]))
     panel.load_subtitles(srt)
