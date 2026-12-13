@@ -63,7 +63,7 @@ SOURCE_HINTS = {
 # E-19b2：聽聲音找停頓（silencecut）。不放進 SOURCES：它不是從字幕算的，要先把整支片的聲音聽過一遍；
 # 選單用 MENU_SOURCES（SOURCES 之後加這一種）。
 SILENCE = "silence"
-SOURCE_LABELS[SILENCE] = "靜音（聽聲音）"
+SOURCE_LABELS[SILENCE] = "靜音偵測"
 SOURCE_HINTS[SILENCE] = ("聽聲音找沒講話的地方：字幕沒寫到的空白、句子中間的停頓也找得到；"
                          "門檻沿用「最短停頓秒數」，第一次要把整支片的聲音聽過一遍")
 MENU_SOURCES = SOURCES + (SILENCE,)

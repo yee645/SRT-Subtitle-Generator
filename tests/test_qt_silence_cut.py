@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-剪輯器 E-19b2：剪點種類選「靜音（聽聲音）」（`gui_qt/silence_worker.py`＋player）。
+剪輯器 E-19b2：剪點種類選「靜音偵測」（`gui_qt/silence_worker.py`＋player）。
 
-1. 剪點種類選單最後一項是「靜音（聽聲音）」，有提示。
+1. 剪點種類選單最後一項是「靜音偵測」，有提示。
 2. 選了：先寫「正在聽」，背景聽完自動畫出剪點（2 秒聲音＋3 秒無聲＋2 秒聲音 → 一段剪點落在無聲裡）。
 3. 不需要字幕：沒有字幕也畫得出來。
 4. 改「最短停頓秒數」：重算剪點但不重聽（偵測只跑過一次）；調到比靜音長就沒有剪點。
@@ -90,7 +90,7 @@ else:
     # ----- 1 -----
     last = p.cut_combo.count() - 1
     check("選單最後一項是靜音", p.cut_combo.itemData(last) == cutmarks.SILENCE, p.cut_combo.itemData(last))
-    check("選單文字", p.cut_combo.itemText(last) == "靜音（聽聲音）")
+    check("選單文字", p.cut_combo.itemText(last) == "靜音偵測")
     check("有提示", bool(p.cut_combo.itemData(last, Qt.ToolTipRole)))
 
     # ----- 2、3 -----
@@ -103,7 +103,7 @@ else:
     check("一段剪點、落在無聲裡（含緩衝）", len(marks) == 1 and marks[0]["start"] >= 2.0 and marks[0]["end"] <= 5.0,
           marks)
     check("時間軸上畫了", len(p.timeline.cut_marks) >= 1 if hasattr(p.timeline, "cut_marks") else True)
-    check("說明寫幾處", p.cut_label.text().startswith("靜音（聽聲音）：1 處"), p.cut_label.text())
+    check("說明寫幾處", p.cut_label.text().startswith("靜音偵測：1 處"), p.cut_label.text())
     check("只聽了一次", len(calls) == 1, calls)
 
     # ----- 4 -----
