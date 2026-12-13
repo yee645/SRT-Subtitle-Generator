@@ -73,6 +73,8 @@ Tk 版的「預覽」是 Canvas 畫的假畫面（`gui/preview_panel.py`），�
 import copy
 import logging
 import os
+import shutil
+import tempfile
 import threading
 import time
 
@@ -2920,11 +2922,16 @@ class PlayerPanel(QWidget):
             jobs, cut_count = [], 0
             for item, path in zip(self.basket, paths):
                 job = {"output": path, "cues": clipbasket.clip_cues(cues, item)}
-                if item.get("vertical"):  # 直式走 shorts（還不套段內剪點，E-16d2 寫明）
+                if item.get("vertical"):  # 直式走 shorts
                     job["vertical"] = dict(vertical, media=self.media_path, start=item["start"], end=item["end"],
                                            focus_x=clipbasket.focus_of(item, vertical["focus_x"]),  # E-11j2
                                            source_cues=cues)
                     job["timeline"] = None
+                    pre = self._vertical_pre_cut(item, cues)  # E-19h：段內有剪點，先照剪點剪成橫的再轉直式
+                    if pre:
+                        job["vertical"]["pre"] = pre
+                        job["cues"] = pre["cues"]
+                        cut_count += pre["cut_count"]
                 else:
                     cut = self._basket_cut(item, cues)
                     if cut:
@@ -2941,6 +2948,21 @@ class PlayerPanel(QWidget):
         self.basket_exporter.start(jobs, self.burn_style(), self.output_spec())
         self._set_basket(self.basket, f"正在輸出切片籃…0%（共 {len(jobs)} 支）")
         return True
+
+    def _vertical_pre_cut(self, item, cues):
+        """
+        E-19h：直式的段落段內有啟用中的剪點（或頭尾落在剪掉的地方）時，先只照剪點把主片那一段剪好（素材軌與
+        畫面調整照舊不帶，跟沒有剪點的直式一樣），回傳 {"timeline", "cues"（從 0 起、對齊剪後）, "length", "cut_count"}；沒有剪點回傳 None。
+        """
+        keep_all = (cutmarks.kept_segments(self.cut_plan["marks"], self.media_duration())
+                    if self._track_cut_count() else None)
+        if clipbasket.clip_keep(item, keep_all) == clipbasket.clip_keep(item, None):
+            return None
+        main = {"path": self.media_path, "in": 0.0, "out": self.media_duration()}  # 直式照舊不帶畫面調整
+        cut = clipbasket.cut_clip({"main": [main]}, cues, item, keep_all)
+        keep = assemble_mod.usable_keep(clipbasket.clip_keep(item, keep_all))
+        return {"timeline": cut["timeline"], "cues": cut["cues"], "cut_count": cut["cut_count"],
+                "length": round(sum(b - a for a, b in keep), 3)}
 
     def basket_with_tracks(self):
         """E-16d2：切片籃輸出要不要帶上素材軌（疊加、文字、音樂）與畫面比例；記在設定 qt_basket_tracks，預設要。"""
@@ -4744,14 +4766,29 @@ class BasketExporter(QObject):
                 vertical = job.get("vertical")
                 if vertical:  # E-11e2：直式照智慧剪輯「直式短片」的版式、焦點、安全區、響度（同 ShortsWorker）
                     burn = burn_style is not None and bool(cues)
-                    shorts.cut_vertical_clip(
-                        vertical["media"], vertical["start"], vertical["end"], job["output"], mode=vertical["mode"],
-                        focus_x=vertical["focus_x"], style=burn_style if burn else None,
-                        cues=vertical["source_cues"] if burn else None,
-                        loudnorm_target=DEFAULT_TARGET_LUFS if vertical["loudnorm"] else None,
-                        safe_zone_enabled=vertical["safe_zone_enabled"], safe_zone_top=vertical["safe_zone_top"],
-                        safe_zone_bottom=vertical["safe_zone_bottom"], safe_zone_side=vertical["safe_zone_side"],
-                        progress_cb=report)
+                    source, start, end, source_cues = (vertical["media"], vertical["start"], vertical["end"],
+                                                       vertical["source_cues"])
+                    pre = vertical.get("pre")
+                    temp_dir = tempfile.mkdtemp(prefix="srt-vertical-") if pre else None
+                    try:
+                        if pre:  # E-19h：先照段內剪點剪成橫的暫存檔（前半進度），再從它轉直式（後半）
+                            source = os.path.join(temp_dir, "cut.mp4")
+                            assemble_mod.render(pre["timeline"], source,
+                                                lambda r, m, _r=report: _r(0.5 * float(r), m))
+                            start, end, source_cues = 0.0, pre["length"], pre["cues"]
+                            half = report
+                            report = lambda r, m, _h=half: _h(0.5 + 0.5 * float(r), m)  # noqa: E731
+                        shorts.cut_vertical_clip(
+                            source, start, end, job["output"], mode=vertical["mode"],
+                            focus_x=vertical["focus_x"], style=burn_style if burn else None,
+                            cues=source_cues if burn else None,
+                            loudnorm_target=DEFAULT_TARGET_LUFS if vertical["loudnorm"] else None,
+                            safe_zone_enabled=vertical["safe_zone_enabled"], safe_zone_top=vertical["safe_zone_top"],
+                            safe_zone_bottom=vertical["safe_zone_bottom"], safe_zone_side=vertical["safe_zone_side"],
+                            progress_cb=report)
+                    finally:
+                        if temp_dir:
+                            shutil.rmtree(temp_dir, ignore_errors=True)
                 else:
                     assemble_mod.render(job["timeline"], job["output"], report,
                                         burn_cues=cues if burn_style is not None and cues else None,
