@@ -423,7 +423,8 @@ class PlayerPanel(QWidget):
         self.main_keys = {}  # E-13g4b2：主片的關鍵影格（縮放；時間是原檔的第幾秒）
         self.main_zoom_anchor = "center"  # E-13g7：主片往哪裡放大（assemble.ZOOM_ANCHORS）
         self.aspect = canvasaspect.DEFAULT  # E-13h2b2：專案畫面比例（照原片／16:9／9:16／1:1／4:5）
-        self._canvas_edge = theme_mod.tokens("dark")["border"]  # 畫布的虛線邊（黑邊外面也是黑的，要看得出畫布多大）
+        self._canvas_edge = theme_mod.tokens("dark")["border"]
+        self._swatch_edge = theme_mod.tokens("dark")["text.secondary"]  # E-20b：色塊外框  # 畫布的虛線邊（黑邊外面也是黑的，要看得出畫布多大）
         self._video_base = None  # 影片那一項沒縮放時的變換（_layout 算好，縮放照它疊上去）
         self.picture_effect = None
         self.picture_dialog = None
@@ -1567,16 +1568,12 @@ class PlayerPanel(QWidget):
         self.text_place_combo.setCurrentIndex(max(self.text_place_combo.findData(where), 0))
         self.text_size_spin.setValue(int(round(style["size"])))
         self.text_color_btn.setToolTip(f"文字的顏色（現在 {colornames.label(style['color'])}）")
-        swatch = QPixmap(14, 14)
-        swatch.fill(QColor(style["color"]))
-        self.text_color_btn.setIcon(QIcon(swatch))
+        self.text_color_btn.setIcon(self._swatch(style["color"]))
         self.text_font_box.setEditText(style["font"])
         self.text_stroke_spin.setValue(int(style["stroke"]))
         self.text_stroke_color_btn.setToolTip(f"字的外框顏色（現在 {colornames.label(style['stroke_color'])}）"
                                               + ("；開了底板不畫描邊" if style["box"] else ""))
-        stroke_swatch = QPixmap(14, 14)
-        stroke_swatch.fill(QColor(style["stroke_color"]))
-        self.text_stroke_color_btn.setIcon(QIcon(stroke_swatch))
+        self.text_stroke_color_btn.setIcon(self._swatch(style["stroke_color"]))
         self.text_bold_box.setChecked(style["bold"])
         self.text_box_box.setChecked(style["box"])
         for key, combo in self.text_anim_combos.items():
@@ -4173,9 +4170,23 @@ class PlayerPanel(QWidget):
         return self.main_zoom_anchor
 
     def set_canvas_theme(self, name):
-        """E-13h2b2：畫布虛線邊照主題的邊框色。"""
+        """E-13h2b2：畫布虛線邊照主題的邊框色。E-20b：色塊外框也跟著主題。"""
         self._canvas_edge = theme_mod.tokens(name)["border"]
+        self._swatch_edge = theme_mod.tokens(name)["text.secondary"]
         self._layout()
+        self._show_track_props()  # 選著文字時，色塊照新主題重畫
+
+    def _swatch(self, color):
+        """
+        E-20b：顏色按鈕上的色塊，外面描一圈主題的次要文字色；白字在淺色主題、黑框在深色主題也看得出色塊在哪。
+        """
+        pixmap = QPixmap(SWATCH_PX, SWATCH_PX)
+        pixmap.fill(QColor(color))
+        painter = QPainter(pixmap)
+        painter.setPen(QColor(self._swatch_edge))
+        painter.drawRect(0, 0, SWATCH_PX - 1, SWATCH_PX - 1)
+        painter.end()
+        return QIcon(pixmap)
 
     def set_aspect(self, key, force=False):
         """
@@ -4629,6 +4640,7 @@ OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變�
 TIMELINE_EDL_TIP = ("把照剪點剪好的主片（重排過照新順序）匯出成 CMX3600 EDL，在 Premiere（檔案 → 匯入）或 Resolve"
                     "（匯入時間軸）打開接著精修，來源指到主片。29.97／59.94 的片子用丟格時間碼。"
                     "EDL 只記剪接：疊加、音樂、文字、轉場、畫面調整不會帶過去")
+SWATCH_PX = 14  # 顏色按鈕上色塊的邊長
 TEXT_FONT_TIP = "這段文字的字型（可以自己打字型名稱）；這台電腦沒有的字型，預覽與輸出會用替代字型"
 TEXT_STROKE_TIP = "字的外框多粗（1080 高時的像素；0＝不描邊）；開了底板不畫描邊"
 SILENCE_FAILED = "聽不到這支片的聲音：沒有 ffmpeg、沒有聲音軌，或還沒開影片"

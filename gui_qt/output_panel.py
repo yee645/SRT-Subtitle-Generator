@@ -121,7 +121,10 @@ class OutputPanel(QWidget):
         self.finish_btn = QPushButton("完成輸出（依輸出設定）")
         self.finish_btn.clicked.connect(self.finish_output)
         row.addWidget(self.finish_btn)
-        row.addWidget(QLabel(FINISH_NOTE), 1)
+        # E-20a：說明會換行，字級特大時不把整個視窗撐寬
+        self.finish_note = QLabel(FINISH_NOTE)
+        self.finish_note.setWordWrap(True)
+        row.addWidget(self.finish_note, 1)
         inner.addLayout(row)
 
         # ② 輸出設定
@@ -150,9 +153,11 @@ class OutputPanel(QWidget):
         self.loudnorm_spin.setDecimals(1)
         self.loudnorm_spin.setValue(clamp_target(automation.get("loudnorm_target")))
         self.loudnorm_spin.valueChanged.connect(self._settings_changed)
-        for widget in (self.burn_box, self.loudnorm_box, QLabel("目標"), self.loudnorm_spin, QLabel(LUFS_NOTE)):
+        self.lufs_note = QLabel(LUFS_NOTE)
+        self.lufs_note.setWordWrap(True)  # E-20a：同上
+        for widget in (self.burn_box, self.loudnorm_box, QLabel("目標"), self.loudnorm_spin):
             row.addWidget(widget)
-        row.addStretch(1)
+        row.addWidget(self.lufs_note, 1)
         inner.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(QLabel("輸出資料夾："))
