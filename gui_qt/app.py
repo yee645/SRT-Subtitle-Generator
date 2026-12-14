@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 import config
+from gui_qt import dialog_fit
 from subtitle.configmerge import changed_sections, merge_for_save
 from subtitle import editorguide, qtguide
 from subtitle.onedirupdate import SENDS as _ONEDIR_SENDS
@@ -142,6 +143,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, config_data=None, persist=None):
         super().__init__()
+        dialog_fit.install()  # E-20d：所有對話框的高度照會換行的說明撐開
         # 關掉時要不要存回 config.json：沒指定的話，自己讀設定檔的才存（測試給一份設定進來的不存）
         self.persist = (config_data is None) if persist is None else bool(persist)
         self.config_data = config_data if config_data is not None else config.load_config()
