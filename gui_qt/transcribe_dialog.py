@@ -14,13 +14,12 @@
 * 按〔套用〕才寫進這次開啟的設定（`player._config["transcription"]`，關掉 Qt 版時存回 config.json）；
   〔取消〕什麼都不改。套用之後，生成、翻譯、即時查譯、批次下一次用的就是這組。
 """
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QVBoxLayout,
 )
 
-from gui_qt.dialog_fit import fit_height
 from subtitle import transcribecfg as tc
 from subtitle.transcriber import LANGUAGE_LABELS
 
@@ -186,15 +185,6 @@ class TranscriptionDialog(QDialog):
         return path
 
     # ---- 內部 ----------------------------------------------------------
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        fit_height(self)  # E-20c：字級特大時換行的說明不被壓扁
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() in (QEvent.FontChange, QEvent.StyleChange) and self.isVisible():
-            QTimer.singleShot(0, lambda: fit_height(self))
 
     def _toggle_key(self, shown):
         self.key_edit.setEchoMode(QLineEdit.Normal if shown else QLineEdit.Password)

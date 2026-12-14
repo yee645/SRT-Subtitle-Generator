@@ -4,6 +4,7 @@
 a. 匯出視窗：「這次會輸出」下面兩行說明會換行，內容寬度不超過捲動區（沒有橫向捲軸）。
 b. 顏色按鈕的色塊外面描一圈主題的次要文字色；白色在淺色主題也看得到，換主題跟著重畫。
 c. 轉寫設定視窗（`gui_qt/dialog_fit.py`）：高度照會換行的說明撐開，說明不跟上面的欄位疊在一起。
+d. 整個程式的對話框都一樣（`dialog_fit.install`，主視窗建立時裝好）：打開時拉高，最多拉到螢幕可用的高度。
 """
 import copy
 import os
@@ -149,6 +150,41 @@ else:
           and trd2.height() >= trd2.layout().totalHeightForWidth(trd2.width()),
           f"{standard_height} → {trd2.height()} / {trd2.layout().totalHeightForWidth(trd2.width())}")
     trd2.close()
+
+    # ----- d. 所有對話框 -----
+    check("主視窗建立時就裝好（只裝一次）", getattr(app, "_dialog_fitter", None) is dialog_fit.install())
+    big = QWidget()
+    big_lay = QVBoxLayout(big)
+    big_note = QLabel("很長的說明" * 2000)
+    big_note.setWordWrap(True)
+    big_lay.addWidget(big_note)
+    big.resize(300, 100)
+    big.show()
+    wait(50)
+    limit = dialog_fit.screen_height(big)
+    check("最多拉到螢幕可用的高度", limit > 0 and dialog_fit.needed_height(big) > limit
+          and dialog_fit.fit_height(big) == limit, f"{limit} {big.height()}")
+    big.close()
+
+    from gui_qt.ai_dialog import AIDialog  # noqa: E402
+    from gui_qt.audiovis_dialog import AudioVisDialog  # noqa: E402
+    from gui_qt.batch_dialog import BatchDialog  # noqa: E402
+    from gui_qt.game_clip import GameClipDialog  # noqa: E402
+    from gui_qt.quicklookup_dialog import QuickLookupDialog  # noqa: E402
+    from gui_qt.series_dialog import SeriesDialog  # noqa: E402
+
+    builders = {AIDialog: lambda: AIDialog(p._config, win), AudioVisDialog: lambda: AudioVisDialog(p, win),
+                BatchDialog: lambda: BatchDialog(p, win), GameClipDialog: lambda: GameClipDialog(p._config, win),
+                QuickLookupDialog: lambda: QuickLookupDialog(p, win.cue_panel, win),
+                SeriesDialog: lambda: SeriesDialog(p, win)}
+    for cls, make in builders.items():
+        dlg = make()
+        dlg.show()
+        wait(150)
+        need = min(dialog_fit.needed_height(dlg), dialog_fit.screen_height(dlg))
+        check(f"{cls.__name__}：字級特大打開時高度夠（{dlg.height()} ≥ {need}）", need > 0 and dlg.height() >= need,
+              f"{dlg.height()} < {need}")
+        dlg.close()
 
     p.shutdown()
     win.close()
