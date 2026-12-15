@@ -366,6 +366,7 @@ FEATURE_MAP = (
     ("多語字幕包（E-5 在匯出視窗多一顆捷徑，同〔翻譯字幕…〕）", "export_pack_btn", "export"),
     ("品牌套版（片頭／片尾／浮水印）", "output_panel.branding", "export"),
     ("完成輸出做完接著套品牌套版（E-23e1 新增）", "output_panel.brand_after_box", "export"),
+    ("品牌套版：在預覽上看浮水印位置（E-23g 新增）", "output_panel.branding.preview_box", "export"),
     ("輸出進度與結果（E-5 釘在匯出視窗最下面）", "output_panel.status_area", "export"),
 )
 

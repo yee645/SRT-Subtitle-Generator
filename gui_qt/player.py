@@ -95,6 +95,7 @@ from PySide6.QtWidgets import (
 from gui_qt import timeline as timeline_mod
 from gui_qt import picture_preview
 from gui_qt import theme as theme_mod
+from gui_qt.brand_preview import BrandMark
 from gui_qt.overlay_preview import OverlayPreview
 from gui_qt.picture_panel import PictureDialog
 from gui_qt.vertical_frame import VerticalFrameItem
@@ -374,6 +375,8 @@ class PlayerPanel(QWidget):
         self.overlay_handles.rectCommitted.connect(self._on_overlay_rect)
         self._overlay_drag = None  # 拖到一半：(第幾段, rect)，預覽先照它畫（放開才寫回）
         self.scene.addItem(self.overlay_handles)
+        self.brand_mark = BrandMark()  # E-23g：品牌套版的浮水印（品牌套版那一塊勾了才畫）
+        self.scene.addItem(self.brand_mark)
 
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
@@ -4302,6 +4305,28 @@ class PlayerPanel(QWidget):
         self._place_subtitle()
         self.refresh_overlays()
         self._place_vertical_frame()
+        self._place_brand_mark()
+
+    # ---- 預覽上的浮水印（E-23g） ------------------------------------------------
+
+    def set_brand_preview(self, settings):
+        """品牌套版的設定（resolve_branding_settings 的結果）；None＝不畫。回傳有沒有畫出來。"""
+        self.brand_mark.set_settings(settings)
+        return self._place_brand_mark()
+
+    def _frame_pixels(self):
+        """輸出畫面多大（影片像素）：換了畫面比例照畫布，不然照影片（轉 90 度照轉完的）；量不到回傳 None。"""
+        size = self.canvas_size()
+        if size is not None:
+            return size
+        native = self.video_item.nativeSize()
+        if not self.media_path or native.isEmpty():
+            return None
+        disp = picture_preview.display_size(self.main_adjust, native)
+        return (disp.width(), disp.height())
+
+    def _place_brand_mark(self):
+        return self.brand_mark.place(self._frame_rect(), self._frame_pixels())
 
     # ---- 直式框（E-11j1） ------------------------------------------------------
 
