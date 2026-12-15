@@ -11,6 +11,10 @@ v3.2.0（E-13～E-17 發版）：發版與文件講的東西對得上程式。
    笑聲模型網址還沒填時，文件要寫「這一版還不能用」；打包流程沒帶 PyAudioWPatch 時，文件要寫打包版不能勾；
    講了會送出去什麼；沒有點擊數表。
 4. README、使用說明指向 WHATS_NEW_3.2.md，3.2 排在 3.1 前面；一般版速覽提到 v3.2。
+
+v3.3.0 發版時改：「3.2 系列」換成「3.x、3.2.0 以上」，確切的 3.3 系列由 tests/test_v330.py 釘住；CHANGELOG 改看
+v3.2.0 那一段（不再要求它排最前面）；快捷鍵表與 editorguide.KEYS 的逐列比對搬到 test_v330，這裡改成 3.2 那份的每一列
+現在都還在（3.2 的文件是當時的樣子，之後加的鍵寫在新的介紹）。
 """
 import glob
 import os
@@ -41,16 +45,14 @@ def read(*parts):
 
 # ----- 1 -----
 version = updater.APP_VERSION
-check("APP_VERSION 是 3.2 系列", re.fullmatch(r"3\.2\.\d+", version) is not None, version)
+_vm = re.fullmatch(r"3\.(\d+)\.\d+", version)
+check("APP_VERSION 是 3.x、3.2.0 以上", _vm is not None and int(_vm.group(1)) >= 2, version)
 check("正式版那一套照舊", qtguide.is_formal(version))
 check("zip 名稱跟著版本", qt_preview.zip_name(version, "win64") == f"SRT-Subtitle-Generator-Qt-v{version}-win64.zip")
 
 # ----- 2 -----
 changelog = read("CHANGELOG.md")
-first = re.search(r"^## (v[\d.]+)", changelog, re.M)
-check("CHANGELOG 最前面一段就是這一版", first is not None and first.group(1) == f"v{version}",
-      first.group(1) if first else "")
-m = re.search(rf"^## v{re.escape(version)}.*?$(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+m = re.search(r"^## v3\.2\.0.*?$(.*?)(?=^## |\Z)", changelog, re.M | re.S)
 notes = m.group(1).strip() if m else ""
 check("CHANGELOG 有這一版的段落", bool(notes))
 check("notes 連到 WHATS_NEW_3.2.md（完整網址）",
@@ -77,8 +79,8 @@ for name in names:
 table = doc.split("### 快捷鍵")[1].split("\n## ")[0] if "### 快捷鍵" in doc else ""
 rows = re.findall(r"^\| ([^|]+?) \| ([^|]+?) \|$", table, re.M)
 rows = [(k, w) for k, w in rows if k not in ("按鍵", "---")]
-check("快捷鍵表逐列跟剪輯器版面介紹一致（順序、按鍵、動作）", rows == list(editorguide.KEYS),
-      f"{rows} != {editorguide.KEYS}")
+check("快捷鍵表每一列現在都還在剪輯器版面介紹裡（按鍵、動作一樣）",
+      len(rows) >= 14 and all(r in list(editorguide.KEYS) for r in rows), f"{rows}")
 
 editor_src = read("gui_qt", "editor.py")
 rail = re.search(r"^RAIL = \((.*?)^\)", editor_src, re.M | re.S)
