@@ -9,8 +9,10 @@
 * output 輸出規格：`automation`（不含輸出資料夾：那是這台電腦的路徑）、`qt_output_spec`、`qt_burn_cuts`、`shorts`。
 * branding 品牌套版：`branding`（片頭、片尾、浮水印的路徑是匯出那台電腦上的位置：匯入後找不到的會講）。
 * privacy 隱私設定：`qt_privacy`。
+* glossary 翻譯術語表（E-23d）：`translate` 裡**只帶** `glossary`（服務、網址、模型、金鑰都不帶）。匯入是**合併**
+  （同一個原文用設定包的譯法，其他原本的行照留）。
 
-**不含金鑰**：轉寫、AI、翻譯的設定整組不收；而且不管哪一組，名字裡有 key、token、secret、password 的欄位一律拿掉
+**不含金鑰**：轉寫、AI 的設定整組不收，翻譯只收術語表；而且不管哪一組，名字裡有 key、token、secret、password 的欄位一律拿掉
 （寧可漏帶、不可外洩）。匯入時也再擦一次，別人做的設定包夾帶金鑰也不會寫進來。
 
 * `build(config, groups)` → 設定包（dict）。`dumps(pack)` → 文字。
@@ -29,6 +31,7 @@ import json
 import os
 import re
 
+from . import glossary
 from .textedit import normalize_correction_rules
 
 FORMAT = "srt-subtitle-generator-settings-pack"
@@ -40,10 +43,12 @@ GROUPS = (
     ("output", "輸出規格", ("automation", "qt_output_spec", "qt_burn_cuts", "shorts")),
     ("branding", "品牌套版", ("branding",)),
     ("privacy", "隱私設定", ("qt_privacy",)),
+    ("glossary", "翻譯術語表", ("translate",)),  # E-23d：只帶術語表（ONLY_FIELDS），不帶翻譯服務、網址、金鑰
 )
 GROUP_NAMES = {code: name for code, name, _keys in GROUPS}
 GROUP_KEYS = {code: keys for code, _name, keys in GROUPS}
 LOCAL_ONLY_FIELDS = {"automation": ("output_dir",)}  # 這台電腦才有意義的路徑：不帶
+ONLY_FIELDS = {"translate": ("glossary",)}  # 這些設定只帶列出來的欄位（其他欄位不匯出、匯入時也略過）
 BRANDING_PATHS = ("intro_path", "outro_path", "watermark_path")
 _SECRET = re.compile(r"key|token|secret|password|passwd", re.IGNORECASE)
 
@@ -61,6 +66,31 @@ def scrub(value):
     return copy.deepcopy(value)
 
 
+def _only_fields(key, value):
+    """ONLY_FIELDS 列到的設定只留那幾個欄位（沒有就回傳 None：這一項不帶）；其他設定原樣回傳。"""
+    if key not in ONLY_FIELDS:
+        return value
+    if not isinstance(value, dict):
+        return None
+    kept = {f: value[f] for f in ONLY_FIELDS[key] if value.get(f)}
+    return kept or None
+
+
+def _merge_glossary(current, incoming):
+    """術語表合併：同一個原文用設定包的譯法，其他原本的行照留（含註解），設定包的行接在後面。"""
+    incoming = str(incoming or "").strip()
+    sources = {src.casefold() for src, _dst in glossary.parse(incoming)}
+    kept = [line for line in str(current or "").splitlines()
+            if line.strip() and not (glossary.parse(line) and glossary.parse(line)[0][0].casefold() in sources)]
+    return "\n".join(kept + incoming.splitlines())
+
+
+def available(config):
+    """目前的設定裡有東西可以匯出的組（術語表空白的不算）。"""
+    return {code for code, _name, keys in GROUPS
+            if any(key in (config or {}) and _only_fields(key, config[key]) is not None for key in keys)}
+
+
 def build(config, groups=None, now=None):
     """從目前的設定做一個設定包（groups 省略＝全部）。沒有的設定就不放。"""
     groups = [g for g in (groups or GROUP_KEYS) if g in GROUP_KEYS]
@@ -70,7 +100,9 @@ def build(config, groups=None, now=None):
         for key in GROUP_KEYS[group]:
             if key not in (config or {}):
                 continue
-            value = scrub(config[key])
+            value = _only_fields(key, scrub(config[key]))
+            if value is None:
+                continue
             if isinstance(value, dict):
                 for field in LOCAL_ONLY_FIELDS.get(key, ()):
                     value.pop(field, None)
@@ -105,7 +137,8 @@ def parse(text):
         if group not in GROUP_KEYS or not isinstance(part, dict):
             problems.append(f"不認得的一組「{group}」，略過")
             continue
-        keep = {k: v for k, v in part.items() if k in GROUP_KEYS[group]}
+        keep = {k: _only_fields(k, v) for k, v in part.items() if k in GROUP_KEYS[group]}
+        keep = {k: v for k, v in keep.items() if v is not None}
         problems += [f"「{GROUP_NAMES[group]}」裡不認得的「{k}」，略過" for k in part if k not in GROUP_KEYS[group]]
         if keep:
             clean[group] = scrub(keep)
@@ -140,13 +173,18 @@ def apply(config, pack, groups=None, exists=os.path.exists):
     changed, notes = [], []
     for group in groups:
         for key, value in sections[group].items():
-            value = scrub(value)
+            value = _only_fields(key, scrub(value))
+            if value is None:
+                continue
             current = config.get(key)
             if not _same_type(current, value):
                 notes.append(f"「{key}」的格式跟這台的設定不合，略過")
                 continue
             if key == "corrections":
                 new = _merge_corrections(current, value)
+            elif key == "translate":  # E-23d：只動術語表，翻譯服務等其他欄位照留
+                new = dict(current or {})
+                new["glossary"] = _merge_glossary(new.get("glossary"), value.get("glossary"))
             elif isinstance(current, dict) and isinstance(value, dict):
                 new = dict(current)
                 for field in LOCAL_ONLY_FIELDS.get(key, ()):
@@ -173,6 +211,8 @@ def describe(pack):
             extra = ""
             if code == "corrections":
                 extra = f"（{len(normalize_correction_rules(sections[code].get('corrections')))} 條）"
+            elif code == "glossary":
+                extra = f"（{len(glossary.parse((sections[code].get('translate') or {}).get('glossary')))} 組）"
             lines.append(f"・{name}{extra}")
     lines.append("不含任何金鑰。")
     return "\n".join(lines)
