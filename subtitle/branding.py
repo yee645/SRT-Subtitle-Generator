@@ -118,6 +118,22 @@ def _overlay_position_expr(position: str, margin) -> tuple:
     return x_map[position], y_map[position]
 
 
+def watermark_box(frame_w, frame_h, image_w, image_h, settings: dict) -> Optional[tuple]:
+    """
+    E-23g：浮水印在畫面上的位置與大小 (x, y, 寬, 高)，單位是影片像素；跟 `_build_command` 的 overlay 同一套算法
+    （寬＝畫面寬×watermark_scale、高照圖片比例、邊距 watermark_margin）。尺寸不明回傳 None。
+    """
+    if min(frame_w or 0, frame_h or 0, image_w or 0, image_h or 0) <= 0:
+        return None
+    width = max(int(frame_w * settings["watermark_scale"]), 2)
+    height = max(int(round(width * image_h / float(image_w))), 1)
+    m = int(settings["watermark_margin"])
+    position = settings.get("watermark_position", "bottom_right")
+    x = {"top_left": m, "bottom_left": m, "center": (frame_w - width) / 2.0}.get(position, frame_w - width - m)
+    y = {"top_left": m, "top_right": m, "center": (frame_h - height) / 2.0}.get(position, frame_h - height - m)
+    return (x, y, width, height)
+
+
 def _check_assets(settings: dict) -> None:
     for label, key in (("片頭", "intro_path"), ("片尾", "outro_path"),
                        ("浮水印", "watermark_path")):

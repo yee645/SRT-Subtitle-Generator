@@ -18,7 +18,7 @@ import threading
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
 )
 
@@ -38,6 +38,9 @@ NO_SOURCE = "沒有來源影片：請先在②字幕頁開影片，或在「來�
 NO_FFMPEG = "找不到 ffmpeg，品牌套版需要它：請先按主視窗上方的「自動安裝 ffmpeg」。"
 NOTHING_SET = "請至少設定片頭、片尾或浮水印其中一項。"
 OTHER_BUSY = "上面的輸出還在跑，等它做完再套版。"
+PREVIEW_LABEL = "在預覽上看浮水印位置"
+PREVIEW_TIP = ("勾了之後，播放器的預覽上照輸出的位置、大小與不透明度畫出浮水印，改上面的設定預覽跟著變；"
+               "只是看，不會改到影片")
 PATH_ROWS = (("intro_path", "片頭", VIDEO_FILTER, "選擇片頭影片"), ("outro_path", "片尾", VIDEO_FILTER, "選擇片尾影片"),
              ("watermark_path", "浮水印", IMAGE_FILTER, "選擇浮水印圖片"))
 
@@ -141,8 +144,13 @@ class BrandingBox(QGroupBox):
             row.addWidget(widget)
         row.addStretch(1)
         layout.addLayout(row)
-
         row = QHBoxLayout()
+        # E-23g：在預覽上看浮水印（只是看；改位置、大小照舊在上面改，預覽跟著變）。跟輸出鈕同一列：
+        # 四頁籤的輸出頁再多一列，預設 1280×800 的視窗就放不下
+        self.preview_box = QCheckBox(PREVIEW_LABEL)
+        self.preview_box.setToolTip(PREVIEW_TIP)
+        self.preview_box.toggled.connect(lambda _on: self.collect_settings())
+        row.addWidget(self.preview_box)
         self.run_btn = QPushButton("輸出套版影片")
         self.run_btn.clicked.connect(self.start)
         self.progress_bar = QProgressBar()
@@ -182,7 +190,11 @@ class BrandingBox(QGroupBox):
             "watermark_scale": self.scale_spin.value() / 100.0,
             "watermark_margin": float(self.margin_spin.value()),
         }
-        return branding.resolve_branding_settings(self.config)
+        settings = branding.resolve_branding_settings(self.config)
+        show = getattr(self.player, "set_brand_preview", None)
+        if callable(show) and hasattr(self, "preview_box"):  # E-23g：勾了就照最新的設定畫
+            show(settings if self.preview_box.isChecked() else None)
+        return settings
 
     def source_path(self):
         """這次要套版的影片：另外選的優先，沒有就用②開著的。"""
