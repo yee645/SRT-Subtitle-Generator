@@ -46,6 +46,9 @@ PAGE_NOTE = ("把②字幕頁開著的字幕輸出成檔案，跟一般版的「
              "章節與發佈包、封面候選在①審片助手，發佈文字與封面圖的健檢在③。")
 FINISH_NOTE = "不會問存到哪裡：檔名跟著影片，同名就加編號、不覆蓋舊檔。"
 SINGLE_NOTE = "這一列一次只匯出一種格式，會另外問你要存到哪裡；不看上面的勾選，也不必開影片。"
+# E-21a：兩個勾選框的提示（剪輯器會在後面補「燒進畫面」「LUFS」的白話說明）
+OUTPUT_BURN_TIP = "勾了：另外輸出一支字幕畫在畫面上的影片（影片名_subtitled.mp4），原片不動；字幕檔照樣輸出。需要 ffmpeg。"
+LOUDNORM_TIP = "燒錄影片時順便把整支的音量調到目標響度（LUFS），忽大忽小、太小聲的素材比較好聽；只影響燒錄的那一支。"
 LUFS_NOTE = "LUFS（YouTube 標準 -14；音量偏小的素材建議勾選）"
 NO_CUES = "②字幕頁還沒有字幕：請先在②生成字幕或載入字幕檔。"
 NO_MEDIA = "②字幕頁還沒開影片（或檔案找不到了）：〔完成輸出〕的檔名與位置跟著影片走，請先開影片；只要字幕檔可以用下面的單獨匯出。"
@@ -143,8 +146,10 @@ class OutputPanel(QWidget):
         row = QHBoxLayout()
         self.burn_box = QCheckBox("燒錄硬字幕影片")
         self.burn_box.setChecked(bool(automation.get("burn_video")))
+        self.burn_box.setToolTip(OUTPUT_BURN_TIP)
         self.burn_box.toggled.connect(self._settings_changed)
         self.loudnorm_box = QCheckBox("燒錄時響度正規化")
+        self.loudnorm_box.setToolTip(LOUDNORM_TIP)
         self.loudnorm_box.setChecked(bool(automation.get("loudnorm")))
         self.loudnorm_box.toggled.connect(self._settings_changed)
         self.loudnorm_spin = QDoubleSpinBox()
