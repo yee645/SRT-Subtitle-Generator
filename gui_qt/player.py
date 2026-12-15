@@ -102,7 +102,7 @@ from gui_qt.overlay_handles import OverlayHandlesItem
 from gui_qt.music_dialog import MusicDialog
 from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
-from subtitle import insertclip, mediabin, overlaydrag, trackpaste, verticalframe
+from subtitle import insertclip, mediabin, overlaydrag, overlaylayers, trackpaste, verticalframe
 from subtitle import canvasaspect, colornames, effectdrop, reveal, subbox, texttrack, vfx
 from subtitle import keyframes as keyframes_mod
 from subtitle import silencecut
@@ -624,6 +624,10 @@ class PlayerPanel(QWidget):
         self.preview_box.setChecked(True)
         # 素材屬性（第三階段）：選取時間軸上的一段素材後才有東西可改
         self.prop_label = QLabel(PROP_HINT)
+        # E-21c：選了疊加畫面、跟別段同時出現時寫上下層（後加的在上面）；沒重疊時藏起來
+        self.layer_label = QLabel()
+        self.layer_label.setWordWrap(True)  # 會換行：四頁籤那一列不被撐寬
+        self.layer_label.setProperty("secondary", True)
         self.volume_spin = QSpinBox()
         self.volume_spin.setRange(0, 200)
         self.volume_spin.setSingleStep(5)
@@ -743,7 +747,7 @@ class PlayerPanel(QWidget):
                                             "同一個小視窗）")
         self._prop_widgets = {"music": (self.volume_spin, self.music_fade_spins["fade_in"],
                                         self.music_fade_spins["fade_out"], self.loop_box, self.duck_box, self.music_settings_btn),
-                              "overlays": (self.position_combo, self.opacity_spin, self.fade_spins["fade_in"],
+                              "overlays": (self.layer_label, self.position_combo, self.opacity_spin, self.fade_spins["fade_in"],
                                            self.fade_spins["fade_out"], self.overlay_audio_box,
                                            self.overlay_picture_btn),
                               "texts": (self.text_edit, self.text_place_combo, self.text_size_spin,
@@ -1518,6 +1522,13 @@ class PlayerPanel(QWidget):
             self.prop_label.setText("文字：" + texttrack.describe(item))
         else:
             self.prop_label.setText(os.path.basename(item["path"]) if item else PROP_HINT)
+        layers = ""
+        if kind == "overlays":
+            spans = [assemble_mod.item_span("overlays", it, self.media_duration()) for it in self.tracks["overlays"]]
+            layers = overlaylayers.describe(spans, selected[1])
+        self.layer_label.setText(layers)
+        self.layer_label.setToolTip(layers)
+        self.layer_label.setVisible(bool(layers))
         if hasattr(self, "overlay_handles"):
             self._sync_overlay_handles()
         if (kind == "overlays" and self._picture_dialog_open() and self.picture_dialog.target != "main"

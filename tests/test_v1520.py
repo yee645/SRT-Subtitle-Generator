@@ -595,6 +595,9 @@ if old_app_src is not None:
         # 剪輯器 E-19c：translate_texts／translate_cues 多一個可省略的 glossary 參數（只加不改：沒給時
         # 送出的系統提示與呼叫法跟原本一模一樣），test_glossary.py 驗。
         "subtitle/translator.py",
+        # 剪輯器 E-21c：疊加畫面的上下層——時間上跟哪幾段重疊、蓋在幾段上面、被幾段蓋住與屬性欄的說明；
+        # 純計算、零 GUI 依賴、不 import config（全新檔案）。test_overlaylayers.py 驗規則。
+        "subtitle/overlaylayers.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
