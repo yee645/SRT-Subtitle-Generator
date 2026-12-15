@@ -753,6 +753,13 @@ def build_command(timeline: dict, output_path: str, media: dict,
         filters.append(f"[{audio_label}]" + ",".join(fades_a) + "[afade]")
         video, audio_label = "vfade", "afade"
 
+    if not outputspec.has_video(spec):
+        # E-22a：只輸出聲音——畫面那一條接到 nullsink（濾鏡圖的輸出不能空著），只 map 聲音
+        filters.append(f"[{video}]nullsink")
+        return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"] + inputs
+                + ["-filter_complex", ";".join(filters), "-map", f"[{audio_label}]", "-vn",
+                   *outputspec.audio_args(spec), "-t", _fmt(total),
+                   "-progress", "pipe:1", output_path])
     final = outputspec.video_filter(spec)
     if final:
         filters.append(f"[{video}]{final}[vspec]")
@@ -760,7 +767,7 @@ def build_command(timeline: dict, output_path: str, media: dict,
     return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"] + inputs
             + ["-filter_complex", ";".join(filters),
                "-map", f"[{video}]", "-map", f"[{audio_label}]",
-               *outputspec.video_args(spec), "-pix_fmt", "yuv420p",
+               *outputspec.video_args(spec), "-pix_fmt", outputspec.pix_fmt(spec),
                *outputspec.audio_args(spec), "-t", _fmt(total),
                "-progress", "pipe:1", output_path])
 
@@ -1603,6 +1610,12 @@ def render(timeline: dict, output_path: str,
     target = os.path.abspath(output_path)
     if any(os.path.abspath(p) == target for p in paths):
         raise AssembleError("輸出檔跟其中一個素材是同一個檔案，會把素材蓋掉；請換個檔名")
+    missing_enc = [] if outputspec.is_default(spec) else outputspec.missing_encoders(spec, burner.ffmpeg_encoders())
+    if missing_enc:  # E-22a：先講清楚，不要等 ffmpeg 跑到一半才失敗
+        raise AssembleError("這台電腦的 ffmpeg 沒有 " + "、".join(missing_enc)
+                            + " 編碼器；請在匯出設定換一種編碼器，或換一版完整的 ffmpeg")
+    if not outputspec.has_video(spec):
+        burn_cues = None  # 只輸出聲音：沒有畫面可以燒字幕
     media = {p: probe_media(p) for p in paths}
     first = media[timeline["main"][0]["path"]]
     canvas = (first.get("width"), first.get("height"), first.get("fps"))

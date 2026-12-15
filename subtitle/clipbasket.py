@@ -217,10 +217,11 @@ def safe_name(name):
     return _BAD_NAME.sub("_", str(name)).strip(" .")
 
 
-def output_paths(items, folder, base, exists=os.path.exists):
+def output_paths(items, folder, base, exists=os.path.exists, ext=".mp4"):
     """
     每一段的輸出檔：「<資料夾>/<片名>_<名字>.mp4」（沒取名用「片段01」）。同一份清單裡同名的、資料夾裡已經
-    有的，加「_2」「_3」…（不蓋掉任何檔案）。
+    有的，加「_2」「_3」…（不蓋掉任何檔案）。ext（E-22a）：橫式照匯出設定的檔案類型；直式照舊 .mp4
+    （直式短片另外照智慧剪輯的版式輸出，不看匯出設定）。
     """
     taken = set()
     out = []
@@ -228,10 +229,11 @@ def output_paths(items, folder, base, exists=os.path.exists):
         stem = f"{base}_{safe_name(display_name(items, index)) or default_name(index)}"
         if items[index].get("vertical"):
             stem += f"_{VERTICAL_TAG}"
-        path = os.path.join(folder, stem + ".mp4")
+        suffix = ".mp4" if items[index].get("vertical") else ext
+        path = os.path.join(folder, stem + suffix)
         n = 2
         while path in taken or exists(path):
-            path = os.path.join(folder, f"{stem}_{n}.mp4")
+            path = os.path.join(folder, f"{stem}_{n}{suffix}")
             n += 1
         taken.add(path)
         out.append(path)

@@ -298,6 +298,7 @@ FEATURE_MAP = (
     ("時間軸匯出 EDL（E-16e：剪好的主軌給 Premiere／Resolve 精修，29.97 丟格）", "player_panel.timeline_edl_btn", "export"),
     ("切片籃照時間軸輸出（E-16d2：段內剪點照剪、可以帶上疊加、文字、音樂）", "basket_list.tracks_box", "inspector"),
     ("輸出規格（E-11f，新功能：尺寸、幀率、品質、聲音）", "player_panel.spec_label", "export"),
+    ("進階匯出設定（E-22a，新功能：檔案類型、編碼器、位元率、採樣率、聲道）", "player_panel.spec_more_btn", "export"),
     ("審片標記匯出章節與 EDL（E-11e3，新功能：YouTube 章節、Resolve 標記）", "marker_list.chapters_btn", "inspector"),
     ("預覽畫面素材", "player_panel.preview_box", "inspector"),
     ("剪後條（E-10d，新功能：剪掉的地方收起來看剪完多長、接幾刀，點了跳過去；E-10e 拖一塊換片段順序）", "cut_strip", "preview"),
@@ -2705,6 +2706,7 @@ class EditorWindow(MainWindow):
         for field, label in (("resolution", "尺寸"), ("fps", "幀率"), ("quality", "品質"), ("audio", "聲音")):
             spec_row.addWidget(QLabel(label))
             spec_row.addWidget(p.spec_boxes[field])
+        spec_row.addWidget(p.spec_more_btn)  # E-22a：檔案類型、編碼器、採樣率等細節
         spec_row.addStretch(1)
         # E-16b：剛輸出的檔（完整路徑）＋〔打開資料夾〕
         reveal_row = QHBoxLayout()

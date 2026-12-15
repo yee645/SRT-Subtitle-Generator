@@ -79,8 +79,7 @@ class PurposeRow(QWidget):
             return
         self._applying = True
         try:
-            for field, box in self.player.spec_boxes.items():
-                box.setCurrentIndex(box.findData(settings["spec"][field]))
+            self.player.set_output_spec(settings["spec"])  # E-22a：連進階欄位一起換回這個用途的（預設）
             self.player.burn_box.setChecked(settings["burn"])
             self.output.burn_box.setChecked(settings["burn"])
             self.output.format_boxes["srt"].setChecked(settings["srt"])
