@@ -68,6 +68,10 @@ SOURCE_HINTS[SILENCE] = ("聽聲音找沒講話的地方：字幕沒寫到的空
                          "門檻沿用「最短停頓秒數」，第一次要把整支片的聲音聽過一遍")
 MENU_SOURCES = SOURCES + (SILENCE,)
 SILENCE_PENDING = "正在聽這支片的聲音找停頓…"
+# E-23a：剪口播也併入聽聲音找到的停頓（字幕寫不到的句中停頓）；還沒聽完或聽不到時照舊只用字幕
+TALK_LISTENING = "正在聽聲音找句中停頓，聽完會再補上"
+TALK_NO_AUDIO = "聽不到這支片的聲音，停頓只照字幕的時間找"
+TALK_TOO_QUIET = "聲音偵測到的靜音太多（可能是聲音太小），句中停頓先不併進來"
 
 _EPS = 0.001  # 小於 1 毫秒的剪點不算（浮點誤差）
 MIN_CUT = 0.05  # 拖剪點的邊時，一段剪點至少多長（秒）
@@ -207,12 +211,33 @@ def _union(spans):
     return merged
 
 
-def talk_marks(cues, duration, config=None):
+def _speech_pauses(cues, duration, config, silences):
+    """
+    E-23a：聽聲音找到的停頓 → (剪點區間, 原因)。落在字幕時間內的叫「句中停頓」。
+    靜音總長超過片長的 max_cut_ratio（多半是聲音太小）就整批不用，回傳 None。
+    """
+    settings = silencecut.resolve_settings(config)
+    found = silencecut.cut_plan(silences, duration, settings)
+    removed = sum(e - s for s, e in found["spans"])
+    if duration and removed / float(duration) > settings["max_cut_ratio"]:
+        return None
+    speech = [(float(c["start"]), float(c["end"])) for c in _playable(cues)]
+    reasons = []
+    for start, end in found["spans"]:
+        inside = any(s < end - _EPS and e > start + _EPS for s, e in speech)
+        label = "句中停頓（聽聲音）" if inside else "沒有聲音（聽聲音）"
+        reasons.append((start, end, label))
+    return found["spans"], reasons
+
+
+def talk_marks(cues, duration, config=None, silences=None):
     """
     剪口播（E-11c）：句間停頓、重講的較早那次、口頭禪，三種剪點聯集成一份。
     不照審片分數捨棄整段（那是「審片建議」）：口播只剪確定是贅肉的地方。
+    E-23a：silences（silencecut.detect 的結果）有給就把聽到的停頓也併進來；None＝只用字幕。
     """
     parts = [jumpcut_marks(cues, duration, config), retake_marks(cues, duration, config)]
+    pauses = _speech_pauses(cues, duration, config, silences) if silences is not None else ([], [])
     review_settings = review.resolve_settings(config)
     words = words_from_cues(cues)
     fillers = []
@@ -227,11 +252,16 @@ def talk_marks(cues, duration, config=None):
     for start, end in fillers:
         spans.append((start, end))
         reasons.append((start, end, "口頭禪"))
+    if pauses:
+        spans.extend(pauses[0])
+        reasons.extend(pauses[1])
     result = _result(TALK, _marks(TALK, _union(spans), reasons))
     if not result["marks"]:
         result["note"] = "沒有停頓、重講或口頭禪可以剪"
     elif "一般版會當成誤判" in parts[0]["note"]:
         result["note"] = parts[0]["note"]
+    if pauses is None:
+        result["note"] = "；".join(filter(None, (result["note"], TALK_TOO_QUIET)))
     return result
 
 
@@ -270,6 +300,8 @@ def plan(source, cues, duration, config=None, silences=None):
         raise ValueError(f"不認得的剪點來源：{source!r}")
     if not _playable(cues):
         return _result(source, [], "還沒有字幕——剪點是從字幕的時間算出來的")
+    if source == TALK:  # E-23a：剪口播也用聽聲音找到的停頓
+        return talk_marks(cues, float(duration or 0.0), config, silences=silences)
     return _BUILDERS[source](cues, float(duration or 0.0), config)
 
 
