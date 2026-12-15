@@ -16,14 +16,15 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLab
 
 from subtitle import settingspack
 
-EXPORT_NOTE = "勾要帶給同事的設定，存成一個檔（不含任何金鑰；輸出資料夾是這台電腦的路徑，不帶）。"
+EXPORT_NOTE = ("勾要帶給同事的設定，存成一個檔（不含任何金鑰；輸出資料夾是這台電腦的路徑，不帶；"
+               "翻譯只帶術語表，不帶翻譯服務與網址）。")
 IMPORT_DONE = "已匯入：{what}。重開剪輯器後所有面板都會照新的設定；關掉時存回設定檔。"
 DEFAULT_NAME = "SRT設定包" + settingspack.EXTENSION
 FILTER = f"設定包 (*{settingspack.EXTENSION});;所有檔案 (*)"
 KEY_NAMES = {"corrections": "詞庫", "subtitle_style": "字幕樣式", "segmentation": "斷句", "punctstyle": "標點",
              "presets": "樣式預設組", "active_preset": "目前的預設組", "automation": "輸出勾選",
              "qt_output_spec": "輸出規格", "qt_burn_cuts": "剪好的影片燒字幕", "shorts": "直式短片",
-             "branding": "品牌套版", "qt_privacy": "隱私設定"}
+             "branding": "品牌套版", "qt_privacy": "隱私設定", "translate": "翻譯術語表"}
 
 
 class SettingsPackDialog(QDialog):
@@ -75,7 +76,7 @@ class SettingsPackDialog(QDialog):
     def _available(self):
         if self.mode == "import":
             return set((self.pack or {}).get("sections") or {})
-        return {code for code, _n, keys in settingspack.GROUPS if any(k in self.config for k in keys)}
+        return settingspack.available(self.config)  # E-23d：術語表空白時那一組不能勾
 
     def groups(self):
         return [code for code, box in self.boxes.items() if box.isChecked() and box.isEnabled()]
