@@ -77,7 +77,9 @@ else:
     wait(30)
     p.timeline.select_cue(1, seek=False)
     wait(30)
-    check("選第 2 句：清單下面只講位置", cp.note.text() == "第 2 句。文字與時間在右邊的屬性裡改。", cp.note.text())
+    # E-21b：多講可以雙擊直接改字（剪輯器原本漏了這句）
+    check("選第 2 句：清單下面講位置、也講可以雙擊改字",
+          cp.note.text() == "第 2 句。文字與時間在右邊屬性裡改，也可以雙擊直接改字。", cp.note.text())
     win.show_section("subtitles")
     wait(30)
     line = cp.note.fontMetrics().lineSpacing()
