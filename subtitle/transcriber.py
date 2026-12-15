@@ -35,6 +35,12 @@ LANGUAGE_LABELS = {
     "ja": "日文",
     "ko": "韓文",
 }
+# E-23b：選單上每種語言的說明（自動偵測遇到中文也轉繁體；要簡體選「中文（不轉繁體）」）
+LANGUAGE_NOTES = {
+    "auto": "自動判斷影片講的語言；聽出來是中文（有漢字、沒有日文假名或韓文）時一律轉成台灣繁體",
+    "zh-TW": "當成中文辨識，結果轉成台灣繁體",
+    "zh": "當成中文辨識，保留辨識出來的字（常是簡體），不轉繁體",
+}
 
 # 各 Whisper 模型在 CPU 上對「實時音訊長度」的處理時間倍數估算值，
 # 用於時間軸式假進度條（無法直接取得 whisper 內部進度）。
@@ -148,6 +154,8 @@ def transcribe(audio_path, config, status_cb=None, initial_prompt=""):
         cached = load_cached_words(cache_key) if cache_key else None
         if cached:
             _notify(status_cb, "使用先前的轉錄結果（快取），略過語音辨識。", 0.9)
+            if _is_auto(transcription_cfg.get("language")) and looks_chinese(cached):
+                cached = _to_traditional(cached)  # E-23b：之前存的自動偵測結果可能還是簡體
             return cached
 
     if transcription_cfg.get("use_api"):
@@ -160,8 +168,8 @@ def transcribe(audio_path, config, status_cb=None, initial_prompt=""):
     # 去除 Whisper 幻覺造成的重複輸出（Issue #4）。
     words = _dedupe_words(words)
 
-    if want_traditional:
-        words = _to_traditional(words)
+    if want_traditional or (_is_auto(transcription_cfg.get("language")) and looks_chinese(words)):
+        words = _to_traditional(words)  # E-23b：自動偵測聽出是中文，也轉繁體
 
     if cache_enabled and cache_key:
         save_cached_words(cache_key, words)
@@ -232,6 +240,25 @@ def _dedupe_words(words):
             output.append(result[i])
             i += 1
     return output
+
+
+def _is_auto(language):
+    return not language or language == "auto"
+
+
+def _count(text, ranges):
+    return sum(1 for ch in text if any(low <= ord(ch) <= high for low, high in ranges))
+
+
+_HAN = ((0x4E00, 0x9FFF), (0x3400, 0x4DBF))
+_KANA = ((0x3040, 0x30FF), (0x31F0, 0x31FF))
+_HANGUL = ((0xAC00, 0xD7AF), (0x1100, 0x11FF))
+
+
+def looks_chinese(words):
+    """E-23b：逐字結果是不是中文——有漢字、沒有日文假名、沒有韓文（日文、韓文混漢字的不轉）。"""
+    text = "".join(str(w.get("word", "")) for w in words or ())
+    return _count(text, _HAN) > 0 and not _count(text, _KANA) and not _count(text, _HANGUL)
 
 
 def _to_traditional(words):
