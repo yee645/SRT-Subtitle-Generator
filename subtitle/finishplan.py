@@ -43,7 +43,7 @@ def edit_reasons(state: dict) -> list:
     return out
 
 
-def plan(media_path: str, automation: dict, reasons, exists=os.path.exists) -> dict:
+def plan(media_path: str, automation: dict, reasons, exists=os.path.exists, ext: str = ".mp4") -> dict:
     """
     這次輸出什麼：{"mode": TIMELINE／ORIGINAL, "burn": bool, "video": 影片路徑或 None,
     "subtitles": [(副檔名, 路徑), ...], "dir": 輸出資料夾}。
@@ -70,7 +70,7 @@ def plan(media_path: str, automation: dict, reasons, exists=os.path.exists) -> d
         return {"mode": ORIGINAL, "burn": burn, "dir": folder,
                 "video": unique(os.path.join(folder, f"{base}_subtitled.mp4")) if burn else None,
                 "subtitles": [(ext, unique(os.path.join(folder, base + ext))) for ext in formats]}
-    video = unique(os.path.join(folder, f"{base}_{'subtitled' if burn else '剪好'}.mp4"))
+    video = unique(os.path.join(folder, f"{base}_{'subtitled' if burn else '剪好'}{ext}"))  # E-22a：照匯出設定的檔案類型
     stem = os.path.splitext(video)[0]
     return {"mode": TIMELINE, "burn": burn, "dir": folder, "video": video,
             "subtitles": [(ext, unique(stem + ext)) for ext in formats if ext != ".srt"]}

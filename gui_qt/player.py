@@ -564,6 +564,8 @@ class PlayerPanel(QWidget):
         self.burn_box.toggled.connect(self._on_burn_toggled)
         # E-11f：輸出規格（解析度、幀率、品質、聲音）：〔照剪點輸出〕〔輸出多軌〕切片籃橫式都看它；存設定 qt_output_spec
         spec = outputspec.normalize(self._config.get("qt_output_spec"))
+        # E-22a：進階欄位（檔案類型、編碼器、位元率、採樣率…）不在四個選單上，記在這裡；只放跟預設不同的
+        self._advanced_spec = {k: v for k, v in spec.items() if k not in outputspec.FIELDS}
         self.spec_boxes = {}
         for field, choices in outputspec.FIELDS.items():
             box = QComboBox()
@@ -575,6 +577,11 @@ class PlayerPanel(QWidget):
             self.spec_boxes[field] = box
         self.spec_label = QLabel(outputspec.summary(spec))
         self.spec_label.setProperty("secondary", True)
+        self.spec_label.setWordWrap(True)  # 進階設定寫得比較長，字級特大時不撐寬視窗
+        self.spec_more_btn = QPushButton("進階設定…")  # E-22a：參考 Premiere 的匯出設定
+        self.spec_more_btn.setToolTip(SPEC_MORE_TIP)
+        self.spec_more_btn.clicked.connect(lambda _c=False: self.open_export_settings())
+        self._update_spec_boxes(spec)
         self.exporter = CutExporter(self)
         self.basket_exporter = BasketExporter(self)  # E-11e1
         self.basket_exporter.progress.connect(self._on_basket_progress)
@@ -1306,7 +1313,10 @@ class PlayerPanel(QWidget):
             self._show_export_error(str(exc))
             return False
         if output_path is None:
-            output_path = self._ask_export_path(cutmarks.suggest_output_path(media))
+            suggested = cutmarks.suggest_output_path(media)
+            if "timeline" in plan:  # E-22a：走多軌輸出時照匯出設定的檔案類型
+                suggested = outputspec.with_extension(suggested, self.output_spec())
+            output_path = self._ask_export_path(suggested)
             if not output_path:
                 return False
         self.autosave_now()  # 輸出要跑一陣子：先存一份，中途當掉也不會丟
@@ -1367,8 +1377,12 @@ class PlayerPanel(QWidget):
         return False
 
     def _ask_export_path(self, suggested):
-        path, _ = QFileDialog.getSaveFileName(self, "照剪點輸出", suggested, "MP4 影片 (*.mp4);;所有檔案 (*)")
-        return path
+        spec = self.output_spec()
+        if outputspec.is_default(spec):
+            path, _ = QFileDialog.getSaveFileName(self, "照剪點輸出", suggested, "MP4 影片 (*.mp4);;所有檔案 (*)")
+            return path
+        path, _ = QFileDialog.getSaveFileName(self, "照剪點輸出", suggested, outputspec.file_filter(spec))
+        return outputspec.with_extension(path, spec) if path else path  # E-22a：副檔名跟檔案類型一致
 
     def _show_export_error(self, message):
         QMessageBox.warning(self, "照剪點輸出", message)
@@ -2543,7 +2557,7 @@ class PlayerPanel(QWidget):
             return False
         if output_path is None:
             root, _ext = os.path.splitext(self.media_path)
-            output_path = self._ask_assemble_path(root + "_多軌.mp4")
+            output_path = self._ask_assemble_path(root + "_多軌" + outputspec.extension(self.output_spec()))
             if not output_path:
                 return False
         self.autosave_now()  # 同照剪點輸出
@@ -2564,8 +2578,9 @@ class PlayerPanel(QWidget):
         return path
 
     def _ask_assemble_path(self, suggested):
-        path, _ = QFileDialog.getSaveFileName(self, "輸出多軌", suggested, "MP4 影片 (*.mp4);;所有檔案 (*)")
-        return path
+        spec = self.output_spec()
+        path, _ = QFileDialog.getSaveFileName(self, "輸出多軌", suggested, outputspec.file_filter(spec))
+        return outputspec.with_extension(path, spec) if path else path  # E-22a：副檔名跟檔案類型一致
 
     def _show_track_error(self, message):
         QMessageBox.warning(self, "素材軌", message)
@@ -2925,7 +2940,7 @@ class PlayerPanel(QWidget):
             if not folder:
                 return False
         base = os.path.splitext(os.path.basename(self.media_path))[0]
-        paths = clipbasket.output_paths(self.basket, folder, base)
+        paths = clipbasket.output_paths(self.basket, folder, base, ext=outputspec.extension(self.output_spec()))
         cues = [dict(c) for c in self.cues if str(c.get("text", "")).strip()]
         vertical = shorts.resolve_shorts_settings(self._config)  # 直式照智慧剪輯「直式短片」的設定（E-11e2）
         try:
@@ -4032,12 +4047,45 @@ class PlayerPanel(QWidget):
 
     def output_spec(self):
         """E-11f：現在選的輸出規格（outputspec 的格式）。"""
-        return outputspec.normalize({field: box.currentData() for field, box in self.spec_boxes.items()})
+        basic = {field: box.currentData() for field, box in self.spec_boxes.items()}
+        return outputspec.normalize(dict(self._advanced_spec, **basic))
+
+    def set_output_spec(self, spec):
+        """E-22a：整份換掉（進階設定視窗〔套用〕、匯出用途）：四個選單＋進階欄位，寫回設定一次。"""
+        spec = outputspec.normalize(spec)
+        self._advanced_spec = {k: v for k, v in spec.items() if k not in outputspec.FIELDS}
+        for field, box in self.spec_boxes.items():
+            box.blockSignals(True)
+            box.setCurrentIndex(box.findData(spec[field]))
+            box.blockSignals(False)
+        self._on_spec_changed()
+        for box in self.spec_boxes.values():  # 匯出用途那一列聽選單的訊號對照用途：補送一次
+            box.currentIndexChanged.emit(box.currentIndex())
+
+    def open_export_settings(self):
+        """E-22a：〔進階設定…〕：打開匯出設定視窗，按〔套用〕才換。回傳有沒有套用。"""
+        from gui_qt.export_settings import ExportSettingsDialog
+        dialog = ExportSettingsDialog(self.output_spec(), self.media_duration(), self.window())
+        self.export_settings_dialog = dialog  # 給測試拿
+        if not dialog.exec():  # 〔取消〕或關掉：什麼都不變
+            return False
+        self.set_output_spec(dialog.spec())
+        return True
+
+    def _update_spec_boxes(self, spec):
+        """只輸出聲音時尺寸、幀率、品質用不到；位元率模式或 ProRes 時品質用不到；無損聲音時位元率用不到。"""
+        filled = outputspec.full(spec)
+        video = outputspec.has_video(spec)
+        self.spec_boxes["resolution"].setEnabled(video)
+        self.spec_boxes["fps"].setEnabled(video)
+        self.spec_boxes["quality"].setEnabled(video and filled["rate"] == "crf" and filled["vcodec"] != "prores")
+        self.spec_boxes["audio"].setEnabled(not outputspec.is_lossless_audio(spec))
 
     def _on_spec_changed(self):
         spec = self.output_spec()
         self._config["qt_output_spec"] = spec  # 關掉 Qt 版時存回 config.json（同 qt_burn_cuts）
         self.spec_label.setText(outputspec.summary(spec))
+        self._update_spec_boxes(spec)
 
     def _on_burn_toggled(self, on):
         self._config["qt_burn_cuts"] = bool(on)  # 關掉 Qt 版時存回 config.json（同 qt_proxy）
@@ -4737,6 +4785,8 @@ GAP_TIP = ("停頓門檻：句子之間空多久才剪（跟一般版的「最�
            "調低剪得比較緊，調高只剪明顯的冷場；改了剪點馬上重算")
 BURN_TIP = ("<p>勾了：〔照剪點輸出〕〔輸出多軌〕把字幕照剪後的時間燒進畫面（樣式照字幕樣式面板），"
             "做出來就能直接上傳；旁邊照樣放一份 .srt。不勾：只附 .srt、畫面上沒有字。</p>")
+SPEC_MORE_TIP = ("檔案類型（MP4、MOV、MKV、WebM 或只輸出聲音）、視訊編碼器、位元率、編碼速度、"
+                 "設定檔與層級、關鍵影格、音訊編碼器、採樣率、聲道、位元深度")
 SPEC_TIPS = {  # E-11f：輸出規格四個選單的提示
     "resolution": "輸出的尺寸：1080p／720p 是短邊（直的片子是寬），照比例縮；原片比較小就不放大",
     "fps": "輸出的幀率：原本＝照原片；30／60 會補或丟格",

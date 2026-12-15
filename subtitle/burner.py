@@ -37,6 +37,38 @@ def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
+_ENCODERS_CACHE: dict = {}
+
+
+def ffmpeg_encoders() -> Optional[frozenset]:
+    """
+    E-22a：這台電腦的 ffmpeg 有哪些編碼器（`ffmpeg -encoders` 的名稱）；沒有 ffmpeg 或讀不到回傳 None
+    （呼叫端當作不檢查）。同一個 ffmpeg 只問一次。
+    """
+    path = shutil.which("ffmpeg")
+    if not path:
+        return None
+    if path in _ENCODERS_CACHE:
+        return _ENCODERS_CACHE[path]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows 不跳出黑色視窗
+    try:
+        completed = subprocess.run([path, "-hide_banner", "-encoders"], capture_output=True, timeout=30,
+                                   **({"creationflags": flags} if flags else {}))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    names = set()
+    for line in (completed.stdout or b"").decode("utf-8", errors="ignore").splitlines():
+        parts = line.split()
+        # 每一列：「 V....D libx264  說明」；表頭的「------」那一列之後才是編碼器
+        if len(parts) >= 2 and len(parts[0]) == 6 and parts[0][0] in "VAS" and parts[1] != "=":
+            names.add(parts[1])
+    result = frozenset(names) or None
+    _ENCODERS_CACHE[path] = result
+    return result
+
+
 def ffprobe_available() -> bool:
     """檢查系統是否有可用的 ffprobe。"""
     return shutil.which("ffprobe") is not None

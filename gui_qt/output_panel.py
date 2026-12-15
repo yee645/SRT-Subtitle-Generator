@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import exporter, finishplan, importer, pipeline, reveal
+from subtitle import exporter, finishplan, importer, outputspec, pipeline, reveal
 from subtitle.audio import MAX_TARGET_LUFS, MIN_TARGET_LUFS, clamp_target
 from subtitle.burner import ffmpeg_available
 from subtitle.errors import describe_exception
@@ -320,7 +320,9 @@ class OutputPanel(QWidget):
         reasons = finishplan.edit_reasons(state())
         if not reasons:
             return None
-        return finishplan.plan(media, self.config.get("automation") or {}, reasons), reasons
+        spec_of = getattr(self.player, "output_spec", None)  # E-22a：照時間軸輸出時副檔名照匯出設定
+        ext = outputspec.extension(spec_of()) if callable(spec_of) else ".mp4"
+        return finishplan.plan(media, self.config.get("automation") or {}, reasons, ext=ext), reasons
 
     # ----- 完成輸出 -----
     def finish_output(self):
