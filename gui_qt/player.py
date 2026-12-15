@@ -624,9 +624,10 @@ class PlayerPanel(QWidget):
         self.preview_box.setChecked(True)
         # 素材屬性（第三階段）：選取時間軸上的一段素材後才有東西可改
         self.prop_label = QLabel(PROP_HINT)
-        # E-21c：選了疊加畫面、跟別段同時出現時寫上下層（後加的在上面）；沒重疊時藏起來
+        # E-21c：選了疊加畫面、跟別段同時出現時寫上下層（後加的在上面）。剪輯器放進屬性面板；四頁籤那一列很擠、
+        # 換行會把影片擠小，不放進版面（沒有父元件就不顯示），改寫在檔名的提示裡
         self.layer_label = QLabel()
-        self.layer_label.setWordWrap(True)  # 會換行：四頁籤那一列不被撐寬
+        self.layer_label.setWordWrap(True)
         self.layer_label.setProperty("secondary", True)
         self.volume_spin = QSpinBox()
         self.volume_spin.setRange(0, 200)
@@ -747,7 +748,7 @@ class PlayerPanel(QWidget):
                                             "同一個小視窗）")
         self._prop_widgets = {"music": (self.volume_spin, self.music_fade_spins["fade_in"],
                                         self.music_fade_spins["fade_out"], self.loop_box, self.duck_box, self.music_settings_btn),
-                              "overlays": (self.layer_label, self.position_combo, self.opacity_spin, self.fade_spins["fade_in"],
+                              "overlays": (self.position_combo, self.opacity_spin, self.fade_spins["fade_in"],
                                            self.fade_spins["fade_out"], self.overlay_audio_box,
                                            self.overlay_picture_btn),
                               "texts": (self.text_edit, self.text_place_combo, self.text_size_spin,
@@ -1528,7 +1529,8 @@ class PlayerPanel(QWidget):
             layers = overlaylayers.describe(spans, selected[1])
         self.layer_label.setText(layers)
         self.layer_label.setToolTip(layers)
-        self.layer_label.setVisible(bool(layers))
+        self.layer_label.setVisible(bool(layers) and self.layer_label.parentWidget() is not None)
+        self.prop_label.setToolTip(layers)
         if hasattr(self, "overlay_handles"):
             self._sync_overlay_handles()
         if (kind == "overlays" and self._picture_dialog_open() and self.picture_dialog.target != "main"

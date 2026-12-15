@@ -4,7 +4,7 @@
 1. 沒跟別段同時出現：不寫（那一行藏起來）。
 2. 兩段重疊：先加的寫「被 1 段蓋住」、後加的寫「蓋在 1 段上面」。
 3. 拖開不再重疊：說明跟著拿掉；音樂、文字不寫。
-4. 剪輯器放在屬性面板（FEATURE_MAP），四頁籤那一列不被撐寬。
+4. 剪輯器放在屬性面板（FEATURE_MAP）；四頁籤那一列很擠、換行會把影片擠小，不放進版面，改寫在檔名的提示裡。
 """
 import copy
 import os
@@ -126,13 +126,34 @@ else:
     shell.show()
     wait(100)
     sp = shell.player_panel
-    sp.layer_label.setText("跟 9 段同時出現：蓋在 4 段上面、被 5 段蓋住（後加的在上面）" * 3)
-    sp.layer_label.setVisible(True)
-    wait(50)
-    check("四頁籤：很長的說明也不把視窗撐寬", shell.minimumSizeHint().width() <= qt_app.DEFAULT_SIZE[0],
-          str(shell.minimumSizeHint().width()))
     sp._ask_discard = lambda *a: "discard"
     sp._ask_project_discard = lambda *a: "discard"
+    shell.tabs.setCurrentIndex(1)
+    sp.open_video(main)
+    for _ in range(200):
+        if sp.media_duration() > 7:
+            break
+        wait(50)
+    sp.add_track("overlays", logos[0], at=1.0)
+    wait(200)
+    sp.add_track("overlays", logos[1], at=2.0)
+    wait(200)
+    video_before = sp._video_rect()
+    sp.timeline.select_track_item("overlays", 0)
+    wait(150)
+    check("四頁籤：上下層寫在檔名的提示裡", "被 1 段蓋住" in sp.prop_label.toolTip(), sp.prop_label.toolTip())
+    check("四頁籤：那一行不放進版面、不顯示（也不會變成獨立的小視窗）",
+          sp.layer_label.parentWidget() is None and not sp.layer_label.isVisible())
+    check("四頁籤：影片畫面大小不變", sp._video_rect() == video_before, f"{video_before} → {sp._video_rect()}")
+    sp.timeline.select_track_item("overlays", 1)
+    wait(100)
+    sp.tracks["overlays"][1]["at"] = 6.0
+    sp.refresh_tracks()
+    wait(100)
+    sp.timeline.select_track_item("overlays", 1)
+    wait(100)
+    check("四頁籤：不再重疊時提示清掉", sp.prop_label.toolTip() == "", sp.prop_label.toolTip())
+    sp.shutdown()
     shell.close()
     print(f"\n{'全部通過' if not failures else f'{len(failures)} 項失敗'}")
     sys.exit(1 if failures else 0)
