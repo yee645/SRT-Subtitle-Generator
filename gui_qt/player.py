@@ -1078,7 +1078,7 @@ class PlayerPanel(QWidget):
             self._refresh_info()
             return
         duration = self.media_duration()
-        silences = self._silences() if source == cutmarks.SILENCE else None
+        silences = self._silences() if source in (cutmarks.SILENCE, cutmarks.TALK) else None
         plan = cutmarks.plan(source, self.cues, duration, self._config, silences=silences) if source else None
         plan = cutmarks.with_manual(plan, self.manual_cuts)  # 手動剪點一直生效（不用選來源）
         plan["marks"] = cutmarks.apply_overrides(plan["marks"], self.cut_overrides)
@@ -1090,6 +1090,11 @@ class PlayerPanel(QWidget):
         text = cutmarks.combined_summary(self.cut_plan)
         if source == cutmarks.SILENCE and getattr(self, "_silence_state", "") == silence_worker.FAILED:
             text = text.replace(cutmarks.SILENCE_PENDING, SILENCE_FAILED)
+        if source == cutmarks.TALK and self.cues:  # E-23a：聲音還沒聽完／聽不到時，說明只用了字幕
+            state = getattr(self, "_silence_state", "")
+            extra = {"pending": cutmarks.TALK_LISTENING, silence_worker.FAILED: cutmarks.TALK_NO_AUDIO}.get(state)
+            if extra:
+                text = f"{text}　{extra}" if text else extra
         if self.cut_plan["marks"] and not duration:
             text += "　還沒開影片：片尾的空白先不算"
         if not self.exporter.busy:  # 輸出中這一行寫進度，別蓋掉
@@ -1106,7 +1111,7 @@ class PlayerPanel(QWidget):
 
     def _on_silence_done(self, _key):
         """聽完一支：正在看「靜音」剪點就重算（換片、換門檻後晚到的，重算時會對不上快取的鍵而再聽一次新的）。"""
-        if self.cut_combo.currentData() == cutmarks.SILENCE:
+        if self.cut_combo.currentData() in (cutmarks.SILENCE, cutmarks.TALK):  # E-23a：剪口播也用
             self.refresh_cut_marks()
 
     def _refresh_seams(self):
