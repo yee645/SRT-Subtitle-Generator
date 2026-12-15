@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import exporter, finishplan, importer, outputspec, pipeline, reveal
+from subtitle import branding, exporter, finishplan, importer, outputspec, pipeline, reveal
 from subtitle.audio import MAX_TARGET_LUFS, MIN_TARGET_LUFS, clamp_target
 from subtitle.burner import ffmpeg_available
 from subtitle.errors import describe_exception
@@ -164,6 +164,14 @@ class OutputPanel(QWidget):
             row.addWidget(widget)
         row.addWidget(self.lufs_note, 1)
         inner.addLayout(row)
+        row = QHBoxLayout()  # E-23e1：完成輸出做完接著套品牌套版
+        self.brand_after_box = QCheckBox(finishplan.BRAND_AFTER_LABEL)
+        self.brand_after_box.setToolTip(finishplan.BRAND_AFTER_TIP)
+        self.brand_after_box.setChecked(bool(automation.get("finish_branding")))
+        self.brand_after_box.toggled.connect(self._settings_changed)
+        row.addWidget(self.brand_after_box)
+        row.addStretch(1)
+        inner.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(QLabel("輸出資料夾："))
         self.dir_edit = QLineEdit(str(automation.get("output_dir") or ""))
@@ -261,6 +269,7 @@ class OutputPanel(QWidget):
         automation["loudnorm"] = self.loudnorm_box.isChecked()
         automation["loudnorm_target"] = clamp_target(self.loudnorm_spin.value())
         automation["output_dir"] = self.dir_edit.text().strip()
+        automation["finish_branding"] = self.brand_after_box.isChecked()
         return automation
 
     def _settings_changed(self, *_args):
@@ -282,20 +291,40 @@ class OutputPanel(QWidget):
         self.target_label.setText(here(self, "輸出對象（②字幕頁開著的）：") + "　".join(parts))
         timeline = self.timeline_plan()
         if timeline:
-            self.plan_label.setText("這次會輸出：" + finishplan.describe(*timeline))
+            text = finishplan.describe(*timeline)
         else:
-            self.plan_label.setText("這次會輸出：" + pipeline.describe_output_plan(self.config, media or None))
+            text = pipeline.describe_output_plan(self.config, media or None)
+        step = self._branding_step(bool(timeline) or self.burn_box.isChecked())
+        if step:  # E-23e1：接在後面的那一句跟前面用分號隔開
+            text = f"{text.rstrip('。')}；{step}。"
+        self.plan_label.setText("這次會輸出：" + text)
         busy = self.busy()
         burn = self.burn_box.isChecked()
         self.loudnorm_box.setEnabled(burn and not busy)
         self.loudnorm_spin.setEnabled(burn and self.loudnorm_box.isChecked() and not busy)
-        for widget in (*self.format_boxes.values(), self.burn_box, self.dir_edit, self.dir_btn):
+        for widget in (*self.format_boxes.values(), self.burn_box, self.brand_after_box, self.dir_edit, self.dir_btn):
             widget.setEnabled(not busy)
         self.finish_btn.setEnabled(not busy)
         self.reveal_btn.setEnabled(not busy and bool(self.reveal_target()))
         self.reveal_btn.setVisible(bool(self.reveal_target()))  # E-17c：輸出過才出現
         for btn in self.export_btns.values():
             btn.setEnabled(not busy and count > 0)
+
+    def _branding_configured(self):
+        settings = branding.resolve_branding_settings(self.config)
+        return branding.has_intro_or_outro(settings) or branding.has_watermark(settings)
+
+    def _branding_step(self, has_video):
+        return finishplan.branding_step(self.brand_after_box.isChecked(), self._branding_configured(), has_video)
+
+    def _chain_branding(self, video):
+        """E-23e1：完成輸出做完，勾了就接著套版（來源已換成剛輸出的那一支）。回傳接在狀態列後面的一句。"""
+        step = self._branding_step(bool(video))
+        if not step or not video or not self._branding_configured():
+            return step and f"{step}。"
+        if self.branding.start():
+            return "接著套品牌套版（進度看下面「品牌套版」）。"
+        return f"品牌套版沒開始：{self.branding.status_label.text()}"
 
     def showEvent(self, event):  # noqa: N802 —— 切到這一頁時更新（換影片沒有訊號）
         super().showEvent(event)
@@ -424,7 +453,7 @@ class OutputPanel(QWidget):
         if result.get("dropped"):
             text += f"有 {result['dropped']} 句整句被剪掉。"
         self.branding.set_source(result["output"])
-        self.status_label.setText(text)
+        self.status_label.setText(text + self._chain_branding(result["output"]))
 
     def reveal_target(self):
         """〔打開資料夾〕要選中哪一個：剛輸出的影片，沒有影片就第一個檔；還沒輸出過是空字串。"""
@@ -472,7 +501,7 @@ class OutputPanel(QWidget):
         if burned:
             self.branding.set_source(burned)  # 建議順序：燒錄→套版
             text += "下面品牌套版的來源已換成剛燒好的這一支。"
-        self.status_label.setText(text)
+        self.status_label.setText(text + self._chain_branding(burned))
 
     # ----- 只匯出一種格式 -----
     def default_export_name(self, name):

@@ -9,6 +9,7 @@
 * `edit_reasons(state)`：時間軸上有哪些剪輯（給人看的短句）。
 * `plan(media_path, automation, reasons, exists)`：這次輸出哪些檔、叫什麼名字（同名加編號、不覆蓋）。
 * `describe(plan, reasons)`：按鈕旁那一句「這次會做什麼」。
+* `branding_step(wanted, configured, has_video)`（E-23e1）：勾了「做完接著套品牌套版」時，那一句後面接的說明。
 
 零 GUI 依賴、不 import config。輸出本身照舊交給剪輯器原本的〔照剪點輸出〕〔輸出多軌〕。
 """
@@ -88,3 +89,22 @@ def describe(result: dict, reasons) -> str:
     subs = "、".join(["SRT"] + names)
     return (f"時間軸上有剪輯（{'、'.join(reasons)}），照時間軸輸出：{video}＋字幕檔 {subs}（照剪後的時間）。"
             f"原片不動。")
+
+
+# E-23e1：一鍵完成輸出做完，接著自動套品牌套版（仍是兩次編碼：先輸出、再套版；只是不用再按一次）
+BRAND_AFTER_LABEL = "做完接著套品牌套版"
+BRAND_AFTER_TIP = ("完成輸出做好影片後，接著用下面「品牌套版」的設定接片頭、片尾、疊浮水印，另存成「_套版」那一支；"
+                   "會再編碼一次，比較花時間")
+BRAND_NOT_SET = "品牌套版還沒設片頭、片尾或浮水印，不會套"
+BRAND_NO_VIDEO = "這次沒有輸出影片，不會套品牌套版"
+
+
+def branding_step(wanted: bool, configured: bool, has_video: bool) -> str:
+    """勾了接著套版時，「這次會輸出」後面接的一句；沒勾回傳空字串。"""
+    if not wanted:
+        return ""
+    if not has_video:
+        return BRAND_NO_VIDEO
+    if not configured:
+        return BRAND_NOT_SET
+    return "做完接著套品牌套版（另存「_套版」那一支）"
