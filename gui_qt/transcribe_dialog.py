@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from subtitle import transcribecfg as tc
-from subtitle.transcriber import LANGUAGE_LABELS
+from subtitle.transcriber import LANGUAGE_LABELS, LANGUAGE_NOTES
 
 # E-19e：模型名稱只有 tiny～large 看不出差別，旁邊寫白話的速度與準確度（選項文字照舊是模型名稱）
 MODEL_NOTES = {
@@ -31,6 +31,7 @@ MODEL_NOTES = {
     "medium": "medium：慢、準確，有獨立顯示卡比較順。",
     "large": "large：最慢、最準，建議有獨立顯示卡；第一次要下載比較大的模型。",
 }
+LANGUAGE_TIP = "影片講的語言；自動偵測聽出是中文時會轉成台灣繁體，要保留簡體請選「中文（不轉繁體）」"
 PYTHON_NOTE = "留空則自動偵測；指向已安裝 openai-whisper 的 python.exe 即可使用本地轉錄。"
 PROMPT_NOTE = ("可填入常出現的專有名詞、人名或易聽錯的詞彙（以空白或逗號分隔），用於導正辨識結果。"
                "「文字稿對齊」也會一併使用。")
@@ -58,6 +59,9 @@ class TranscriptionDialog(QDialog):
         self.language_box.setEditable(True)
         for code in tc.LANGUAGES:
             self.language_box.addItem(f"{code}（{LANGUAGE_LABELS.get(code, code)}）", code)
+            if code in LANGUAGE_NOTES:  # E-23b：自動偵測遇到中文也轉繁體，寫在每一項的提示
+                self.language_box.setItemData(self.language_box.count() - 1, LANGUAGE_NOTES[code], Qt.ToolTipRole)
+        self.language_box.setToolTip(LANGUAGE_TIP)
         self.use_api_box = QCheckBox("改用 OpenAI API")
         self.use_cache_box = QCheckBox("重用轉錄快取（同一支影片、同樣設定不必重跑辨識）")
         self.key_edit = QLineEdit()
