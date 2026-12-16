@@ -44,10 +44,11 @@
 import os
 import threading
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QTableWidget,
+    QTableWidgetItem,
     QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -189,6 +190,48 @@ class OcrWorker(QObject):
         self.finished.emit(ocr_id, result)
 
 
+MIN_TEXT_LINES = 3  # E-24c：中文翻譯、關鍵詞兩個框至少留幾行高
+
+
+class _LookupPage(QWidget):
+    """
+    E-24c：查譯頁（放在捲動區域裡）。捲動區域照「這個寬度要多高」擺頁面：這裡回報的是最少需要的高度
+    （會換行的說明照目前寬度算幾行、文字框照最少行數），所以放得下時頁面跟可見範圍一樣高、文字框照比例分
+    （跟以前一樣不捲動），放不下（字級特大）才捲動，不把文字框壓扁、也不切掉說明。
+    """
+
+    def heightForWidth(self, width):  # noqa: N802
+        layout = self.layout()
+        return layout.minimumHeightForWidth(width) if layout is not None else super().heightForWidth(width)
+
+    def minimumSizeHint(self):  # noqa: N802
+        hint = super().minimumSizeHint()
+        layout = self.layout()
+        if layout is None or not layout.hasHeightForWidth():
+            return hint
+        return QSize(hint.width(), max(hint.height(), layout.minimumHeightForWidth(max(self.width(), hint.width()))))
+
+
+class _LinesEdit(QPlainTextEdit):
+    """E-24c：最少 MIN_TEXT_LINES 行高的唯讀文字框（照目前字級算，換字級跟著變）。"""
+
+    def minimumSizeHint(self):  # noqa: N802
+        hint = super().minimumSizeHint()
+        frame = 2 * self.frameWidth() + int(self.document().documentMargin() * 2)
+        return QSize(hint.width(), max(hint.height(), self.fontMetrics().lineSpacing() * MIN_TEXT_LINES + frame))
+
+
+class _FitScroll(QScrollArea):
+    """E-24c：建議大小＝裡面那一頁最少需要的大小：對話框照它長高（最高到螢幕高度，E-20c），還放不下才捲動。"""
+
+    def sizeHint(self):  # noqa: N802
+        page = self.widget()
+        if page is None:
+            return super().sizeHint()
+        need = page.minimumSizeHint()
+        return QSize(need.width() + self.verticalScrollBar().sizeHint().width(), need.height() + 2 * self.frameWidth())
+
+
 class QuickLookupDialog(QDialog):
     """即時查譯面板。`player` 是②的播放器（這次開啟的設定、字幕都在那邊），`cue_panel` 是②的字幕清單。"""
 
@@ -231,7 +274,7 @@ class QuickLookupDialog(QDialog):
         layout.addWidget(self.tabs, 1)
 
         # ----- 查譯 -----
-        page = QWidget()
+        page = _LookupPage()
         page_layout = QVBoxLayout(page)
         row = QHBoxLayout()
         self.screen_btn = QPushButton("框選螢幕翻譯")
@@ -255,12 +298,12 @@ class QuickLookupDialog(QDialog):
         QVBoxLayout(src_box).addWidget(self.src_text)
         page_layout.addWidget(src_box)
         self.dst_box = QGroupBox(ql.dst_label(self.settings["target_language"]))
-        self.dst_text = QPlainTextEdit()
+        self.dst_text = _LinesEdit()
         self.dst_text.setReadOnly(True)
         QVBoxLayout(self.dst_box).addWidget(self.dst_text)
         page_layout.addWidget(self.dst_box, 1)
         term_box = QGroupBox("值得學的關鍵詞")
-        self.term_text = QPlainTextEdit()
+        self.term_text = _LinesEdit()
         self.term_text.setReadOnly(True)
         QVBoxLayout(term_box).addWidget(self.term_text)
         page_layout.addWidget(term_box, 1)
@@ -326,7 +369,12 @@ class QuickLookupDialog(QDialog):
         clip_hint.setWordWrap(True)
         page_layout.addWidget(clip_hint)
         self.clip_hint_label = clip_hint
-        self.tabs.addTab(page, "查譯")
+        # E-24c：查譯頁放進可以捲動的區域：視窗高度已經到螢幕高度（E-20c）還放不下時捲動，不把文字框壓扁
+        self.lookup_scroll = _FitScroll()
+        self.lookup_scroll.setWidgetResizable(True)
+        self.lookup_scroll.setFrameShape(QFrame.NoFrame)
+        self.lookup_scroll.setWidget(page)
+        self.tabs.addTab(self.lookup_scroll, "查譯")
 
         # ----- 生字本 -----
         page = QWidget()
