@@ -101,7 +101,7 @@ from gui_qt.picture_panel import PictureDialog
 from gui_qt.vertical_frame import VerticalFrameItem
 from gui_qt.overlay_handles import OverlayHandlesItem
 from gui_qt.music_dialog import MusicDialog
-from gui_qt.timeline import FFMPEG_MISSING, TimelineLoader, TimelineView
+from gui_qt.timeline import FFMPEG_MISSING, THUMB_WAITING, WAVE_LOADING, TimelineLoader, TimelineView
 from subtitle import assemble as assemble_mod
 from subtitle import insertclip, mediabin, overlaydrag, overlaylayers, trackpaste, verticalframe
 from subtitle import canvasaspect, colornames, effectdrop, reveal, subbox, texttrack, vfx
@@ -939,6 +939,7 @@ class PlayerPanel(QWidget):
         self.loader.peaksReady.connect(self._on_peaks)
         self.loader.filmstripReady.connect(self._on_filmstrip)
         self.loader.failed.connect(self._on_timeline_failed)
+        self.loader.progress.connect(self._on_timeline_progress)
         self._update_track_buttons()
 
     # ---- 對外 ----------------------------------------------------------
@@ -959,7 +960,7 @@ class PlayerPanel(QWidget):
         self._refresh_info()
         # 時間軸：清掉上一支的資料，背景重新抽（舊的工作取消、晚到的結果丟掉）
         self._fitted = False
-        self.timeline.reset("正在分析波形…", "正在抽縮圖…")
+        self.timeline.reset(WAVE_LOADING, THUMB_WAITING)
         self.loader.load(os.path.abspath(path))
         # 素材軌的位置是照上一支的片長放的，換片子就清掉
         self.tracks = {"overlays": [], "music": [], "texts": []}
@@ -3954,6 +3955,11 @@ class PlayerPanel(QWidget):
     def _on_peaks(self, gen, peaks):
         if gen == self.loader.generation:
             self.timeline.set_peaks(peaks)
+
+    def _on_timeline_progress(self, gen, kind, ratio):
+        """E-25c：長片載入時，波形與縮圖那兩列寫上做到幾成。"""
+        if gen == self.loader.generation:
+            self.timeline.set_loading(kind, ratio)
 
     def _on_filmstrip(self, gen, strip):
         if gen == self.loader.generation:

@@ -210,6 +210,16 @@ def ticks(start, end, px_per_sec):
     return out
 
 
+WAVE_LOADING = "正在分析波形…"
+THUMB_LOADING = "正在抽縮圖…"
+THUMB_WAITING = "等波形分析完就抽縮圖…"  # E-25c：縮圖排在波形後面，長片要等一陣子
+
+
+def loading_note(text, ratio):
+    """E-25c：「正在分析波形… 35%」。"""
+    return f"{text} {int(max(0.0, min(float(ratio), 1.0)) * 100)}%"
+
+
 def tick_label(seconds, step):
     """刻度標籤：一秒以下的間距帶一位小數；一小時以上加上小時（E-25b）。"""
     return playhead_mod.clock_text(seconds, 1 if step < 1 else 0)
@@ -574,6 +584,18 @@ class TimelineView(QGraphicsView):
         if note:
             self.wave_note = note
         self.wave.update()
+
+    def set_loading(self, kind, ratio):
+        """E-25c：還在抽的那一列寫上做到幾成；資料已經到了就不動。回傳寫上去的字（沒寫是空字串）。"""
+        if kind == "wave" and self.peaks is None:
+            self.wave_note = loading_note(WAVE_LOADING, ratio)
+            self.wave.update()
+            return self.wave_note
+        if kind == "thumbs" and self.filmstrip is None:
+            self.thumb_note = loading_note(THUMB_LOADING, ratio)
+            self.thumbs.update()
+            return self.thumb_note
+        return ""
 
     def set_filmstrip(self, strip, note=""):
         self.filmstrip = strip
@@ -2736,6 +2758,7 @@ class TimelineLoader(QObject):
     peaksReady = Signal(int, object)
     filmstripReady = Signal(int, object)
     failed = Signal(int, str, str)  # 編號、哪一種（"wave"／"thumbs"）、原因
+    progress = Signal(int, str, float)  # E-25c：編號、哪一種、做到幾成（百分比變了才送）
 
     def __init__(self, parent=None, cache_root=None):
         super().__init__(parent)
@@ -2758,6 +2781,17 @@ class TimelineLoader(QObject):
     def cancel(self):
         self._cancel.set()
 
+    def _reporter(self, gen, cancel, kind):
+        """給核心層的進度回呼：百分比的整數變了才送訊號（長片解碼時不會每一小段都送）。"""
+        last = [-1]
+
+        def report(ratio):
+            percent = int(max(0.0, min(float(ratio), 1.0)) * 100)
+            if percent != last[0] and not cancel.is_set():
+                last[0] = percent
+                self.progress.emit(gen, kind, percent / 100.0)
+        return report
+
     def _cache(self, name):
         root = CACHE_ROOT if self.cache_root is None else self.cache_root
         return os.path.join(root, name) if root else name
@@ -2777,6 +2811,7 @@ class TimelineLoader(QObject):
             return
         try:
             peaks = waveform_mod.load_peaks(media_path, cache_dir=self._cache(waveform_mod.CACHE_DIR),
+                                            progress_cb=self._reporter(gen, cancel, "wave"),
                                             cancel=cancel.is_set)
             if not cancel.is_set():
                 self.peaksReady.emit(gen, peaks)
@@ -2788,7 +2823,7 @@ class TimelineLoader(QObject):
         try:
             strip = filmstrip_mod.load_filmstrip(
                 media_path, height=THUMB_H * 2, cache_dir=self._cache(filmstrip_mod.CACHE_DIR),
-                cancel=cancel.is_set)
+                progress_cb=self._reporter(gen, cancel, "thumbs"), cancel=cancel.is_set)
             if not cancel.is_set():
                 self.filmstripReady.emit(gen, strip)
         except filmstrip_mod.FilmstripCancelled:
