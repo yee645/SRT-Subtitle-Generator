@@ -252,7 +252,12 @@ class AIDialog(QDialog):
     def _refresh(self):
         section = self.values()
         mode = section["mode"]
-        self.pages.setCurrentIndex([code for code, _n in aiassist.MODES].index(mode))
+        current = [code for code, _n in aiassist.MODES].index(mode)
+        self.pages.setCurrentIndex(current)
+        for index in range(self.pages.count()):  # E-24b：沒選的頁不佔高度（不然選「不使用」時空一大塊）
+            policy = QSizePolicy.Preferred if index == current else QSizePolicy.Ignored
+            self.pages.widget(index).setSizePolicy(policy, policy)
+        self.pages.updateGeometry()
         self.features_group.setEnabled(mode != "off")
         cloud_blocked = self._local_only()
         self.mode_buttons["cloud"].setToolTip("「只限本機」開著：雲端服務不能用（檔案 → 隱私與連線）"
