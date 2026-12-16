@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from subtitle import cueedit, inlinetext
+from subtitle import cueedit, inlinetext, playhead
 from subtitle.textedit import count_occurrences, find_in_cues
 
 HINT = "選一句來改文字：改完按 Ctrl+Enter、點別句或離開編輯框就套用，Esc 放回原本的。清單上的字也可以雙擊直接改。"
@@ -51,10 +51,8 @@ ADD_HINT = "新的一句（{start} → {end}）：打好字按 Ctrl+Enter 或離
 
 
 def format_seconds(seconds):
-    """0:02.5 這種寫法（分:秒.十分之一秒），跟播放器的時間一樣。"""
-    tenths = int(round(float(seconds) * 10))
-    minutes, tenths = divmod(tenths, 600)
-    return f"{minutes}:{tenths // 10:02d}.{tenths % 10}"
+    """0:02.5 這種寫法（分:秒.十分之一秒），跟播放器的時間一樣；一小時以上 1:06:42.5（E-25b）。"""
+    return playhead.clock_text(seconds, 1)
 
 
 def display_text(text):

@@ -36,6 +36,7 @@ from __future__ import annotations
 import os
 from typing import Callable, Optional
 
+from subtitle.playhead import clock_text
 from subtitle.preflight import (LEVEL_BAD, LEVEL_GOOD, LEVEL_WARN,
                                 check_filename, normalize_adfriendly,
                                 normalize_findings, readiness_grade,
@@ -204,8 +205,7 @@ def save_selected_keys(config: dict, selected_keys) -> None:
 # ---------------------------------------------------------------------
 
 def _fmt_ts(seconds):
-    seconds = max(float(seconds or 0.0), 0.0)
-    return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
+    return clock_text(int(max(float(seconds or 0.0), 0.0)))  # E-25b：一小時以上加上小時
 
 
 def _run_filename(media_path, cues, config, progress_cb=None, **_extra):

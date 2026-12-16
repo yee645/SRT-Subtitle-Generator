@@ -88,6 +88,7 @@ from subtitle import filmstrip as filmstrip_mod
 from subtitle import mediabin
 from subtitle import texttrack
 from subtitle import vfx
+from subtitle import playhead as playhead_mod
 from subtitle import waveform as waveform_mod
 
 # 列高（像素）
@@ -210,11 +211,8 @@ def ticks(start, end, px_per_sec):
 
 
 def tick_label(seconds, step):
-    """刻度標籤：一秒以下的間距帶一位小數。"""
-    minutes, secs = divmod(seconds, 60)
-    if step < 1:
-        return f"{int(minutes)}:{secs:04.1f}"
-    return f"{int(minutes)}:{int(round(secs)):02d}"
+    """刻度標籤：一秒以下的間距帶一位小數；一小時以上加上小時（E-25b）。"""
+    return playhead_mod.clock_text(seconds, 1 if step < 1 else 0)
 
 
 ZOOM_SLIDER_STEPS = 100

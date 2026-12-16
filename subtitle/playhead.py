@@ -23,6 +23,23 @@ def clean_fps(fps):
     return fps
 
 
+def clock_text(seconds, decimals=0, pad=False):
+    """
+    E-25b：秒 → 「分:秒」，一小時以上「時:分:秒」（66 分 42 秒寫成 1:06:42，不寫 66:42）。
+    decimals 是 1 時帶十分之一秒（四捨五入）；pad 時一小時內的分鐘補成兩位（播放器時間 01:23.4）。
+    負的、None 當 0。
+    """
+    unit = 10 if decimals else 1
+    total = int(round(max(float(seconds or 0.0), 0.0) * unit))
+    whole, frac = divmod(total, unit)
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    tail = f"{secs:02d}" + (f".{frac}" if decimals else "")
+    if hours:
+        return f"{hours}:{minutes:02d}:{tail}"
+    return f"{minutes:02d}:{tail}" if pad else f"{minutes}:{tail}"
+
+
 def format_timecode(ms):
     """毫秒 → 「時:分:秒.百分之一秒」（00:01:02.45）；負的當 0。百分之一秒無條件捨去，不會進位成下一秒。"""
     ms = max(0, int(ms))
