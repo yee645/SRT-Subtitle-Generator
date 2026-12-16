@@ -35,6 +35,8 @@ import os
 import re
 from typing import Callable, Optional
 
+from subtitle.playhead import clock_text
+
 LEVEL_GOOD = "good"
 LEVEL_WARN = "warn"
 LEVEL_BAD = "bad"
@@ -165,7 +167,7 @@ def normalize_adfriendly(result: Optional[dict], source: str) -> list:
     clusters = result.get("clusters") or []
     if clusters:
         listed = "、".join(
-            f"{int(c['start'] // 60)}:{int(c['start'] % 60):02d}"
+            clock_text(int(c["start"]))  # E-25b：一小時以上加上小時
             for c in clusters[:5])
         more = f"，另有 {len(clusters) - 5} 處" if len(clusters) > 5 else ""
         rows.append({

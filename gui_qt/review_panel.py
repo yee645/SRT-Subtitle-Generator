@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import adbreaks, chaptercheck, clipplan, cutmarks, exporter, publisher, review, shorts, thumbnails
+from subtitle import adbreaks, chaptercheck, clipplan, cutmarks, exporter, playhead, publisher, review, shorts, thumbnails
 from subtitle.audio import DEFAULT_TARGET_LUFS
 from subtitle.burner import ffmpeg_available
 from subtitle.errors import describe_exception
@@ -113,8 +113,8 @@ WEIGHTS = (("weight_energy", "音量"), ("weight_pace", "語速"), ("weight_exci
 
 
 def clock(seconds):
-    minutes, secs = divmod(int(seconds), 60)
-    return f"{minutes:02d}:{secs:02d}"
+    """審片清單的時間：MM:SS，一小時以上 H:MM:SS（E-25b）。"""
+    return playhead.clock_text(int(seconds), pad=True)
 
 
 def cue_signature(cues):

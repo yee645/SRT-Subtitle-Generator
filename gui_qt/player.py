@@ -118,10 +118,8 @@ from subtitle.importer import load_subtitle_file
 
 
 def format_clock(ms):
-    """毫秒 → 「分:秒.十分之一秒」，播放器時間顯示用。"""
-    ms = max(0, int(ms))
-    minutes, rest = divmod(ms, 60000)
-    return f"{minutes:02d}:{rest // 1000:02d}.{(rest % 1000) // 100}"
+    """毫秒 → 「分:秒.十分之一秒」，播放器時間顯示用；十分之一秒無條件捨去；一小時以上加上小時（E-25b）。"""
+    return playhead.clock_text(max(0, int(ms)) // 100 / 10, 1, pad=True)
 
 
 class OutlinedText(QGraphicsItem):
