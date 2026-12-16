@@ -9,10 +9,12 @@ AI 指令列（剪輯器 E-14d2）：編輯 →〔AI 指令…〕（Ctrl+K）。
 """
 import copy
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton, QVBoxLayout,
 )
 
+from gui_qt import ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
 from subtitle import aiassist, aicommand, assemble
@@ -66,6 +68,8 @@ class AICommandDialog(QDialog):
         self.privacy.setWordWrap(True)
         self.privacy.setProperty("secondary", True)
         lay.addWidget(self.privacy)
+        self.setup_btn = ai_setup.button(self)  # E-24a：AI 沒開時直接打開設定
+        lay.addWidget(self.setup_btn, 0, Qt.AlignLeft)
         self.status = QLabel()
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -100,6 +104,7 @@ class AICommandDialog(QDialog):
 
     def refresh(self):
         """隱私說明、〔問 AI〕能不能按、〔復原這次〕還能不能用。回傳不能問的原因（能問是 ""）。"""
+        ai_setup.sync(self.setup_btn, self, aicommand.FEATURE, self.player._config)
         why = self.blocked_reason()
         section = aiassist.settings_of(self.player._config)
         command = self.command_edit.text()

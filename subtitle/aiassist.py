@@ -209,6 +209,19 @@ def blocked_reason(feature, config):
     return ""
 
 
+def fixable_in_settings(feature, config):
+    """
+    E-24a：現在不能送的原因是不是 AI 助手設定改得了的（沒開、那項功能關掉、設定不完整）。
+    「只限本機」、管理員停用、或其實可以送：False。
+    """
+    section = settings_of(config)
+    if section["mode"] == "off":
+        return True
+    if feature in section["features"] and not section["features"][feature]:
+        return True
+    return bool(validate(section))
+
+
 def privacy_note(feature, section):
     """送出前寫明：會送什麼、送去哪。"""
     what = {code: sent for code, _n, sent in FEATURES}.get(feature, "文字")

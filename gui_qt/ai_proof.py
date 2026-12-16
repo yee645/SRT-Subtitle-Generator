@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from gui_qt import ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
 from gui_qt.timeline import palette_theme
@@ -100,6 +101,8 @@ class AIProofDialog(QDialog):
         self.privacy.setWordWrap(True)
         self.privacy.setProperty("secondary", True)
         lay.addWidget(self.privacy)
+        self.setup_btn = ai_setup.button(self)  # E-24a：AI 沒開時直接打開設定
+        lay.addWidget(self.setup_btn, 0, Qt.AlignLeft)
         self.status = QLabel()
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -150,6 +153,7 @@ class AIProofDialog(QDialog):
 
     def refresh(self):
         """隱私說明、〔開始校對〕能不能按。"""
+        ai_setup.sync(self.setup_btn, self, aiproof.FEATURE, self.player._config)
         why = self.blocked_reason()
         section = aiassist.settings_of(self.player._config)
         count = len(self.player.cues)

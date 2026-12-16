@@ -7,11 +7,13 @@ AI 產生發佈資訊（剪輯器 E-14c3b）：檔案 →〔AI 產生發佈資�
 （標題長度、說明欄位元組、hashtag 上限、標籤預算），不合規則的照實講。章節可以〔存成審片標記〕（時間軸上看得到、
 之後可以從標記加進切片籃）。送出前寫明送什麼、送去哪；按〔產生〕才送。
 """
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
     QVBoxLayout,
 )
 
+from gui_qt import ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
 from subtitle import aiassist, aipublish, playhead
@@ -45,6 +47,8 @@ class AIPublishDialog(QDialog):
         self.privacy.setWordWrap(True)
         self.privacy.setProperty("secondary", True)
         lay.addWidget(self.privacy)
+        self.setup_btn = ai_setup.button(self)  # E-24a：AI 沒開時直接打開設定
+        lay.addWidget(self.setup_btn, 0, Qt.AlignLeft)
         self.status = QLabel()
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -99,6 +103,7 @@ class AIPublishDialog(QDialog):
 
     def refresh(self):
         """隱私說明、按鈕能不能按。回傳不能產生的原因（能就是 ""）。"""
+        ai_setup.sync(self.setup_btn, self, aipublish.FEATURE, self.player._config)
         why = self.blocked_reason()
         if why:
             self.privacy.setText(f"現在不能用：{why}")
