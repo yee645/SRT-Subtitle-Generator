@@ -45,6 +45,7 @@ from gui_qt.basket_list import BasketList
 from gui_qt.marker_list import MarkerList
 from gui_qt import export_purpose
 from gui_qt import timecode_entry
+from gui_qt.name_label import ProjectNameLabel
 from gui_qt import media_bin as media_bin_mod
 from gui_qt.media_bin import MediaBin
 from gui_qt.picture_panel import PictureControls
@@ -684,7 +685,7 @@ class EditorWindow(MainWindow):
         name.setObjectName("appName")
         row.addWidget(name)
         row.addSpacing(16)
-        self.project_name_label = QLabel()
+        self.project_name_label = ProjectNameLabel()
         self.project_name_label.setObjectName("projectName")
         row.addWidget(self.project_name_label)
         row.addSpacing(8)
@@ -3327,13 +3328,16 @@ class EditorWindow(MainWindow):
         """頂列的專案名稱：沒開專案寫影片名稱；有變更還沒存加「•」。"""
         p = self.player_panel
         if p.project_path:
-            text = os.path.basename(p.project_path) + ("  •" if p.project_changed() else "")
+            path, suffix = p.project_path, ("  •" if p.project_changed() else "")
         elif p.media_path:
-            text = os.path.basename(p.media_path) + "（還沒存成專案）"
+            path, suffix = p.media_path, "（還沒存成專案）"
         else:
-            text = "未命名專案"
-        if self.project_name_label.text() != text:
-            self.project_name_label.setText(text)
+            path, suffix = "", ""
+        name = os.path.basename(path) if path else "未命名專案"
+        text = name + suffix
+        if self.project_name_label.text() != text or self.project_name_label.toolTip() != path:
+            # E-25a：名稱太長從中間省略，「•」與「（還沒存成專案）」一定留著；滑鼠停上去看完整路徑
+            self.project_name_label.set_name(name, suffix, path)
         return text
 
     def _update_play_icon(self):
