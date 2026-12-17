@@ -179,6 +179,7 @@ RAIL = (
 # 匯出視窗（E-5）：四段的說明
 EXPORT_SIZE = (1080, 760)
 CREDITS_TITLE = "素材出處"  # E-13a3c
+UNLIMITED_HEIGHT = 16777215  # Qt 的 QWIDGETSIZE_MAX：不限最大高度
 # E-10a〔剪掉〕的說明；E-19d：按不下去時前面先講下一步（保留業界術語「入點」「出點」）
 CUT_RANGE_TIP = ("<p>剪掉入點到出點那一段（X）：播放時跳過、照剪點輸出照它剪，Ctrl+Z 可以復原。"
                  "只標入點＝剪到播放頭；Shift+X 把那一段恢復。</p>")
@@ -2756,11 +2757,25 @@ class EditorWindow(MainWindow):
         col.addWidget(self.export_scroll, 1)
         out.status_area.setMaximumHeight(128)
         col.addWidget(out.status_area)
+        out.result_box.textChanged.connect(self.fit_export_results)  # E-26c
         row.addWidget(right, 1)
         self.export_nav.currentRowChanged.connect(
             lambda r: self.show_export_section(self.export_nav.item(r).data(Qt.UserRole)) if r >= 0 else None)
         self.export_nav.setCurrentRow(0)
         return dialog
+
+    def fit_export_results(self):
+        """
+        E-26c：匯出視窗下方的輸出結果框還沒有內容時只佔一行（只寫「輸出的檔案會列在這裡」），
+        有結果再長高（最高照外框 128px）。回傳結果框現在的最大高度。
+        """
+        box = self.output_panel.result_box
+        if box.toPlainText():
+            box.setMaximumHeight(UNLIMITED_HEIGHT)
+        else:
+            margin = box.document().documentMargin() * 2 + box.frameWidth() * 2
+            box.setMaximumHeight(int(box.fontMetrics().lineSpacing() + margin + 0.999))
+        return box.maximumHeight()
 
     # ----- 素材出處（E-13a3c） -----
     def credits_paths(self):
@@ -2912,6 +2927,7 @@ class EditorWindow(MainWindow):
         self.cue_panel.commit()
         self.refresh_credits()  # E-13a3c
         self.export_dialog.show()
+        self.fit_export_results()  # E-26c：字級可能換過，開視窗時照現在的字重算
         self.export_dialog.raise_()
         self.export_dialog.activateWindow()
         if section:
@@ -3440,6 +3456,8 @@ class EditorWindow(MainWindow):
             key = "standard"
         self.config_data["qt_font_scale"] = key
         self.apply_editor_theme(self._theme)
+        if getattr(self, "export_dialog", None) is not None:
+            self.fit_export_results()  # E-26c
         for k, act in getattr(self, "font_scale_actions", {}).items():
             act.setChecked(k == key)
         return key
