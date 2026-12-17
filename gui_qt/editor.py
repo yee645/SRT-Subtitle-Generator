@@ -194,7 +194,10 @@ EXPORT_NOTES = {
     "subtitles": "一次匯出一種格式，會問存到哪裡；不看上面的勾選，也不必開影片。要好幾種語言用〔多語字幕包…〕。",
     "credits": "用了 CC BY 這類要附出處的素材（從〔找免費素材…〕下載的），把下面這段貼到影片說明。"
                "只列主片、疊加與音樂軌真的用到、而且記得授權的素材；CC0、公眾領域不用附。",
-    "branding": "接上片頭、片尾，疊上浮水印（Logo），設定一次、之後每支沿用。輸出成新檔，原檔不動。",
+    # E-26a：品牌套版框裡原本那段說明跟這段重複，框裡的藏起來，細節併到這裡
+    "branding": "接上片頭、片尾，疊上浮水印（Logo），設定一次、之後每支沿用。輸出成新檔（檔名加「_套版」），原檔不動；"
+                "輸出到一半不能停。要燒字幕就先燒錄再套版：燒錄完，來源會自動換成剛燒好的那一支。"
+                "來源旁邊有字幕檔（或來源就是開著的影片）時，字幕照片頭長度往後推，另存一份在套版影片旁邊。",
 }
 
 # 屬性面板（E-3a）
@@ -2747,6 +2750,7 @@ class EditorWindow(MainWindow):
         credit_row.addStretch(1)
         section("credits", CREDITS_TITLE, EXPORT_NOTES["credits"], self.credits_status, self.credits_box, credit_row)
         out.branding.setTitle("")  # 段落標題已經寫了
+        out.branding.note_label.hide()  # E-26a：跟段落說明重複
         section("branding", "品牌套版", EXPORT_NOTES["branding"], out.branding)
         sections.addStretch(1)
         self.export_scroll = _scroll(body)
