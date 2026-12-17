@@ -2736,7 +2736,6 @@ class EditorWindow(MainWindow):
         self.credits_box = QPlainTextEdit()
         self.credits_box.setReadOnly(True)
         self.credits_box.setMaximumHeight(120)
-        self.credits_box.setPlaceholderText("沒有用到要附出處的素材。")
         self.credits_copy_btn = QPushButton("複製出處")
         self.credits_copy_btn.setToolTip("把這段素材出處複製起來，貼到影片說明")
         self.credits_copy_btn.clicked.connect(lambda _c=False: self.copy_credits())
@@ -2796,6 +2795,9 @@ class EditorWindow(MainWindow):
             self.credits_status.setText("沒有用到要附出處的素材。")
         self.credits_copy_btn.setEnabled(bool(text))
         self.credits_save_btn.setEnabled(bool(text))
+        # E-26b：沒有出處文字時只留狀態那一行（空框的提示字跟狀態同一句、兩顆按鈕也按不了）
+        for widget in (self.credits_box, self.credits_copy_btn, self.credits_save_btn):
+            widget.setVisible(bool(text))
         for i in range(self.export_nav.count()):
             item = self.export_nav.item(i)
             if item.data(Qt.UserRole) == "credits":
