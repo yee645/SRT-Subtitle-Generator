@@ -84,9 +84,9 @@ class BrandingBox(QGroupBox):
         settings = branding.resolve_branding_settings(self.config)
 
         layout = QVBoxLayout(self)
-        note = QLabel(here(self, NOTE))
-        note.setWordWrap(True)
-        layout.addWidget(note)
+        self.note_label = QLabel(here(self, NOTE))  # 剪輯器的匯出視窗用段落說明代替，藏起來（E-26a）
+        self.note_label.setWordWrap(True)
+        layout.addWidget(self.note_label)
         grid = QGridLayout()
         grid.addWidget(QLabel("來源影片"), 0, 0)
         self.source_edit = QLineEdit()
