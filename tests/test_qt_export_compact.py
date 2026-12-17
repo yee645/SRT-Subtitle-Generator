@@ -4,6 +4,8 @@ E-26：剪輯器匯出視窗不重複、不留空框（`gui_qt/editor.py` 的匯
 
 a. 品牌套版：框裡原本那段說明藏起來（跟段落說明重複）；段落說明帶著原本的細節
    （檔名加「_套版」、輸出到一半不能停、先燒錄再套版、字幕往後推）；四頁籤的品牌套版框照舊顯示說明。
+b. 素材出處：沒有出處文字時只留狀態那一行（文字框、兩顆按鈕藏起來，「沒有用到」只寫一次）；
+   有要附出處的素材時文字框與按鈕都出現；只用到 CC0 的也只留狀態那一行。
 """
 import copy
 import os
@@ -63,6 +65,28 @@ else:
     note = ed.EXPORT_NOTES["branding"]
     for part in ("_套版", "輸出到一半不能停", "先燒錄再套版", "往後推"):
         check(f"a 段落說明帶著細節：{part}", part in note, note)
+
+    status = win.credits_status
+    check("b 沒用到：狀態寫沒有", status.isVisible() and "沒有用到" in status.text(), status.text())
+    check("b 沒用到：文字框與按鈕藏起來", not win.credits_box.isVisible() and not win.credits_copy_btn.isVisible()
+          and not win.credits_save_btn.isVisible())
+    texts = [w.text() for w in win.export_sections["credits"].findChildren(QLabel) if w.isVisible()]
+    check("b 沒用到：「沒有用到要附出處的素材」只出現一次",
+          sum("沒有用到要附出處的素材" in t for t in texts) + ("沒有用到" in win.credits_box.placeholderText()
+                                                       and win.credits_box.isVisible()) == 1, texts)
+    by = {"title": "Piano", "author": "benpm", "license": "CC BY 4.0", "url": "https://example.org/1"}
+    zero = {"title": "Sunset", "author": "x", "license": "CC0 1.0", "url": "https://example.org/2"}
+    win.project_credits = lambda: [("a.m4a", by)]
+    win.refresh_credits()
+    wait(50)
+    check("b 有要附的：文字框與按鈕出現", win.credits_box.isVisible() and win.credits_copy_btn.isVisible()
+          and win.credits_save_btn.isVisible() and win.credits_copy_btn.isEnabled()
+          and "benpm" in win.credits_box.toPlainText())
+    win.project_credits = lambda: [("b.png", zero)]
+    win.refresh_credits()
+    wait(50)
+    check("b 只有 CC0：只留狀態那一行", not win.credits_box.isVisible() and not win.credits_copy_btn.isVisible()
+          and "都不用附出處" in status.text(), status.text())
     win.close()
 
     shell = app_mod.MainWindow(copy.deepcopy(config.DEFAULT_CONFIG))
