@@ -20,13 +20,14 @@
 第三十一階段（第 19 列（四））：上面加「習慣設定（樣式組合）」、右邊加「斷句設定」（`gui_qt/preset_box.py`）。
 一組習慣設定＝左邊的字幕外觀＋右邊的斷句設定，選一組兩邊一起換。
 """
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QGroupBox, QSlider, QSpinBox, QVBoxLayout,
 )
 
+from gui_qt.fit_scroll import FitPage, FitScroll
 from gui_qt.preset_box import PresetBox, SegmentationBox
 from gui_qt.style_templates import TemplateStrip, frame_background
 from subtitle import cueanim, exporter, styletemplates, subbox
@@ -153,14 +154,21 @@ class StyleDialog(QDialog):
         side.addWidget(self.segmentation_box)
         side.addStretch(1)
         columns.addLayout(side, 2)
+        # E-27a：內容放進「放不下才捲動」的區域：矮螢幕或字級特大時欄位不被壓扁、按鈕的字不被切掉；
+        # 〔還原成打開時的樣式〕〔關閉〕留在捲動區外面，一直看得到
+        page = FitPage()
+        body = QVBoxLayout(page)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.addWidget(self.template_strip)
+        body.addWidget(self.preset_box)
+        body.addLayout(columns)
+        body.addWidget(self.note)
+        self.body_scroll = FitScroll(page)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.template_strip)
-        layout.addWidget(self.preset_box)
-        layout.addLayout(columns)
-        layout.addWidget(self.note)
+        layout.addWidget(self.body_scroll, 1)
         layout.addLayout(buttons)
-        self.setMinimumWidth(MIN_WIDTH)
-        self.resize(MIN_WIDTH, max(self.sizeHint().height(), MIN_HEIGHT))  # 換行的提示不要被擠扁
+        self._fitted = False
+        self.resize(MIN_WIDTH, MIN_HEIGHT)
         self.segmentation_box.changed.connect(self.preset_box.refresh_state)
         # 在字詞欄、字型欄按 Enter 是「套用這一格」，不能順便按到某個按鈕（例如〔另存新樣式〕）
         for button in self.findChildren(QPushButton):
@@ -306,6 +314,27 @@ class StyleDialog(QDialog):
         self._send()
 
     # ---- 內部 ----------------------------------------------------------
+
+    def showEvent(self, event):  # noqa: N802
+        """第一次打開時套好樣式表、字級之後才量得準：那時才照內容定大小。"""
+        super().showEvent(event)
+        if not self._fitted:
+            self._fitted = True
+            QTimer.singleShot(0, self._fit_to_screen)  # 等這一輪的字級、樣式都套好
+
+    def _fit_to_screen(self):
+        """E-27a：照內容要的大小開，最寬、最高到螢幕可用的範圍（放不下的捲動）；回傳 (寬, 高)。"""
+        need = self.body_scroll.sizeHint()  # 頁面最少要的大小＋直捲軸的寬
+        margins = self.layout().contentsMargins()
+        buttons = self.layout().itemAt(1).sizeHint().height() + self.layout().spacing()
+        width = max(need.width() + margins.left() + margins.right(), MIN_WIDTH)
+        height = max(need.height() + buttons + margins.top() + margins.bottom(), MIN_HEIGHT)
+        screen = self.screen()
+        if screen is not None:
+            room = screen.availableGeometry()
+            width, height = min(width, room.width()), min(height, room.height())
+        self.resize(width, height)
+        return width, height
 
     def _build_box_row(self):
         """E-13b2：字幕底條（半透明的底，口播常用）。開了底條字就不畫邊框（燒錄的 ASS 底條就是這樣）。"""

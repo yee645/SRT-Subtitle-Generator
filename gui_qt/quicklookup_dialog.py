@@ -46,13 +46,14 @@ import threading
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QTableWidget,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTableWidget,
     QTableWidgetItem,
     QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 import config as config_module
+from gui_qt.fit_scroll import FitPage, FitScroll
 from gui_qt.places import here
 from subtitle import clipwatch as cw
 from subtitle import endpoint as ep
@@ -193,23 +194,7 @@ class OcrWorker(QObject):
 MIN_TEXT_LINES = 3  # E-24c：中文翻譯、關鍵詞兩個框至少留幾行高
 
 
-class _LookupPage(QWidget):
-    """
-    E-24c：查譯頁（放在捲動區域裡）。捲動區域照「這個寬度要多高」擺頁面：這裡回報的是最少需要的高度
-    （會換行的說明照目前寬度算幾行、文字框照最少行數），所以放得下時頁面跟可見範圍一樣高、文字框照比例分
-    （跟以前一樣不捲動），放不下（字級特大）才捲動，不把文字框壓扁、也不切掉說明。
-    """
-
-    def heightForWidth(self, width):  # noqa: N802
-        layout = self.layout()
-        return layout.minimumHeightForWidth(width) if layout is not None else super().heightForWidth(width)
-
-    def minimumSizeHint(self):  # noqa: N802
-        hint = super().minimumSizeHint()
-        layout = self.layout()
-        if layout is None or not layout.hasHeightForWidth():
-            return hint
-        return QSize(hint.width(), max(hint.height(), layout.minimumHeightForWidth(max(self.width(), hint.width()))))
+_LookupPage = FitPage  # E-24c 的查譯頁；E-27a 搬到 gui_qt/fit_scroll.py 共用
 
 
 class _LinesEdit(QPlainTextEdit):
@@ -221,15 +206,7 @@ class _LinesEdit(QPlainTextEdit):
         return QSize(hint.width(), max(hint.height(), self.fontMetrics().lineSpacing() * MIN_TEXT_LINES + frame))
 
 
-class _FitScroll(QScrollArea):
-    """E-24c：建議大小＝裡面那一頁最少需要的大小：對話框照它長高（最高到螢幕高度，E-20c），還放不下才捲動。"""
-
-    def sizeHint(self):  # noqa: N802
-        page = self.widget()
-        if page is None:
-            return super().sizeHint()
-        need = page.minimumSizeHint()
-        return QSize(need.width() + self.verticalScrollBar().sizeHint().width(), need.height() + 2 * self.frameWidth())
+_FitScroll = FitScroll
 
 
 class QuickLookupDialog(QDialog):
@@ -370,10 +347,7 @@ class QuickLookupDialog(QDialog):
         page_layout.addWidget(clip_hint)
         self.clip_hint_label = clip_hint
         # E-24c：查譯頁放進可以捲動的區域：視窗高度已經到螢幕高度（E-20c）還放不下時捲動，不把文字框壓扁
-        self.lookup_scroll = _FitScroll()
-        self.lookup_scroll.setWidgetResizable(True)
-        self.lookup_scroll.setFrameShape(QFrame.NoFrame)
-        self.lookup_scroll.setWidget(page)
+        self.lookup_scroll = _FitScroll(page)
         self.tabs.addTab(self.lookup_scroll, "查譯")
 
         # ----- 生字本 -----
