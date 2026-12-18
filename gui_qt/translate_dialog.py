@@ -37,6 +37,8 @@ GLOSSARY_TIP = ("<p>專有名詞的固定譯法，一行一組「原文=譯文�
                 "<p>翻譯時只把這份字幕裡真的出現的詞條附上去，沒出現的不送出。只用在〔開始翻譯〕；"
                 "多語字幕包一次翻好幾種語言，不套用這份。</p>")
 NO_KEY = "還沒有 OpenAI API 金鑰：請先按主視窗右上角的〔轉寫與金鑰…〕填好，再回來翻譯。"
+KEY_BUTTON = "轉寫與金鑰…"
+KEY_BUTTON_TIP = "打開轉寫與金鑰設定（同主視窗右上角那一顆）；填好金鑰、按套用，回來就能開始翻譯"
 
 
 class _Stopped(Exception):
@@ -249,6 +251,15 @@ class TranslateDialog(QDialog):
         layout.addWidget(service_box)
         layout.addWidget(glossary_box)
         layout.addWidget(self.notice)
+        # E-27b：沒有金鑰時，灰字下面直接開〔轉寫與金鑰…〕（同主視窗右上角那一顆），填好回來就能翻
+        self.key_btn = QPushButton(KEY_BUTTON)
+        self.key_btn.setToolTip(KEY_BUTTON_TIP)
+        self.key_btn.setVisible(False)
+        self.key_btn.clicked.connect(lambda _c=False: self.open_key_settings())
+        key_row = QHBoxLayout()
+        key_row.addWidget(self.key_btn)
+        key_row.addStretch(1)
+        layout.addLayout(key_row)
         layout.addWidget(pack_box)
         layout.addWidget(self.progress)
         layout.addWidget(self.status)
@@ -307,6 +318,18 @@ class TranslateDialog(QDialog):
     def blocked_reason(self):
         """E-11h1／E-11h2：只限本機、自訂服務設定不對就不送（回傳原因；能送回傳空字串）。"""
         return ep.blocked_reason("translate", self.player._config)
+
+    def _key_opener(self):
+        """主視窗的 open_transcription_settings（找不到回傳 None，按鈕就不顯示）。"""
+        parent = self.parentWidget()
+        window = parent.window() if parent is not None else None
+        opener = getattr(window, "open_transcription_settings", None)
+        return opener if callable(opener) else None
+
+    def open_key_settings(self):
+        """E-27b：打開轉寫與金鑰設定；那邊按套用時（主視窗會叫這邊 refresh）就重算能不能開始。回傳設定視窗。"""
+        opener = self._key_opener()
+        return opener() if opener is not None else None
 
     def has_key(self):
         """用 OpenAI 要有金鑰；用自訂服務不用（它的金鑰可以留空）。"""
@@ -377,6 +400,7 @@ class TranslateDialog(QDialog):
         used = glossary.relevant(terms, [c.get("text", "") for c in self.player.cues])
         if used and self.player.cues and self.has_key() and not blocked:
             self.notice.setText(self.notice.text() + f"術語表用到的 {len(used)} 組也會一起送出（只送用到的）。")
+        self.key_btn.setVisible(not blocked and not self.has_key() and self._key_opener() is not None)
         ready = bool(self.player.cues) and self.has_key() and not blocked
         self.start_btn.setEnabled(ready and not busy)
         self.stop_btn.setEnabled(busy)

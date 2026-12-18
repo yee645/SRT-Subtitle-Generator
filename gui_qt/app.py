@@ -598,6 +598,10 @@ class MainWindow(QMainWindow):
         dialog = getattr(self.player_panel, "generate_dialog", None) if self.player_panel else None
         if dialog is not None and dialog.isVisible():
             dialog.refresh()
+        # E-27b：開著的翻譯視窗也重算（剛填好金鑰就能開始翻）
+        translate = getattr(self.cue_panel, "translate_dialog", None) if self.cue_panel else None
+        if translate is not None and translate.isVisible():
+            translate.refresh()
 
     def open_lookup(self):
         """打開即時查譯面板（收起來過就原地打開，快取與生字本都留著）。"""
