@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from gui_qt import ai_empty, ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
+from gui_qt.elide_check import ElidedCheckBox
 from subtitle import aiassist, aihighlights
 
 INTRO = ("AI 挑出適合單獨剪成短片的精華段落；勾著的按〔加進切片籃〕才會加，之後在切片籃一次輸出（直式也行）。"
@@ -32,7 +33,7 @@ class ClipRow(QFrame):
         self.setObjectName("aiClipRow")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 2)
-        self.box = QCheckBox(aihighlights.describe(fix))
+        self.box = ElidedCheckBox(aihighlights.describe(fix))  # E-28b：太長時尾端省略，〔聽聽看〕不被推出去
         self.box.setChecked(True)
         self.box.setToolTip(self.box.text())
         lay.addWidget(self.box, 1)
