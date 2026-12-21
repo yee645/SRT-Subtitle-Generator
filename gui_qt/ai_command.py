@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton, QVBoxLayout,
 )
 
-from gui_qt import ai_setup
+from gui_qt import ai_empty, ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
 from subtitle import aiassist, aicommand, assemble
@@ -27,6 +27,7 @@ MAX_TOKENS = 1500
 
 class StepError(Exception):
     """這一步現在做不了（原因給使用者看）。"""
+EMPTY_HINT = "輸入一句話按〔問 AI〕之後，AI 打算做的步驟會列在這裡；看過沒問題再按〔照做〕。"
 
 
 class AICommandDialog(QDialog):
@@ -42,6 +43,7 @@ class AICommandDialog(QDialog):
         self.job = AIJob(self)
         self.job.done.connect(self._on_done)
         self.busy = False
+        self.ran = False  # E-28a：問過一次就不再顯示空清單說明
         self.steps = []
         self.asked_cues = -1    # 問的時候字幕有幾句（刪字幕要對得上）
         self.undo_plan = None   # 〔復原這次〕要做的：{"mark", "count", "restore": [函式...]}
@@ -76,6 +78,7 @@ class AICommandDialog(QDialog):
         self.step_list = QListWidget()
         self.step_list.setObjectName("aiCommandSteps")
         lay.addWidget(self.step_list, 1)
+        self.empty_hint = ai_empty.overlay(self.step_list, EMPTY_HINT)
         self.problems = QLabel()
         self.problems.setWordWrap(True)
         self.problems.setProperty("secondary", True)
@@ -114,7 +117,12 @@ class AICommandDialog(QDialog):
             self.privacy.setText(f"會送出：{aicommand.what_is_sent(command)}\n送到：{aiassist.destination(section)}")
         self.ask_btn.setEnabled(not why and not self.busy and bool(aicommand.clean_command(command)))
         self.undo_btn.setEnabled(self._can_undo())
+        self._sync_hint()
         return why
+
+    def _sync_hint(self):
+        """步驟清單空的時候顯示說明（E-28a）。"""
+        ai_empty.sync(self.empty_hint, self.step_list.count() > 0, self.busy, self.ran, ai_empty.COMMAND_BUSY)
 
     # ---- 問 AI ----
     def ask(self):
@@ -123,12 +131,14 @@ class AICommandDialog(QDialog):
         if self.busy or self.refresh() or not command:
             return False
         self.busy = True
+        self.ran = True
         self.steps = []
         self.step_list.clear()
         self.problems.setVisible(False)
         self.run_btn.setEnabled(False)
         self.ask_btn.setEnabled(False)
         self.status.setText("AI 正在想要怎麼做…")
+        self._sync_hint()
         self.asked_cues = len(self.player.cues)
         conn = aiassist.connection(aiassist.settings_of(self.player._config))
         system, user = aicommand.build_prompt(command, self.asked_cues)

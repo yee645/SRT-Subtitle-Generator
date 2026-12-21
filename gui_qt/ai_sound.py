@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from gui_qt import ai_setup
+from gui_qt import ai_empty, ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
 from subtitle import aiassist, aisound
@@ -21,6 +21,7 @@ from subtitle import aiassist, aisound
 INTRO = ("AI 照字幕建議配樂與音效，在你的全域素材庫裡找最對得上的聲音；勾著的按〔放上音樂軌〕才會放"
          "（音效放在那一句開始，配樂從頭），一步就能復原。素材庫裡沒有的會照列，可以照搜尋詞自己找。")
 MAX_TOKENS = 4000
+EMPTY_HINT = "按〔開始〕之後，AI 推薦的配樂與音效會列在這裡；勾選後按〔放上音樂軌〕才會放。"
 
 
 class SoundRow(QFrame):
@@ -63,6 +64,7 @@ class AISoundDialog(QDialog):
         self.fixes = []
         self.rows = []
         self.busy = False
+        self.ran = False  # E-28a：跑過一次就不再顯示空清單說明
         self.stopped = False
         self.batch_total = 0
         self.errors = []
@@ -87,6 +89,7 @@ class AISoundDialog(QDialog):
         self.list_lay.setContentsMargins(0, 0, 8, 0)
         self.list_lay.setSpacing(4)
         self.list_lay.addStretch(1)
+        self.empty_hint = ai_empty.install(self.list_lay, EMPTY_HINT)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -143,7 +146,12 @@ class AISoundDialog(QDialog):
         self.start_btn.setEnabled(not why and not self.busy)
         if not self.busy and not self.fixes and not self.status.text():
             self.status.setText("按〔開始〕送出；第一次送出就是同意上面寫的。")
+        self._sync_hint()
         return why
+
+    def _sync_hint(self):
+        """結果清單空的時候顯示說明（E-28a）。"""
+        ai_empty.sync(self.empty_hint, bool(self.rows), self.busy, self.ran)
 
     # ---- 送出 ----
     def start(self):
@@ -157,6 +165,8 @@ class AISoundDialog(QDialog):
         self.batch_total = len(self.queue)
         self.errors, self.stopped = [], False
         self.busy = True
+        self.ran = True
+        self._sync_hint()
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.apply_btn.setEnabled(False)
@@ -217,6 +227,7 @@ class AISoundDialog(QDialog):
         row.go_btn.clicked.connect(lambda _c=False, r=row: self.preview(r))
         self.list_lay.insertWidget(self.list_lay.count() - 1, row)
         self.rows.append(row)
+        self._sync_hint()
         self.fixes.append(fix)
 
     def _clear_rows(self):

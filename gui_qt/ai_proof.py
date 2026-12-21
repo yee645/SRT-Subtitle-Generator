@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from gui_qt import ai_setup
+from gui_qt import ai_empty, ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
 from gui_qt.timeline import palette_theme
@@ -38,6 +38,7 @@ def diff_html(old, new, theme="light"):
         else:
             parts.append(text)
     return "".join(parts)
+EMPTY_HINT = "按〔開始校對〕之後，AI 建議改的句子會列在這裡；勾選後按〔套用勾選的〕才會改。"
 
 
 class FixRow(QFrame):
@@ -87,6 +88,7 @@ class AIProofDialog(QDialog):
         self.fixes = []
         self.rows = []
         self.busy = False
+        self.ran = False  # E-28a：跑過一次就不再顯示空清單說明
         self.stopped = False
         self.batch_total = 0
         self.errors = []
@@ -111,6 +113,7 @@ class AIProofDialog(QDialog):
         self.list_lay.setContentsMargins(0, 0, 8, 0)
         self.list_lay.setSpacing(4)
         self.list_lay.addStretch(1)
+        self.empty_hint = ai_empty.install(self.list_lay, EMPTY_HINT)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -164,7 +167,12 @@ class AIProofDialog(QDialog):
         self.start_btn.setEnabled(not why and not self.busy)
         if not self.busy and not self.fixes and not self.status.text():
             self.status.setText("按〔開始校對〕送出；第一次送出就是同意上面寫的。")
+        self._sync_hint()
         return why
+
+    def _sync_hint(self):
+        """結果清單空的時候顯示說明（E-28a）。"""
+        ai_empty.sync(self.empty_hint, bool(self.rows), self.busy, self.ran)
 
     # ---- 送出 ----
     def start(self):
@@ -177,6 +185,8 @@ class AIProofDialog(QDialog):
         self.batch_total = len(self.queue)
         self.errors, self.stopped = [], False
         self.busy = True
+        self.ran = True
+        self._sync_hint()
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.apply_btn.setEnabled(False)
@@ -234,6 +244,7 @@ class AIProofDialog(QDialog):
         row.rule_btn.clicked.connect(lambda _c=False, r=row: self.save_rule(r))
         self.list_lay.insertWidget(self.list_lay.count() - 1, row)
         self.rows.append(row)
+        self._sync_hint()
         self.fixes.append(fix)
 
     def _clear_rows(self):
