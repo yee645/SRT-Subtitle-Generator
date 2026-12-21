@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from gui_qt import ai_empty, ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
+from gui_qt.elide_check import ElidedCheckBox
 from subtitle import aicuts, aiassist
 
 INTRO = ("AI 找離題、重複、口誤重講、可以剪掉的段落；勾著的按〔加成剪點〕才會變成剪點（不動原片，可以停用、拖邊、"
@@ -32,7 +33,7 @@ class CutRow(QFrame):
         self.setObjectName("aiCutRow")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 2)
-        self.box = QCheckBox(aicuts.describe(fix))
+        self.box = ElidedCheckBox(aicuts.describe(fix))  # E-28b：太長時尾端省略，〔聽聽看〕不被推出去
         self.box.setChecked(True)
         self.box.setToolTip(self.box.text())
         lay.addWidget(self.box, 1)

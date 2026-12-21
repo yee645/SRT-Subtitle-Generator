@@ -10,12 +10,13 @@ AI 助手沒開、「剪輯建議」關掉、只限本機用雲端、沒開影�
 """
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from gui_qt import ai_empty, ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
+from gui_qt.elide_check import ElidedCheckBox
 from subtitle import aiassist, aisound
 
 INTRO = ("AI 照字幕建議配樂與音效，在你的全域素材庫裡找最對得上的聲音；勾著的按〔放上音樂軌〕才會放"
@@ -33,13 +34,11 @@ class SoundRow(QFrame):
         self.setObjectName("aiSoundRow")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 2)
-        self.box = QCheckBox(aisound.describe(fix))
+        self.box = ElidedCheckBox(aisound.describe(fix))  # E-28b：太長時尾端省略，〔聽聽看〕不被推出去
         self.box.setChecked(bool(fix["path"]))
         self.box.setEnabled(bool(fix["path"]))
         self.box.setToolTip(self.box.text() + (f"\n{fix['path']}" if fix["path"] else
                                                "\n素材庫裡沒有對得上的：可以照這些搜尋詞自己找"))
-        # 字太長時截掉（完整的在提示裡），〔聽聽看〕永遠看得到、不出現橫向捲軸
-        self.box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(self.box, 1)
         self.go_btn = QPushButton("聽聽看")
         self.go_btn.setToolTip("播放頭跳到這一句的開頭（配樂跳到片頭）")
