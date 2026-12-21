@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from gui_qt import ai_setup
+from gui_qt import ai_empty, ai_setup
 from gui_qt import ai_dialog
 from gui_qt.ai_dialog import AIJob
 from subtitle import aiassist, aihighlights
@@ -20,6 +20,7 @@ from subtitle import aiassist, aihighlights
 INTRO = ("AI 挑出適合單獨剪成短片的精華段落；勾著的按〔加進切片籃〕才會加，之後在切片籃一次輸出（直式也行）。"
          "AI 只看得到字幕、看不到畫面，先按〔聽聽看〕再決定。")
 MAX_TOKENS = 4000
+EMPTY_HINT = "按〔開始〕之後，AI 挑出的精華段落會列在這裡；勾選後按〔加進切片籃〕才會加。"
 
 
 class ClipRow(QFrame):
@@ -56,6 +57,7 @@ class AIHighlightsDialog(QDialog):
         self.fixes = []
         self.rows = []
         self.busy = False
+        self.ran = False  # E-28a：跑過一次就不再顯示空清單說明
         self.stopped = False
         self.batch_total = 0
         self.errors = []
@@ -80,6 +82,7 @@ class AIHighlightsDialog(QDialog):
         self.list_lay.setContentsMargins(0, 0, 8, 0)
         self.list_lay.setSpacing(4)
         self.list_lay.addStretch(1)
+        self.empty_hint = ai_empty.install(self.list_lay, EMPTY_HINT)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -135,7 +138,12 @@ class AIHighlightsDialog(QDialog):
         self.start_btn.setEnabled(not why and not self.busy)
         if not self.busy and not self.fixes and not self.status.text():
             self.status.setText("按〔開始〕送出；第一次送出就是同意上面寫的。")
+        self._sync_hint()
         return why
+
+    def _sync_hint(self):
+        """結果清單空的時候顯示說明（E-28a）。"""
+        ai_empty.sync(self.empty_hint, bool(self.rows), self.busy, self.ran)
 
     # ---- 送出 ----
     def start(self):
@@ -148,6 +156,8 @@ class AIHighlightsDialog(QDialog):
         self.batch_total = len(self.queue)
         self.errors, self.stopped = [], False
         self.busy = True
+        self.ran = True
+        self._sync_hint()
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.apply_btn.setEnabled(False)
@@ -207,6 +217,7 @@ class AIHighlightsDialog(QDialog):
         row.go_btn.clicked.connect(lambda _c=False, r=row: self.preview(r))
         self.list_lay.insertWidget(self.list_lay.count() - 1, row)
         self.rows.append(row)
+        self._sync_hint()
         self.fixes.append(fix)
 
     def _clear_rows(self):
