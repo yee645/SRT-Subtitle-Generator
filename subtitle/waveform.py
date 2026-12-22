@@ -50,8 +50,26 @@ _HEADER = struct.Struct("<8sII")  # magic、每秒格數、格數
 _READ_BINS = 2000
 
 
+# E-29a：給使用者看的原因只寫白話；ffmpeg 的原文放在 detail，不出現在畫面上
+NO_AUDIO = "沒有聲音軌"
+UNREADABLE = "解不出音訊（檔案無法讀取）"
+_NO_STREAM_MARKS = ("does not contain any stream", "matches no streams")
+
+
 class WaveformError(RuntimeError):
-    """解不出音訊（沒有音軌、檔案壞掉、沒有 ffmpeg）。"""
+    """解不出音訊（沒有音軌、檔案壞掉、沒有 ffmpeg）。detail＝ffmpeg 最後一行原文；no_audio＝確定是沒有聲音軌。"""
+
+    def __init__(self, message, detail="", no_audio=False):
+        super().__init__(message)
+        self.detail = detail
+        self.no_audio = no_audio
+
+
+def decode_failure(stderr_text):
+    """ffmpeg 解不出任何樣本時的 WaveformError：分得出「沒有聲音軌」就這樣寫，其餘一律「檔案無法讀取」。"""
+    lines = stderr_text.strip().splitlines()
+    no_audio = any(mark in stderr_text for mark in _NO_STREAM_MARKS)
+    return WaveformError(NO_AUDIO if no_audio else UNREADABLE, detail=lines[-1] if lines else "", no_audio=no_audio)
 
 
 class WaveformCancelled(RuntimeError):
@@ -192,9 +210,7 @@ def compute_peaks(media_path: str,
         mins.append(min(tail))
         maxs.append(max(tail))
     if not len(mins):
-        detail = stderr.decode("utf-8", errors="ignore").strip().splitlines()
-        raise WaveformError("解不出音訊（沒有音軌或檔案無法讀取）"
-                            + (f"：{detail[-1]}" if detail else ""))
+        raise decode_failure(stderr.decode("utf-8", errors="ignore"))
     if progress_cb is not None:
         progress_cb(1.0)
     return Peaks(rate, mins, maxs)

@@ -107,6 +107,7 @@ from subtitle import insertclip, mediabin, overlaydrag, overlaylayers, trackpast
 from subtitle import canvasaspect, colornames, effectdrop, reveal, subbox, texttrack, vfx
 from subtitle import keyframes as keyframes_mod
 from subtitle import silencecut
+from subtitle import waveform as waveform_mod
 from gui_qt import silence_worker
 from subtitle import clipbasket, concatcopy, cueanim, cueedit, cutmarks, jumpcut, markexport, outputspec, picture, playhead, shorts
 from subtitle.audio import DEFAULT_TARGET_LUFS
@@ -3976,7 +3977,9 @@ class PlayerPanel(QWidget):
             else:
                 self.timeline.set_filmstrip(None, note)
             return
-        if kind == "wave":
+        if kind == "wave" and reason == waveform_mod.NO_AUDIO:  # E-29a：沒有聲音軌是正常的片子，不寫成錯誤
+            self.timeline.set_peaks(None, NO_AUDIO_NOTE)
+        elif kind == "wave":
             self.timeline.set_peaks(None, f"這支影片沒有可畫的波形（{reason}）")
         else:
             self.timeline.set_filmstrip(None, f"這支影片抽不出縮圖（{reason}）")
@@ -4728,6 +4731,8 @@ class CutExporter(QObject):
 
 
 logger = logging.getLogger(__name__)
+# E-29a：片子沒有聲音軌時聲音列寫的話（不是錯誤，不附 ffmpeg 原文）
+NO_AUDIO_NOTE = "這支影片沒有聲音軌（只有畫面），聲音這一列沒有波形可畫"
 # E-12b：疊加畫面的不透明度
 OPACITY_TIP = "疊上去的畫面多不透明：100%＝完全蓋住，調低變半透明（浮水印、子母畫面），預覽與輸出一樣"
 
