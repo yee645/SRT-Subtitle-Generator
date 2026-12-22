@@ -29,7 +29,7 @@ import subprocess
 import tempfile
 import threading
 
-from PySide6.QtCore import QMimeData, QObject, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QMimeData, QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
@@ -46,6 +46,9 @@ from subtitle import mediabin
 from subtitle import netpolicy
 
 THUMB_SIZE = QSize(112, 63)  # 16:9
+NAME_LINES = 2   # E-29b：格子上的名字最多幾行（下面再一行長度）
+TILE_PAD = 10   # 選取框與上下間距（E-18g 的 4＋6）
+TILE_TEXT_MARGIN = 16  # 名字左右留白：清單畫字的寬度跟縮圖一樣（格子寬減 16）
 EMPTY_TEXT = "匯入影片、圖片、聲音之後排在這裡：拖到下面的時間軸上，或選好按〔加到播放頭〕。"
 KIND_ICONS = {"video": "film", "image": "image", "audio": "music"}
 GLOBAL_EMPTY_TEXT = ("全域素材庫是空的：按〔匯入素材…〕把常用的音樂、音效、圖片、片頭複製一份進來，"
@@ -145,7 +148,14 @@ class _Probe(QObject):
 
 
 class _BinList(QListWidget):
-    """拖出去的是檔案路徑（file:// 網址）：時間軸、別的程式都認得。"""
+    """拖出去的是檔案路徑（file:// 網址）：時間軸、別的程式都認得。字級換了發 fontChanged（E-29b）。"""
+
+    fontChanged = Signal()
+
+    def changeEvent(self, event):  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.FontChange:
+            self.fontChanged.emit()
 
     def mimeData(self, items):  # noqa: N802
         data = QMimeData()
@@ -339,14 +349,13 @@ class MediaBin(QWidget):
         self.list.setObjectName("mediaBinList")  # E-18g：選取時整格（縮圖＋名字）框起來，樣式在 theme.py
         self.list.setViewMode(QListWidget.IconMode)
         self.list.setIconSize(THUMB_SIZE)
-        self.list.setGridSize(QSize(THUMB_SIZE.width() + 16, THUMB_SIZE.height() + 48))  # E-18g：選取框 2px 上下各佔一點，名字＋長度兩行照樣放得下
+        self._fit_grid()  # E-29b：格子高度照字級算，名字兩行＋長度一行放得下
         self.list.setResizeMode(QListWidget.Adjust)
         self.list.setMovement(QListWidget.Static)
         self.list.setWordWrap(True)
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.setDragEnabled(True)
         self.list.setDragDropMode(QAbstractItemView.DragOnly)
-        self.list.setMinimumHeight(2 * self.list.gridSize().height() + 8)  # 兩排放得下
         self.empty_label = QLabel(EMPTY_TEXT)
         self.empty_label.setWordWrap(True)
         self.empty_label.setProperty("secondary", True)
@@ -431,6 +440,7 @@ class MediaBin(QWidget):
             timeline.filesDropped.connect(self._on_timeline_drop)
         self._fill_categories()
         self._refresh()
+        self.list.fontChanged.connect(self._on_font_changed)  # E-29b：換字級重算格子
 
     # ----- 專案／全域 -----
     def set_scope(self, scope):
@@ -972,6 +982,24 @@ class MediaBin(QWidget):
         return len(gone)
 
     # ----- 畫面 -----
+    def _fit_grid(self):
+        """E-29b：格子高度＝縮圖＋（名字 NAME_LINES 行＋長度一行）照現在的字算；清單至少放得下兩排。"""
+        lines = NAME_LINES + 1
+        grid = QSize(THUMB_SIZE.width() + 16, THUMB_SIZE.height() + lines * self.list.fontMetrics().lineSpacing() + TILE_PAD)
+        self.list.setGridSize(grid)
+        self.list.setMinimumHeight(2 * grid.height() + 8)  # 兩排放得下
+        return grid
+
+    def _on_font_changed(self):
+        self._fit_grid()
+        self._refresh()
+
+    def tile_text(self, label, length):
+        """格子上的字：名字照格子寬度斷成最多 NAME_LINES 行（放不下中間省略），下面一行是長度。"""
+        width = self.list.gridSize().width() - TILE_TEXT_MARGIN
+        lines = mediabin.wrap_name(label, self.list.fontMetrics().horizontalAdvance, width, NAME_LINES)
+        return "\n".join(lines + ([length] if length else []))
+
     def _refresh(self):
         keep = set(self.selected_paths())
         self.list.blockSignals(True)
@@ -981,7 +1009,7 @@ class MediaBin(QWidget):
             for path, kind, label, seconds, tip in shown:
                 info = self.info.get(path, {})
                 length = mediabin.duration_label(seconds)
-                item = QListWidgetItem(f"{label}\n{length}" if length else label)
+                item = QListWidgetItem(self.tile_text(label, length))
                 item.setData(Qt.UserRole, path)
                 item.setToolTip(tip)
                 thumb = info.get("thumb")
