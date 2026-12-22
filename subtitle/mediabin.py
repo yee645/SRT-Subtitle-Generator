@@ -127,6 +127,46 @@ def duration_label(seconds):
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
+ELLIPSIS = "…"
+
+
+def _cut_middle(text, measure, width):
+    """把 text 中間換成「…」直到寬度放得下（頭尾各留一半，副檔名與開頭都看得到）。"""
+    if measure(text) <= width:
+        return text
+    head, tail = len(text) // 2, len(text) - len(text) // 2
+    while head + tail > 0:
+        if tail >= head and tail > 0:
+            tail -= 1
+        else:
+            head -= 1
+        shown = text[:head] + ELLIPSIS + (text[len(text) - tail:] if tail else "")
+        if measure(shown) <= width:
+            return shown
+    return ELLIPSIS
+
+
+def wrap_name(label, measure, width, max_lines=2):
+    """
+    E-29b：素材格子上的名字照寬度一個字一個字斷行，最多 max_lines 行；放不下時最後一行把中間換成「…」
+    （開頭與副檔名照樣看得到）。measure＝量字寬的函式（畫面上是 fontMetrics().horizontalAdvance）。
+    回傳每一行的字串。
+    """
+    lines, current = [], ""
+    for char in label:
+        if current and measure(current + char) > width:
+            lines.append(current)
+            current = char
+        else:
+            current += char
+    if current:
+        lines.append(current)
+    if len(lines) <= max_lines:
+        return lines
+    keep = lines[:max_lines - 1]
+    return keep + [_cut_middle("".join(lines[max_lines - 1:]), measure, width)]
+
+
 def file_filter():
     """檔案對話框的篩選字串：三種一起、各自一種、所有檔案。"""
     def globs(exts):
