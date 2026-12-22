@@ -49,6 +49,7 @@ else:
 
     from gui_qt import app as qt_app  # noqa: E402
     from gui_qt import timeline as tl  # noqa: E402
+    from gui_qt.player import NO_AUDIO_NOTE  # noqa: E402
     from subtitle import filmstrip, waveform  # noqa: E402
 
     app = QApplication.instance() or QApplication([])
@@ -280,8 +281,9 @@ else:
                     "color=gray:s=160x90:r=30:d=3", "-an", "-c:v", "libx264",
                     "-preset", "ultrafast", silent], check=True)
     panel.open_video(silent)
-    check("沒有音軌 → 波形列寫出原因、縮圖照常",
-          wait_until(lambda: panel.timeline.filmstrip is not None and "沒有可畫的波形" in panel.timeline.wave_note)
+    check("沒有音軌 → 波形列寫出原因（E-29a：白話、不附 ffmpeg 原文）、縮圖照常",
+          wait_until(lambda: panel.timeline.filmstrip is not None and panel.timeline.wave_note == NO_AUDIO_NOTE)
+          and "Error" not in panel.timeline.wave_note and "ffmpeg" not in panel.timeline.wave_note
           and panel.timeline.peaks is None, panel.timeline.wave_note)
 
     # 連開兩支：最後畫的是第二支
