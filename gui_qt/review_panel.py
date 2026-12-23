@@ -99,6 +99,8 @@ EXPORTS = (("edl", "匯出 EDL（進剪輯軟體）", "_粗剪", ".edl"), ("srt"
 LIST_TITLE = "段落清單（雙擊或空白鍵切換保留／捨棄）"
 # E-18b：清單沒東西時表格裡寫下一步（還沒分析／這個篩選沒有段落）
 LIST_EMPTY = "還沒分析：按上面的〔開始分析〕，每一段會列在這裡。"
+# E-30b：段落色條還沒有段落時寫在條上的說明（四頁籤；剪輯器空的時候整條藏起來）
+STRIP_EMPTY = "分析後整支素材照段落排成色塊（顏色見下面的圖例），點色塊跳到那一段"
 LIST_NO_MATCH = "這個篩選沒有段落：改選「全部」看全部。"
 EMPTY_LIST_HEIGHT = 150  # 剪輯器裡清單沒東西時的高度：底下那一排按鈕整排看得到（E-17a 要清單露出 150px）
 FILTERS = (("all", "全部"), ("highlight", "只看精彩"), ("review", "只看待審視"))
@@ -293,6 +295,12 @@ class SegmentStrip(QWidget):
         self.items, self.total, self.current = list(items), float(total or 0.0), current
         self.update()
 
+    def empty_text(self):
+        """還沒有段落時條上寫的字（放不下就尾端省略）；有段落時是空字串。"""
+        if self.items:
+            return ""
+        return self.fontMetrics().elidedText(STRIP_EMPTY, Qt.ElideRight, max(self.width() - 16, 0))
+
     def spans(self):
         """每一段的 (左, 右) 像素（至少 2px 寬，短的段落也點得到）。"""
         total = max(self.total, max((i["end"] for i in self.items), default=0.0), 0.1)
@@ -310,6 +318,9 @@ class SegmentStrip(QWidget):
     def paintEvent(self, _event):  # noqa: N802
         painter = QPainter(self)
         painter.fillRect(self.rect(), self.palette().color(QPalette.AlternateBase))
+        if not self.items:
+            painter.setPen(self.palette().color(QPalette.PlaceholderText))
+            painter.drawText(self.rect().adjusted(8, 0, -8, 0), Qt.AlignCenter, self.empty_text())
         for n, ((x0, x1), item) in enumerate(zip(self.spans(), self.items)):
             color = QColor(self.colors[review.categorize(item)])
             if not item["keep"]:
