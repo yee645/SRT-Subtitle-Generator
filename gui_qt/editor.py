@@ -2698,6 +2698,7 @@ class EditorWindow(MainWindow):
         out.page_note.hide()  # 寫的是四頁籤的位置（②④）；各段自己有說明
         # E-19a：最上面先選用途，一次設好下面兩段的規格與燒錄
         self.export_purpose = export_purpose.PurposeRow(p, out)
+        out.unwrap_scroll()  # E-30a：這個視窗自己會捲動，④的捲動區域不用
         section("finish", "一鍵完成輸出", EXPORT_NOTES["finish"], self.export_purpose, out)
         out.show()  # 原本在④頁籤裡（收起來的那一份外殼）
         out.output_box.setTitle("")  # 段落標題已經寫了
