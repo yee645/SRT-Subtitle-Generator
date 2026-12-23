@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
+from gui_qt.fit_scroll import FitPage, FitScroll
 from gui_qt.places import here
 from subtitle import branding, exporter, finishplan, importer, outputspec, pipeline, reveal
 from subtitle.audio import MAX_TARGET_LUFS, MIN_TARGET_LUFS, clamp_target
@@ -202,10 +203,17 @@ class OutputPanel(QWidget):
         row.addStretch(1)
         section.addLayout(row)
         inner.addWidget(self.single_section)
-        layout.addWidget(box)
         from gui_qt.branding_box import BrandingBox
         self.branding = BrandingBox(player, other_busy=self.busy)
-        layout.addWidget(self.branding)
+        # E-30a：輸出設定與品牌套版放進「放不下才捲動」的區域；視窗矮（1366×768 筆電）時捲動，
+        # 不再把〔匯出 SRT…〕這排按鈕與小標題壓扁。進度與結果照舊在下面
+        self.body_page = FitPage()
+        body = QVBoxLayout(self.body_page)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.addWidget(box)
+        body.addWidget(self.branding)
+        self.body_scroll = FitScroll(self.body_page)
+        layout.addWidget(self.body_scroll)
 
         # 進度與結果包成一塊（剪輯器的匯出視窗把它釘在最下面，捲到哪一段都看得到）
         self.status_area = QWidget()
@@ -249,6 +257,13 @@ class OutputPanel(QWidget):
                 worker.failed.connect(lambda message, k=kind: self._on_timeline_failed(k, message))
         player.cuesChanged.connect(self.refresh)
         self.refresh()
+
+    def unwrap_scroll(self):
+        """E-30a：剪輯器的匯出視窗自己會捲動：把輸出設定從④的捲動區域拿出來直接排進面板，捲動區域藏起來（不做捲動裡再捲動）。"""
+        layout = self.layout()
+        layout.insertWidget(layout.indexOf(self.body_scroll), self.output_box)
+        self.body_scroll.hide()
+        return self.output_box
 
     @staticmethod
     def _heading(text):
