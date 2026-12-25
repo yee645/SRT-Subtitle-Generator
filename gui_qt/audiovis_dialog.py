@@ -18,7 +18,7 @@ import re
 import threading
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QColorDialog, QComboBox, QDialog, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
@@ -121,6 +121,9 @@ class AudioVisDialog(QDialog):
         grid.addWidget(self.color_edit, 0, 3)
         self.color_btn = QPushButton("選顏色…")
         grid.addWidget(self.color_btn, 0, 4)
+        # E-31b：按鈕上畫目前的波形顏色（色碼打錯時不畫），不用只看 #RRGGBB 猜顏色
+        self.color_edit.textChanged.connect(lambda _t: self._sync_swatch())
+        self._sync_swatch()
         grid.addWidget(QLabel("解析度："), 1, 0)
         size = QHBoxLayout()
         self.width_spin = QSpinBox()
@@ -239,6 +242,16 @@ class AudioVisDialog(QDialog):
         path = self._ask_background_path()
         if path:
             self.bg_edit.setText(path)
+
+    def _sync_swatch(self):
+        """〔選顏色…〕上的色塊跟著色碼欄；色碼不合法就拿掉色塊。回傳畫上去的色碼（沒畫是 ""）。"""
+        text = self.color_edit.text().strip()
+        maker = getattr(self.player, "_swatch", None)
+        if _HEX_RE.match(text) and callable(maker):
+            self.color_btn.setIcon(maker(text))
+            return text
+        self.color_btn.setIcon(QIcon())
+        return ""
 
     def _choose_color(self):
         current = self.color_edit.text().strip()
