@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from gui_qt import ai_empty
 from gui_qt.places import here
 from subtitle import netpolicy, pipeline
 from subtitle.burner import ffmpeg_available
@@ -46,6 +47,10 @@ NO_KEY = "轉寫設定是用 OpenAI，但還沒有金鑰：請先按主視窗右
 DECLINED = "沒有開始：沒有同意把聲音送到 OpenAI。"
 SETTINGS_NOTE = "模型、提示詞與金鑰照一般版的「轉寫設定」；輸出格式、燒錄與輸出資料夾照④的「輸出設定」，要改請到④。"
 
+
+# E-31b：結果表空的時候寫在表中間的說明
+RESULT_EMPTY = "按〔開始批次〕後，每一支的結果（成功與輸出的檔案，或沒成功的原因）會列在這裡；雙擊成功的那支在②開啟。"
+RESULT_BUSY = "處理中：全部做完後，每一支的結果會列在這裡。"
 
 class BatchWorker(QObject):
     """背景執行緒跑 pipeline.run_batch；停止＝做完這一支就不再開始下一支。busy 由畫面那邊放下。"""
@@ -168,6 +173,7 @@ class BatchDialog(QDialog):
         self.result_tree.setColumnWidth(0, 300)
         self.result_tree.setMinimumHeight(120)
         layout.addWidget(self.result_tree, 1)
+        self.result_empty = ai_empty.overlay(self.result_tree, here(self, RESULT_EMPTY))  # E-31b：還沒跑過時結果表不是一片空白
 
         buttons = QHBoxLayout()
         self.start_btn = QPushButton("開始批次")
@@ -264,6 +270,7 @@ class BatchDialog(QDialog):
         config = self.run_config()
         plan = pipeline.generation_plan(config, self.mode())
         busy = self.worker.busy
+        ai_empty.sync(self.result_empty, self.result_tree.topLevelItemCount() > 0, busy, False, RESULT_BUSY)
         lines = []
         blocked = netpolicy.blocked_reason("transcribe_api", self.config_data) if plan["api"] else ""
         if blocked:  # E-11h1：只限本機

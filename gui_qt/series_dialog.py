@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout,
 )
 
+from gui_qt import ai_empty
 from gui_qt.places import here
 from subtitle import seriescheck as sc
 from subtitle.burner import ffmpeg_available
@@ -60,6 +61,10 @@ def summary_text(result):
         return f"比對完成：{count} 項在整批之間不一致，詳見報告。"
     return "比對完成：整批各項指標彼此一致。"
 
+
+# E-31a：影片清單與比對報告空的時候的說明
+FILES_EMPTY = "按〔加入影片…〕或〔加入②開著的影片〕，把同一系列的影片加進來（至少 2 支）。"
+REPORT_EMPTY = "加好影片按〔開始比對〕，哪一支的響度、亮度或色調跟其他支差太多會寫在這裡。"
 
 class SeriesWorker(QObject):
     """背景執行緒跑 `seriescheck.analyze_series`。busy 由畫面那邊（主執行緒）收到結果時才放下。"""
@@ -112,6 +117,7 @@ class SeriesDialog(QDialog):
         self.file_list.setMinimumHeight(90)
         self.file_list.setMaximumHeight(130)  # 多出來的高度給報告
         files_layout.addWidget(self.file_list)
+        self.files_empty = ai_empty.overlay(self.file_list, here(self, FILES_EMPTY))  # E-31a：清單空的時候寫要做什麼
         row = QHBoxLayout()
         self.add_btn = QPushButton("加入影片…")
         self.add_btn.clicked.connect(lambda _c=False: self.add_files())
@@ -164,6 +170,7 @@ class SeriesDialog(QDialog):
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setMinimumHeight(180)
+        self.report.setPlaceholderText(here(self, REPORT_EMPTY))  # E-31a
         report_layout.addWidget(self.report)
         layout.addWidget(report_box, 1)
 
@@ -258,6 +265,7 @@ class SeriesDialog(QDialog):
     def _update_buttons(self):
         busy = self.worker.busy
         has = self.file_list.count() > 0
+        ai_empty.sync(self.files_empty, has, False, False)
         for widget in (self.add_btn, *self.spins.values()):
             widget.setEnabled(not busy)
         self.add_current_btn.setEnabled(not busy and bool(self._current_media()))
