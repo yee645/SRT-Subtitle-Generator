@@ -12,11 +12,13 @@ Xin：匯出要可以選大至檔案類型、小至採樣率等細節，參考 A
 
 顏色一律走主題（次要文字用 `secondary` 屬性），不寫死顏色。
 """
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
     QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from gui_qt.fit_scroll import FitPage, FitScroll
 from subtitle import outputspec
 
 TITLE = "匯出設定"
@@ -77,7 +79,11 @@ class ExportSettingsDialog(QDialog):
         self._filling = False
         self.combos = {}
         self.numbers = {}
-        layout = QVBoxLayout(self)
+        # E-32c：欄位與說明放進「放不下才捲動」的區域（字級特大時要 750px，1366×768 筆電放不下），
+        # 〔恢復預設〕〔套用〕〔取消〕留在外面，一直看得到
+        page = FitPage()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         note = QLabel(NOTE)
         note.setWordWrap(True)
         note.setProperty("secondary", True)
@@ -111,15 +117,44 @@ class ExportSettingsDialog(QDialog):
         self.ok_btn = buttons.button(QDialogButtonBox.Ok)
         self.ok_btn.setText("套用")
         self.ok_btn.setProperty("role", "primary")
-        buttons.button(QDialogButtonBox.Cancel).setText("取消")
+        self.cancel_btn = buttons.button(QDialogButtonBox.Cancel)
+        self.cancel_btn.setText("取消")
         self.reset_btn = QPushButton("恢復預設")
         self.reset_btn.setToolTip("回到預設：MP4、H.264、固定品質標準、AAC 192k（跟以前輸出的一樣）")
         self.reset_btn.clicked.connect(lambda _c=False: self.set_spec(outputspec.DEFAULT))
         buttons.addButton(self.reset_btn, QDialogButtonBox.ResetRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.buttons = buttons
+        self.body_scroll = FitScroll(page)
+        outer = QVBoxLayout(self)
+        outer.addWidget(self.body_scroll, 1)
+        outer.addWidget(buttons)
+        self._fitted = False
         self.set_spec(spec)
+
+    def showEvent(self, event):  # noqa: N802
+        """第一次打開時套好樣式表、字級之後才量得準：那時才照內容定大小。"""
+        super().showEvent(event)
+        if not self._fitted:
+            self._fitted = True
+            QTimer.singleShot(0, self._fit_to_screen)
+
+    def _fit_to_screen(self):
+        """E-32c：照內容要的高度開，最高到螢幕可用的高度（放不下的捲動）；回傳 (寬, 高)。"""
+        need = self.body_scroll.sizeHint()  # 最少要的大小＋直捲軸的寬
+        page_height = max(self.body_scroll.widget().sizeHint().height(), need.height())  # 欄位照建議高度、不壓扁
+        outer = self.layout()
+        margins = outer.contentsMargins()
+        buttons = self.buttons.sizeHint().height() + outer.spacing()
+        width = max(need.width() + margins.left() + margins.right(), MIN_WIDTH, self.width())
+        height = page_height + 2 * self.body_scroll.frameWidth() + buttons + margins.top() + margins.bottom()
+        screen = self.screen()
+        if screen is not None:
+            room = screen.availableGeometry()
+            width, height = min(width, room.width()), min(height, room.height())
+        self.resize(width, height)
+        return width, height
 
     # ----- 欄位 -----
     def _combo(self, field):
