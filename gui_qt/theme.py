@@ -19,6 +19,23 @@ def tokens(theme):
     return TOKENS[theme if theme in TOKENS else "light"]
 
 
+def warning_css(theme):
+    """E-32a：自己設樣式的提醒字（沒有 ffmpeg 這類）用色票的 warning，不寫死色碼。"""
+    return f"color: {tokens(theme)['warning']};"
+
+
+def banner_css(theme):
+    """
+    E-32a：四頁籤頁籤上方兩條提示列的樣式（剪輯器改用整份樣式表，見 stylesheet）。
+    回傳 {"ffmpeg": ..., "update": ...}：缺 ffmpeg 用 warning／warning.bg；有新版用 accent.soft 底、text.primary 字。
+    """
+    t = tokens(theme)
+    return {
+        "ffmpeg": f"#ffmpegBanner {{ background: {t['warning.bg']}; }} #ffmpegBanner QLabel {{ color: {t['warning']}; }}",
+        "update": f"#updateBanner {{ background: {t['accent.soft']}; }} #updateBanner QLabel {{ color: {t['text.primary']}; }}",
+    }
+
+
 def palette(theme):
     """照色票做的調色盤（Fusion 用）。"""
     t = tokens(theme)

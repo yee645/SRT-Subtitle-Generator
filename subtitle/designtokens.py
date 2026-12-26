@@ -97,6 +97,7 @@ TEXT_PAIRS = (
     ("text.secondary", "bg.panel"), ("text.secondary", "bg.raised"),
     ("accent.text", "accent"), ("accent.text", "accent.hover"),
     ("warning", "warning.bg"),
+    ("text.primary", "accent.soft"),  # E-32a：四頁籤「有新版」提示列
     # 時間軸方塊上的字（E-2）：字幕塊、疊加、音樂與波形同色、剪點列的方塊
     ("track.text", "track.subtitle"), ("track.text", "track.overlay"), ("track.text", "track.audio"),
     ("track.text", "track.cut"), ("track.text", "track.title"),

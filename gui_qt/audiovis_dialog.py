@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
 )
 
+from gui_qt import theme as theme_mod
 from gui_qt.places import here
 from subtitle import audiovis
 from subtitle.burner import ffmpeg_available
@@ -102,7 +103,7 @@ class AudioVisDialog(QDialog):
 
         self.ffmpeg_label = QLabel(NO_FFMPEG)
         self.ffmpeg_label.setWordWrap(True)
-        self.ffmpeg_label.setStyleSheet("color: #b35c00;")
+        self.ffmpeg_label.setStyleSheet(theme_mod.warning_css(self.player._config.get("theme", "light")))  # E-32a
         self.ffmpeg_label.setVisible(not ffmpeg_available())
         layout.addWidget(self.ffmpeg_label)
 
@@ -326,6 +327,10 @@ class AudioVisDialog(QDialog):
     def close_question(self):
         return ("視覺化影片還在轉換。\n\n現在關掉的話這個檔可能不完整，請不要拿它來用"
                 "（要的話重開之後再轉一次）。還是要關嗎？")
+
+    def showEvent(self, event):  # noqa: N802 —— E-32a：主題可能在關著的時候換過
+        super().showEvent(event)
+        self.ffmpeg_label.setStyleSheet(theme_mod.warning_css(self.player._config.get("theme", "light")))
 
     def closeEvent(self, event):  # noqa: N802
         if self.worker.busy and not self.ask_close_while_rendering():
