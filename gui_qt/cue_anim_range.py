@@ -12,6 +12,9 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout
 
 from subtitle import cueanim
+from subtitle.designtokens import SPACING
+
+ROW_SPACING = SPACING[1]  # 8px：一排裡的字、數字框、按鈕之間
 
 
 class CueAnimRangeDialog(QDialog):
@@ -54,9 +57,10 @@ class CueAnimRangeDialog(QDialog):
             combo.currentIndexChanged.connect(lambda _i: self._refresh())
 
         grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
+        grid.setHorizontalSpacing(ROW_SPACING)
         grid.setVerticalSpacing(6)
         span = QHBoxLayout()
+        span.setSpacing(ROW_SPACING)  # E-32b：格線的水平、垂直間距不同時，放進去的一排不設會變成 0（字貼著數字框）
         span.addWidget(QLabel("第"))
         span.addWidget(self.first_spin)
         span.addWidget(QLabel("句到第"))
@@ -64,6 +68,7 @@ class CueAnimRangeDialog(QDialog):
         span.addWidget(QLabel("句"))
         span.addStretch(1)
         quick = QHBoxLayout()
+        quick.setSpacing(ROW_SPACING)
         quick.addWidget(self.after_btn)
         quick.addWidget(self.all_btn)
         quick.addStretch(1)
