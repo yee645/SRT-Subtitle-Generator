@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 import config
 from gui_qt import dialog_fit
+from gui_qt import theme as theme_mod
 from subtitle.configmerge import changed_sections, merge_for_save
 from subtitle import editorguide, qtguide
 from subtitle.onedirupdate import SENDS as _ONEDIR_SENDS
@@ -301,7 +302,6 @@ class MainWindow(QMainWindow):
 
         self.ffmpeg_banner = QWidget()
         self.ffmpeg_banner.setObjectName("ffmpegBanner")
-        self.ffmpeg_banner.setStyleSheet("#ffmpegBanner { background: #fdf3d7; } #ffmpegBanner QLabel { color: #8a5a00; }")
         row = QHBoxLayout(self.ffmpeg_banner)
         row.setContentsMargins(10, 4, 10, 4)
         label = QLabel(FFMPEG_BANNER)
@@ -311,6 +311,7 @@ class MainWindow(QMainWindow):
         self.ffmpeg_install_btn.clicked.connect(lambda _c=False: self.open_ffmpeg_install())
         row.addWidget(self.ffmpeg_install_btn)
         self.ffmpeg_banner.setVisible(not ffmpeg_available())
+        self.ffmpeg_banner.setStyleSheet(theme_mod.banner_css(self.config_data.get("theme", "light"))["ffmpeg"])  # E-32a
         return self.ffmpeg_banner
 
     # ----- 有新版本的提示（第 11 項第三十階段） -----
@@ -327,8 +328,8 @@ class MainWindow(QMainWindow):
         self.update_info = None
         self.update_banner = QWidget()
         self.update_banner.setObjectName("updateBanner")
-        self.update_banner.setStyleSheet("#updateBanner { background: #e3effd; } #updateBanner QLabel { color: #1a4f8a; }")
         self.update_banner.setToolTip(updatecheck.SENDS)
+        self.update_banner.setStyleSheet(theme_mod.banner_css(self.config_data.get("theme", "light"))["update"])
         row = QHBoxLayout(self.update_banner)
         row.setContentsMargins(10, 4, 10, 4)
         self.update_label = QLabel()
@@ -510,12 +511,19 @@ class MainWindow(QMainWindow):
         self.ocr_dialog.activateWindow()
         return self.ocr_dialog
 
+    def _style_banners(self, theme):
+        """E-32a：兩條提示列跟著主題換（以前寫死淺色，深色主題下是兩條亮黃、亮藍）。剪輯器改用整份樣式表，覆寫成不做事。"""
+        css = theme_mod.banner_css(theme)
+        self.ffmpeg_banner.setStyleSheet(css["ffmpeg"])
+        self.update_banner.setStyleSheet(css["update"])
+
     def toggle_theme(self):
         """深色↔淺色：馬上換（時間軸、審片清單照調色盤重畫），記進這次開啟的設定。回傳換成的主題。"""
         new = "light" if self.config_data.get("theme", "light") == "dark" else "dark"
         self.config_data["theme"] = new  # 關掉 Qt 版時存回 config.json；一般版也讀這一格
         apply_theme(QApplication.instance(), new)
         self.theme_btn.setText(theme_button_text(new))
+        self._style_banners(new)
         self.statusBar().showMessage(f"已切換為{'深色' if new == 'dark' else '淺色'}主題。", 5000)
         return new
 

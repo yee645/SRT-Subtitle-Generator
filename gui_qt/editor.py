@@ -3549,6 +3549,9 @@ class EditorWindow(MainWindow):
                 count += 1
         return count
 
+    def _style_banners(self, theme):
+        """提示列的顏色在設計基準樣式表裡（#ffmpegBanner、#updateBanner），不另外設。"""
+
     def toggle_theme(self):
         new = super().toggle_theme()
         self.apply_editor_theme(new)

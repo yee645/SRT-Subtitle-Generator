@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt import ai_empty
+from gui_qt import theme as theme_mod
 from gui_qt.places import here
 from subtitle import seriescheck as sc
 from subtitle.burner import ffmpeg_available
@@ -106,7 +107,7 @@ class SeriesDialog(QDialog):
         layout = QVBoxLayout(self)
         self.ffmpeg_label = QLabel(NO_FFMPEG)
         self.ffmpeg_label.setWordWrap(True)
-        self.ffmpeg_label.setStyleSheet("color: #b35c00;")
+        self.ffmpeg_label.setStyleSheet(theme_mod.warning_css(self.player._config.get("theme", "light")))  # E-32a
         self.ffmpeg_label.setVisible(not ffmpeg_available())
         layout.addWidget(self.ffmpeg_label)
 
@@ -200,6 +201,7 @@ class SeriesDialog(QDialog):
 
     def showEvent(self, event):  # noqa: N802 —— 打開時更新（②換影片沒有訊號）
         super().showEvent(event)
+        self.ffmpeg_label.setStyleSheet(theme_mod.warning_css(self.player._config.get("theme", "light")))  # 主題可能換過
         self._update_buttons()
 
     # ----- 清單 -----
