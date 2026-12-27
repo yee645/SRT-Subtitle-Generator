@@ -144,6 +144,10 @@ FREE_SUBS_NOTE = ("生成字幕預設用本機 Whisper：在你的電腦上跑�
                   "第一次用會下載語音模型（之後不用）。只有在〔轉寫與金鑰〕裡改用 OpenAI 才要金鑰、照用量收費。\n\n"
                   "開好影片後，按左側「字幕」區的〔生成字幕…〕就能開始；已經有講稿或歌詞，選「文字稿對齊」只對時間。")
 FREE_SUBS_LOCAL_NOW = "\n\n你現在用的就是本機 Whisper。"
+# E-33b：打包好的版本沒有內建 Whisper（第 5 次群體試用：照「不用付費」按下去才發現要裝東西）
+FREE_SUBS_INSTALL = ("\n\n這台電腦還沒裝本機 Whisper：打包好的版本沒有內建，第一次用要先裝 Python 與 openai-whisper"
+                     "（使用說明「方式 B：使用本地 Whisper」有步驟），再到〔轉寫與金鑰〕的「本地 Python」指到那個 python.exe；"
+                     "不想裝的話可以改用 OpenAI（要金鑰）。")
 FREE_SUBS_API_NOW = "\n\n你現在設定成 OpenAI（要金鑰）：想改回免費的本機 Whisper，到〔轉寫與金鑰〕取消「改用 OpenAI」。"
 # 預覽放大（E-6b）：看字幕邊緣、畫面細節；放大時可以用滑鼠拖著看別的地方
 PREVIEW_ZOOMS = (("符合視窗", 1.0), ("放大 2 倍", 2.0), ("放大 4 倍", 4.0))
@@ -1056,8 +1060,11 @@ class EditorWindow(MainWindow):
         等著按），左側切到「字幕」區讓人看到〔生成字幕…〕。回傳那段說明。
         """
         self.show_section("subtitles")
-        use_api = bool((self.player_panel._config.get("transcription") or {}).get("use_api"))
-        text = FREE_SUBS_NOTE + (FREE_SUBS_API_NOW if use_api else FREE_SUBS_LOCAL_NOW)
+        from subtitle import transcriber  # noqa: PLC0415 —— 用到才載
+        cfg = self.player_panel._config.get("transcription") or {}
+        use_api = bool(cfg.get("use_api"))
+        install = FREE_SUBS_INSTALL if not use_api and transcriber.local_needs_install(cfg) else ""
+        text = FREE_SUBS_NOTE + install + (FREE_SUBS_API_NOW if use_api else FREE_SUBS_LOCAL_NOW)
         box = QMessageBox(QMessageBox.Information, "不用金鑰也能生字幕", text, QMessageBox.Ok, self)
         box.setAttribute(Qt.WA_DeleteOnClose)
         box.open()

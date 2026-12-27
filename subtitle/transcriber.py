@@ -461,6 +461,24 @@ def _transcribe_via_external_python(audio_path, transcription_cfg, status_cb,
     return words
 
 
+def whisper_importable():
+    """E-33b：這個程式裡 import 得到 whisper 嗎（打包好的版本沒有內建，一律 False）。只找、不載入。"""
+    import importlib.util
+    try:
+        return importlib.util.find_spec("whisper") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def local_needs_install(transcription_cfg):
+    """
+    E-33b：本機 Whisper 要不要先另外安裝——程式裡沒有 whisper、也還沒指定外部 Python。
+    不實際跑外部 Python 檢查（import whisper 會載入 torch，要好幾秒），只看設定。
+    """
+    configured = str((transcription_cfg or {}).get("python_path") or "").strip()
+    return not whisper_importable() and not configured
+
+
 def _find_external_python(configured_path):
     """尋找一個已安裝 whisper 的 Python 直譯器，找不到時回傳 None。"""
     if configured_path and configured_path.strip():
