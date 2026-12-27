@@ -198,10 +198,10 @@ jobs:
           python-version: "3.12"
 
       - name: Install PySide6 and PyInstaller
-        run: pip install pyinstaller PySide6 openai anthropic
+        run: pip install pyinstaller PySide6 openai anthropic zhconv
 
       - name: Build (onedir)
-        run: pyinstaller --noconfirm --onedir --windowed --paths . --name SRT-Subtitle-Generator-Qt packaging/qt_entry.py
+        run: pyinstaller --noconfirm --onedir --windowed --paths . --collect-all zhconv --name SRT-Subtitle-Generator-Qt packaging/qt_entry.py
 
       - name: Slim, licenses, self-test, zip
         run: python packaging/qt_preview.py dist/SRT-Subtitle-Generator-Qt SRT-Subtitle-Generator-Qt.exe research/qt_probe/probe_clip.mp4

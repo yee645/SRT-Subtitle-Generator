@@ -17,6 +17,7 @@ initial_prompt 參數可提供一段提示文字（例如使用者的文字稿�
 """
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -261,11 +262,15 @@ def looks_chinese(words):
     return _count(text, _HAN) > 0 and not _count(text, _KANA) and not _count(text, _HANGUL)
 
 
+NO_ZHCONV = "沒有安裝 zhconv，字幕沒有轉成繁體（可能是簡體）：請 pip install zhconv"
+
+
 def _to_traditional(words):
-    """把逐字結果轉為台灣繁體中文；未安裝 zhconv 時略過不中斷程式。"""
+    """把逐字結果轉為台灣繁體中文；未安裝 zhconv 時略過不中斷程式（E-33a：記一筆警告）。"""
     try:
         from zhconv import convert
     except ImportError:
+        logging.getLogger(__name__).warning(NO_ZHCONV)
         return words
     return [{
         "word": convert(word.get("word", ""), "zh-tw"),

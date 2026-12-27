@@ -6,6 +6,7 @@ E-23b：轉寫語言「自動偵測」聽出是中文時也轉成台灣繁體（
 2. 自動偵測（auto 或空白）＋中文結果：轉繁體；日文、英文不轉。
 3. 選「中文（不轉繁體）」（zh）：照舊不轉；「中文（轉成繁體）」照舊轉。
 4. 快取：之前存下的自動偵測結果（簡體）讀回時也轉繁體。
+6. E-33a：沒裝 zhconv 時照舊回傳原本的逐字、不中斷，並記一筆警告（NO_ZHCONV）。
 5. 選單說明：auto、zh-TW、zh 都有說明，auto 講會轉繁體、zh 講不轉；Qt 轉寫設定的語言選單掛上提示。
 （zhconv 用假模組：把「这个」換成「這個」，確認有呼叫轉換。）
 """
@@ -101,6 +102,32 @@ if PySide6 is not None:
     check("Qt：語言選單的提示寫自動偵測會轉繁體、要簡體選哪個",
           "繁體" in box.toolTip() and "不轉繁體" in box.toolTip(), box.toolTip())
     dlg.close()
+
+# ----- 6 -----
+import logging  # noqa: E402
+
+
+class _Grab(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.messages = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
+grab = _Grab()
+logging.getLogger(transcriber.__name__).addHandler(grab)
+sys.modules["zhconv"] = None  # 讓 import zhconv 丟 ImportError
+before = words("这个", "软件")
+after = transcriber._to_traditional(before)
+check("沒裝 zhconv：照舊回傳原本的逐字", after == before, str(after))
+check("沒裝 zhconv：記一筆警告、講要裝什麼", grab.messages == [transcriber.NO_ZHCONV]
+      and "zhconv" in transcriber.NO_ZHCONV and "簡體" in transcriber.NO_ZHCONV, str(grab.messages))
+sys.modules["zhconv"] = fake
+grab.messages.clear()
+check("有 zhconv：照樣轉、不記警告", [w["word"] for w in transcriber._to_traditional(before)] == ["這個", "軟體"]
+      and not grab.messages)
 
 print()
 print("FAIL:", len(failures)) if failures else print("全部通過")
