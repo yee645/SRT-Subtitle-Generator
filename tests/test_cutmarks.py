@@ -253,8 +253,8 @@ words_cues = [{"start": 0, "end": 2, "text": "嗯 今天", "words": [
 check("每句都有逐字資料 → 攤平用它（去掉前後空白）",
       [w["word"] for w in cutmarks.words_from_cues(words_cues)] == ["嗯", "今天", "好"])
 mixed = words_cues + [{"start": 5, "end": 6, "text": "沒有逐字"}]
-check("有一句沒有逐字資料 → 每句當一個字",
-      [w["word"] for w in cutmarks.words_from_cues(mixed)] == ["嗯 今天", "好", "沒有逐字"])
+check("有一句沒有逐字資料 → 只有那一句當一個字（E-33c：以前整支退回每句一個字）",
+      [w["word"] for w in cutmarks.words_from_cues(mixed)] == ["嗯", "今天", "好", "沒有逐字"])
 check("空白字幕與零長度的不算", cutmarks.words_from_cues(
     [{"start": 0, "end": 1, "text": "  "}, {"start": 2, "end": 2, "text": "x"}]) == [])
 fill = cutmarks.plan("review", words_cues, 4, {"review": {"cut_filler_words": True, "filler_density": 0.02}})

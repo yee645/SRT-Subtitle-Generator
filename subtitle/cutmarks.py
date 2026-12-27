@@ -158,20 +158,58 @@ def retake_marks(cues, duration, config=None):
     return _result(RETAKES, _marks(RETAKES, cut_spans(keep, duration), reasons))
 
 
+def _cue_words(cue):
+    """一句的逐字（去掉前後空白、空字）；沒有逐字資料回傳 None。"""
+    if not cue.get("words"):
+        return None
+    words = [{"word": str(w.get("word", "")).strip(), "start": float(w["start"]), "end": float(w["end"])}
+             for w in cue["words"] if "start" in w and "end" in w]
+    return [w for w in words if w["word"]]
+
+
 def words_from_cues(cues):
     """
-    審片要的逐字時間軸：每一句都有逐字資料就攤平用它，否則每句當一個「字」。
+    審片要的逐字時間軸：有逐字資料的句子攤平用它，沒有的那句當一個「字」。
+
+    E-33c：以前只要有一句沒有逐字資料（載入的字幕檔、手動新增的句子）就整支退回「每句一個字」，
+    句中的口頭禪全部找不到；現在逐句退回，只有那幾句找不到。
     """
     cues = sorted(_playable(cues), key=lambda c: float(c["start"]))
-    texted = [c for c in cues if str(c.get("text", "")).strip()]
-    if texted and all(c.get("words") for c in texted):
-        words = [{"word": str(w.get("word", "")).strip(), "start": float(w["start"]),
-                  "end": float(w["end"])}
-                 for c in texted for w in c["words"] if "start" in w and "end" in w]
-        words = [w for w in words if w["word"]]
-        return sorted(words, key=lambda w: w["start"])
-    return [{"word": " ".join(str(c["text"]).split()), "start": float(c["start"]),
-             "end": float(c["end"])} for c in texted]
+    words = []
+    for cue in cues:
+        if not str(cue.get("text", "")).strip():
+            continue
+        own = _cue_words(cue)
+        if own is None:
+            own = [{"word": " ".join(str(cue["text"]).split()), "start": float(cue["start"]),
+                    "end": float(cue["end"])}]
+        words.extend(own)
+    return sorted(words, key=lambda w: w["start"])
+
+
+# E-33c：有字幕沒有逐字時間時，口頭禪剪點的說明
+NO_WORDS_ALL = "字幕沒有逐字時間（載入的字幕檔或手動打的），找不到句中的口頭禪：用〔生成字幕〕重新轉寫就有"
+NO_WORDS_SOME = "有 {n} 句沒有逐字時間（載入的或手動加的），那幾句不找句中的口頭禪"
+
+
+def missing_words(cues):
+    """有字、但沒有逐字時間的句子有幾句（零長度的不算）。"""
+    return sum(1 for c in _playable(cues) if str(c.get("text", "")).strip() and not c.get("words"))
+
+
+def no_words_note(cues):
+    """口頭禪找不到的句子要講一聲；每句都有逐字時間回傳空字串。"""
+    missing = missing_words(cues)
+    if not missing:
+        return ""
+    texted = sum(1 for c in _playable(cues) if str(c.get("text", "")).strip())
+    return NO_WORDS_ALL if missing == texted else NO_WORDS_SOME.format(n=missing)
+
+
+def _add_note(result, extra):
+    if extra:
+        result["note"] = "；".join(filter(None, (result["note"], extra)))
+    return result
 
 
 def review_marks(cues, duration, config=None):
@@ -197,7 +235,7 @@ def review_marks(cues, duration, config=None):
     result = _result(REVIEW, _marks(REVIEW, cut_spans(keep, duration), reasons), note)
     if not result["marks"] and not note:
         result["note"] = "沒有建議剪掉的段落"
-    return result
+    return _add_note(result, no_words_note(cues) if drop_fillers else "")
 
 
 def _union(spans):
@@ -262,7 +300,7 @@ def talk_marks(cues, duration, config=None, silences=None):
         result["note"] = parts[0]["note"]
     if pauses is None:
         result["note"] = "；".join(filter(None, (result["note"], TALK_TOO_QUIET)))
-    return result
+    return _add_note(result, no_words_note(cues))
 
 
 def silence_marks(silences, duration, config=None):
