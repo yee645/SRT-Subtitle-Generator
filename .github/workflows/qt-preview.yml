@@ -36,11 +36,11 @@ jobs:
 
       - name: Install PySide6 and PyInstaller
         # QtMultimedia 在 PySide6-Addons，要裝完整的 PySide6（第 0 項實測）。
-        run: pip install pyinstaller PySide6 openai anthropic
+        run: pip install pyinstaller PySide6 openai anthropic zhconv
 
       - name: Build (onedir)
         # onedir：啟動 0.3 秒 vs onefile 2.6 秒，zip 後下載量相同（第 0 項實測）。
-        run: pyinstaller --noconfirm --onedir --windowed --paths . --name SRT-Subtitle-Generator-Qt packaging/qt_entry.py
+        run: pyinstaller --noconfirm --onedir --windowed --paths . --collect-all zhconv --name SRT-Subtitle-Generator-Qt packaging/qt_entry.py
 
       - name: Slim, licenses, self-test, zip
         run: python packaging/qt_preview.py dist/SRT-Subtitle-Generator-Qt SRT-Subtitle-Generator-Qt.exe research/qt_probe/probe_clip.mp4
