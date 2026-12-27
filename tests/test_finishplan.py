@@ -64,7 +64,8 @@ check("照原片也加編號", finishplan.plan(media, auto, [], exists=taken.__c
 text = finishplan.describe(edited, ["剪掉 3 處", "素材軌 2 段"])
 check("有剪輯：寫照時間軸、為什麼、哪些檔", text == "時間軸上有剪輯（剪掉 3 處、素材軌 2 段），照時間軸輸出："
       "剪好的影片（字幕燒進畫面）＋字幕檔 SRT、VTT（照剪後的時間）。原片不動。", text)
-check("沒勾燒錄：寫剪好的影片", "照時間軸輸出：剪好的影片＋字幕檔 SRT" in finishplan.describe(plain, ["素材軌 1 段"]))
+check("沒勾燒錄：寫剪好的影片，明講字幕不燒進畫面（E-33d 收緊）",
+      "照時間軸輸出：剪好的影片（字幕不燒進畫面）＋字幕檔 SRT" in finishplan.describe(plain, ["素材軌 1 段"]))
 check("照原片：寫照原片與哪些檔", finishplan.describe(orig, []) == "時間軸上沒有剪輯，照原片：匯出 SRT、VTT＋燒錄硬字幕影片。")
 check("什麼都沒勾：講要勾什麼", "尚未勾選" in finishplan.describe(finishplan.plan(media, {}, [], exists=lambda p: False), []))
 

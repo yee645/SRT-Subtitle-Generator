@@ -19,6 +19,17 @@ import re
 MIN_CLIP = 0.1  # 一段至少多長（秒）
 KEYS = {"start", "end", "name", "vertical", "focus_x"}
 VERTICAL_TAG = "直式"  # 直式那幾支的檔名後面加「_直式」，跟同一段的橫式分得開
+# E-33d：〔全部輸出…〕上面那一行，講字幕會不會燒進畫面（第 5 次群體試用：沒勾燒錄，做完才發現片上沒字幕）
+BURN_ON = "字幕：燒進畫面（也附 .srt）"
+BURN_OFF = "字幕：不燒進畫面，只附 .srt"
+BURN_HOW = "要不要把字幕燒進畫面，看〔匯出〕「剪好的影片」那一格「字幕燒進畫面」（照字幕樣式燒）；每支旁邊都附一份對齊好的 .srt"
+
+
+def burn_note(burn):
+    """切片籃輸出時字幕燒不燒進畫面的那一行。"""
+    return BURN_ON if burn else BURN_OFF
+
+
 _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 
 
