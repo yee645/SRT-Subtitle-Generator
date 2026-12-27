@@ -85,7 +85,7 @@ def describe(result: dict, reasons) -> str:
             return "尚未勾選任何輸出：請勾選要匯出的字幕格式，或勾選「燒錄硬字幕影片」。"
         parts = (["匯出 " + "、".join(names)] if names else []) + (["燒錄硬字幕影片"] if result["burn"] else [])
         return "時間軸上沒有剪輯，照原片：" + "＋".join(parts) + "。"
-    video = "剪好的影片（字幕燒進畫面）" if result["burn"] else "剪好的影片"
+    video = "剪好的影片（字幕燒進畫面）" if result["burn"] else "剪好的影片（字幕不燒進畫面）"  # E-33d：沒燒也明講
     subs = "、".join(["SRT"] + names)
     return (f"時間軸上有剪輯（{'、'.join(reasons)}），照時間軸輸出：{video}＋字幕檔 {subs}（照剪後的時間）。"
             f"原片不動。")

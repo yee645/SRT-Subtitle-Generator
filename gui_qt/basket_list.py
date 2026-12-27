@@ -101,6 +101,12 @@ class BasketList(QWidget):
         self.tracks_box.setChecked(player.basket_with_tracks())
         self.tracks_box.toggled.connect(player.set_basket_with_tracks)
         col.addWidget(self.tracks_box)
+        # E-33d：字幕會不會燒進畫面，輸出前就看得到（跟著〔匯出〕那一格「字幕燒進畫面」）
+        self.burn_label = QLabel("")
+        self.burn_label.setWordWrap(True)
+        self.burn_label.setProperty("secondary", True)
+        self.burn_label.setToolTip(clipbasket.BURN_HOW)
+        col.addWidget(self.burn_label)
         out_row = QHBoxLayout()
         out_row.setSpacing(4)
         out_row.addWidget(self.export_btn, 3)
@@ -124,6 +130,7 @@ class BasketList(QWidget):
         self.export_btn.clicked.connect(lambda _c=False: self.player.export_basket())
         self.edl_btn.clicked.connect(lambda _c=False: self.player.export_basket_edl())
         player.basketChanged.connect(self.refresh)
+        player.burn_box.toggled.connect(lambda _on: self._sync_burn())
         player.inOutChanged.connect(self._sync_buttons)
         player.markersChanged.connect(self._sync_buttons)  # 〔從標記加〕有標記才能按
         self.refresh()
@@ -142,9 +149,15 @@ class BasketList(QWidget):
         self.list.blockSignals(False)
         self.empty_label.setVisible(not items)
         self.list.setVisible(bool(items))
+        self._sync_burn()
         self.note_label.setText(self.player.basket_note)
         self.note_label.setVisible(bool(self.player.basket_note))
         self._on_row(self.list.currentRow())
+
+    def _sync_burn(self):
+        burn = self.player.burn_style() is not None
+        self.burn_label.setText(clipbasket.burn_note(burn))
+        self.burn_label.setVisible(bool(self.player.basket))  # 籃子空的時候不多一行
 
     def _sync_buttons(self):
         items = self.player.basket
