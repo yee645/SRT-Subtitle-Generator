@@ -47,6 +47,12 @@ def _number(value, fallback, kind):
         return kind(fallback)
 
 
+def line_limits_text(seg) -> str:
+    """E-33f：生成字幕前那一句「每行最多幾個字」（照斷句設定；壞掉的值照夾限後的講）。"""
+    clean = clean_segmentation(seg)
+    return f"每行最多：中文 {clean['max_chars_cjk']} 字、英文 {clean['max_chars_latin']} 個字母"
+
+
 def clean_segmentation(seg, base=None) -> dict:
     """
     斷句設定夾限，規則跟一般版 `_read_segmentation_from_ui` 一樣。
