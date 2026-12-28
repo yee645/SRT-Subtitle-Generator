@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.places import here
-from subtitle import netpolicy, pipeline
+from subtitle import netpolicy, pipeline, profiles
 from subtitle.errors import describe_exception
 from subtitle.transcriber import LANGUAGE_LABELS
 
@@ -214,7 +214,10 @@ class GenerateDialog(QDialog):
                          "第一次用這個模型要先下載；影片越長、模型越大越久。")
         if self.player.cues:
             lines.append(f"生成完會換掉目前的 {len(self.player.cues)} 句字幕。")
-        lines.append(here(self, "斷句照②「字幕樣式…」裡的斷句設定。模型、提示詞與金鑰照〔轉寫設定…〕（主視窗右上角的〔轉寫與金鑰…〕是同一份）。"))
+        # E-33f：每行字數講出來、講在哪裡改（第 5 次群體試用：找不到每行字數可以調）
+        limits = profiles.line_limits_text(self.player._config.get("segmentation"))
+        lines.append(here(self, f"{limits}。斷句照②「字幕樣式…」裡的斷句設定（每行字數、每句秒數都在那裡改）。"
+                                "模型、提示詞與金鑰照〔轉寫設定…〕（主視窗右上角的〔轉寫與金鑰…〕是同一份）。"))
         self.notice.setText("\n".join(lines))
 
         ready = bool(self.player.media_path) and (plan["has_key"] or not plan["api"]) and not blocked
