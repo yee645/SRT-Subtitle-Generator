@@ -173,6 +173,9 @@ CACHE_ROOT = ""  # 空字串＝程式工作目錄
 FFMPEG_MISSING = "需要 ffmpeg——按主視窗上方的「自動安裝 ffmpeg」即可"
 
 MIN_PX_PER_SEC = 2.0
+# E-33g：長片按〔整支〕也要塞得下（2 像素／秒時 40 分鐘要 4800 像素，視窗放不下）；
+# 只有片長比視窗長時才會低於 MIN_PX_PER_SEC，最低到這裡（1100 像素寬約可放 3 小時）
+FIT_MIN_PX_PER_SEC = 0.1
 MAX_PX_PER_SEC = 400.0
 DEFAULT_PX_PER_SEC = 40.0
 ZOOM_STEP = 1.25
@@ -1402,7 +1405,7 @@ class TimelineView(QGraphicsView):
         換縮放倍率。anchor_sec／anchor_x：縮放後讓這一秒仍落在視窗的 anchor_x
         像素處（Ctrl＋滾輪用滑鼠位置）；省略時保持畫面中央那一秒不動。
         """
-        new = min(max(float(px_per_sec), MIN_PX_PER_SEC), MAX_PX_PER_SEC)
+        new = min(max(float(px_per_sec), self.min_px_per_sec()), MAX_PX_PER_SEC)
         if anchor_sec is None:
             left, right = self.visible_range()
             anchor_sec = (left + right) / 2
@@ -1443,11 +1446,24 @@ class TimelineView(QGraphicsView):
     def zoom_out(self):
         self.set_zoom(self.px_per_sec / ZOOM_STEP)
 
+    def fit_px_per_sec(self):
+        """〔整支〕的縮放倍率：片長剛好塞滿視窗寬度（沒片子是 None）。"""
+        if self.duration <= 0:
+            return None
+        return max(self.viewport().width() - 2, 1) / self.duration
+
+    def min_px_per_sec(self):
+        """縮放下限：平常是 MIN_PX_PER_SEC；長片放不下時降到〔整支〕那一格（E-33g），不低於 FIT_MIN_PX_PER_SEC。"""
+        fit = self.fit_px_per_sec()
+        if fit is None:
+            return MIN_PX_PER_SEC
+        return max(min(MIN_PX_PER_SEC, fit), FIT_MIN_PX_PER_SEC)
+
     def zoom_to_fit(self):
         """整支片子剛好塞滿視窗寬度。"""
-        if self.duration > 0:
-            self.set_zoom(max(self.viewport().width() - 2, 1) / self.duration, 0, 0,
-                          keep_fit=True)
+        fit = self.fit_px_per_sec()
+        if fit is not None:
+            self.set_zoom(fit, 0, 0, keep_fit=True)
 
     def visible_range(self):
         """目前看得到的時間範圍（秒）。"""
