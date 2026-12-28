@@ -405,11 +405,13 @@ class MediaBin(QWidget):
         find_row.addWidget(self.category_box)
         layout.addLayout(scope_row)
         layout.addLayout(find_row)
+        # E-33e：動作按鈕放在清單上面（工具列的位置）：清單至少兩排高，放在下面時 1440×900 的視窗
+        # 要捲到底才看得到〔放到時間軸〕〔接到主片後面〕這幾顆（第 5 次群體試用）
+        layout.addLayout(buttons)
+        layout.addLayout(main_row)
         layout.addWidget(self.empty_label)
         layout.addWidget(self.tags_label)
         layout.addWidget(self.list, 1)
-        layout.addLayout(buttons)
-        layout.addLayout(main_row)
 
         self._probe = _Probe(self)
         self._probe.done.connect(self._on_probed)
