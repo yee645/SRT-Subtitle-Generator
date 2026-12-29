@@ -978,6 +978,7 @@ class ReviewWindow(tk.Toplevel):
                     safe_zone_top=settings["safe_zone_top"],
                     safe_zone_bottom=settings["safe_zone_bottom"],
                     safe_zone_side=settings["safe_zone_side"],
+                    font_scale=settings["font_scale"],
                     progress_cb=report)
                 outputs.append(output)
             self.result_queue.put(("shorts_done", outputs))

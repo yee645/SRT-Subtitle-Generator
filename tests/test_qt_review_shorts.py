@@ -336,7 +336,8 @@ else:
     # ----- 7. 設定 -----
     check("設定寫進這次開啟的 shorts（別的項目留著）", cfg["shorts"] == {
         "mode": "blur", "focus_x": 0.0, "burn_subtitles": False, "loudnorm": True, "safe_zone_enabled": False,
-        "safe_zone_top": 0.05, "safe_zone_bottom": 0.25, "safe_zone_side": 0.04, "自訂": "留著"}, str(cfg["shorts"]))
+        "safe_zone_top": 0.05, "safe_zone_bottom": 0.25, "safe_zone_side": 0.04, "font_scale": 1.0,
+        "自訂": "留著"}, str(cfg["shorts"]))
     spins["safe_zone_bottom"].setValue(30.0)
     panel.shorts_focus_spin.setValue(0.75)
     got = panel.shorts_settings()

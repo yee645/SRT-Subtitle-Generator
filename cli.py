@@ -1228,7 +1228,8 @@ def _export_shorts(media_path: str, items: list, words: list,
             safe_zone_enabled=shorts_settings["safe_zone_enabled"],
             safe_zone_top=shorts_settings["safe_zone_top"],
             safe_zone_bottom=shorts_settings["safe_zone_bottom"],
-            safe_zone_side=shorts_settings["safe_zone_side"])
+            safe_zone_side=shorts_settings["safe_zone_side"],
+            font_scale=shorts_settings["font_scale"])
         paths.append(output)
     return paths
 

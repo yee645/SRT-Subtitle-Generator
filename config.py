@@ -189,6 +189,7 @@ DEFAULT_CONFIG = {
         "safe_zone_top": 0.06,
         "safe_zone_bottom": 0.22,
         "safe_zone_side": 0.05,
+        "font_scale": 1.0,        # 直式字幕的字級倍數（照字幕樣式再放大，橫式不受影響）
     },
     # 音訊轉視覺化影片設定（讓純音訊素材也能接上字幕燒錄等既有管線）。
     "audiovis": {
