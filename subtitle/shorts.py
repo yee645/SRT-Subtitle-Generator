@@ -50,11 +50,13 @@ DEFAULT_SETTINGS = {
     "safe_zone_top": 0.06,       # 頂端保留比例（避開置頂留言／標題覆蓋層）
     "safe_zone_bottom": 0.22,    # 底部保留比例（避開帳號／文案／按鈕列）
     "safe_zone_side": 0.05,      # 左右保留比例（避開右側互動按鈕欄）
+    "font_scale": 1.0,           # E-33i：直式字幕的字級倍數（照字幕樣式的字級再乘這個；橫式不受影響）
 }
 
 _SAFE_ZONE_TOP_RANGE = (0.0, 0.20)
 _SAFE_ZONE_BOTTOM_RANGE = (0.10, 0.35)
 _SAFE_ZONE_SIDE_RANGE = (0.0, 0.15)
+FONT_SCALE_RANGE = (0.5, 3.0)
 
 
 def _clamp_fraction(value, low, high, fallback) -> float:
@@ -88,7 +90,23 @@ def resolve_shorts_settings(config: Optional[dict] = None) -> dict:
             raw.get("safe_zone_bottom", 0.22), *_SAFE_ZONE_BOTTOM_RANGE, 0.22),
         "safe_zone_side": _clamp_fraction(
             raw.get("safe_zone_side", 0.05), *_SAFE_ZONE_SIDE_RANGE, 0.05),
+        "font_scale": round(_clamp_fraction(raw.get("font_scale", 1.0), *FONT_SCALE_RANGE, 1.0), 2),
     }
+
+
+def apply_font_scale(style: Optional[dict], scale: float) -> Optional[dict]:
+    """
+    E-33i：直式字幕的字級（與外框粗細）照倍數放大，其餘樣式不變。
+
+    倍數是 1 或沒有樣式時原樣回傳（同一個 dict）；不改傳進來的 style。
+    """
+    if not style or float(scale) == 1.0:
+        return style
+    adjusted = dict(style)
+    adjusted["font_size"] = max(int(round(float(style.get("font_size", 26)) * float(scale))), 1)
+    if "stroke_width" in style:
+        adjusted["stroke_width"] = max(int(round(float(style["stroke_width"]) * float(scale))), 0)
+    return adjusted
 
 
 def apply_safe_zone(style: Optional[dict], enabled: bool,
@@ -174,6 +192,7 @@ def cut_vertical_clip(
     safe_zone_top: float = 0.0,
     safe_zone_bottom: float = 0.0,
     safe_zone_side: float = 0.0,
+    font_scale: float = 1.0,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> str:
     """
@@ -191,6 +210,7 @@ def cut_vertical_clip(
         loudnorm_target: 設定時同步做響度正規化（單階段動態模式）。
         safe_zone_enabled/top/bottom/side: 字幕安全區設定（見模組文件），
             預設關閉以維持既有呼叫端行為不變。
+        font_scale: 直式字幕的字級倍數（E-33i；1＝跟字幕樣式一樣）。
         progress_cb: (ratio, message) 進度回呼。
     回傳：輸出檔路徑。
     """
@@ -212,7 +232,7 @@ def cut_vertical_clip(
             fd, temp_subtitle = tempfile.mkstemp(suffix=".ass", dir=out_dir)
             os.close(fd)
             effective_style = apply_safe_zone(
-                style, safe_zone_enabled, safe_zone_top, safe_zone_bottom)
+                apply_font_scale(style, font_scale), safe_zone_enabled, safe_zone_top, safe_zone_bottom)
             margin_lr = (round(out_w * safe_zone_side)
                         if safe_zone_enabled and safe_zone_side > 0 else None)
             with open(temp_subtitle, "w", encoding="utf-8") as fp:

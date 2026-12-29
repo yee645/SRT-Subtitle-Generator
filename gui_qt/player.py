@@ -4899,7 +4899,7 @@ class BasketExporter(QObject):
                             loudnorm_target=DEFAULT_TARGET_LUFS if vertical["loudnorm"] else None,
                             safe_zone_enabled=vertical["safe_zone_enabled"], safe_zone_top=vertical["safe_zone_top"],
                             safe_zone_bottom=vertical["safe_zone_bottom"], safe_zone_side=vertical["safe_zone_side"],
-                            progress_cb=report)
+                            font_scale=vertical["font_scale"], progress_cb=report)
                     finally:
                         if temp_dir:
                             shutil.rmtree(temp_dir, ignore_errors=True)

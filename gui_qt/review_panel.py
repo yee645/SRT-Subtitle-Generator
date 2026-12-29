@@ -85,6 +85,8 @@ SHORTS_NOTE = ("「選取段落」：清單上選了幾段就各輸出一支（�
                "講話的邊界擴成適合平台的長度，先列出規劃再問要不要輸出。1080×1920，檔名加「_短片01」…，放在影片旁邊、"
                "不覆蓋。燒錄的是②現在的字幕與樣式（安全區把字幕挪離平台介面會擋到的上下緣）。原檔不動，輸出到一半"
                "不能停，都在本機做。")
+SHORTS_FONT_TIP = ("直式短片（含切片籃的直式段落）燒進去的字幕，字級照②字幕樣式再乘這個倍數，外框一起放大；"
+                   "橫式影片不受影響。1 倍＝跟字幕樣式一樣")
 NO_SHORTS = "沒有可輸出的段落：請先在清單選取要輸出的講話段落（可多選），或讓系統偵測到精彩片段。"
 NO_FFMPEG_SHORTS = "找不到 ffmpeg，輸出直式短片需要它：請先按主視窗上方的「自動安裝 ffmpeg」。"
 SHORTS_MODES = (("crop", "裁切"), ("blur", "模糊背景"))
@@ -271,7 +273,7 @@ class ShortsWorker(QObject):
                     loudnorm_target=DEFAULT_TARGET_LUFS if settings["loudnorm"] else None,
                     safe_zone_enabled=settings["safe_zone_enabled"], safe_zone_top=settings["safe_zone_top"],
                     safe_zone_bottom=settings["safe_zone_bottom"], safe_zone_side=settings["safe_zone_side"],
-                    progress_cb=report)
+                    font_scale=settings["font_scale"], progress_cb=report)
                 outputs.append(output)
         except Exception as exc:  # noqa: BLE001 —— 背景執行緒的例外一律送回畫面上講
             self.failed.emit(exc, outputs)
@@ -686,6 +688,19 @@ class ReviewPanel(QWidget):
             row.addWidget(spin)
         row.addStretch(1)
         page.addLayout(row)
+        # E-33i：直式另外放大字（橫式與直式共用一份字幕樣式，直式畫面窄、字要大一點）
+        row = QHBoxLayout()
+        row.addWidget(QLabel("直式字級"))
+        self.shorts_font_spin = QDoubleSpinBox()
+        self.shorts_font_spin.setRange(*shorts.FONT_SCALE_RANGE)
+        self.shorts_font_spin.setSingleStep(0.1)
+        self.shorts_font_spin.setDecimals(1)
+        self.shorts_font_spin.setSuffix(" 倍")
+        self.shorts_font_spin.setValue(shorts_cfg["font_scale"])
+        self.shorts_font_spin.setToolTip(SHORTS_FONT_TIP)
+        row.addWidget(self.shorts_font_spin)
+        row.addStretch(1)
+        page.addLayout(row)
         shorts_note = QLabel(here(self, SHORTS_NOTE))
         shorts_note.setWordWrap(True)
         page.addWidget(shorts_note)
@@ -708,6 +723,8 @@ class ReviewPanel(QWidget):
             self.shorts_mode_box.currentIndexChanged.connect(lambda _i: self._sync_vertical_frame())
             self._sync_vertical_frame()
         self.shorts_safe_box.toggled.connect(lambda _on: self._sync_shorts_widgets())
+        # E-33i：字級倍數改了就寫回設定（切片籃的直式輸出讀設定，不必先按過直式短片的輸出）
+        self.shorts_font_spin.valueChanged.connect(lambda _v: self.shorts_settings())
         self._sync_shorts_widgets()
         self.last_thumbs = []  # 上一次輸出的 [{"path", "time", "score"}, ...]
         self.thumber = ThumbWorker(self)
@@ -1361,6 +1378,7 @@ class ReviewPanel(QWidget):
                         "loudnorm": self.shorts_loudnorm_box.isChecked(),
                         "safe_zone_enabled": self.shorts_safe_box.isChecked()})
         current.update({key: round(spin.value() / 100.0, 4) for key, spin in self.shorts_safe_spins.items()})
+        current["font_scale"] = round(self.shorts_font_spin.value(), 2)
         self.config["shorts"] = current
         return shorts.resolve_shorts_settings(self.config)
 
