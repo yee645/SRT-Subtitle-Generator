@@ -598,6 +598,9 @@ if old_app_src is not None:
         # 剪輯器 E-21c：疊加畫面的上下層——時間上跟哪幾段重疊、蓋在幾段上面、被幾段蓋住與屬性欄的說明；
         # 純計算、零 GUI 依賴、不 import config（全新檔案）。test_overlaylayers.py 驗規則。
         "subtitle/overlaylayers.py",
+        # 剪輯器 E-33h1：預覽時放音樂軌——播放頭那一刻每段音樂該從檔案第幾秒放、音量多少（循環、淡入淡出、
+        # 關鍵影格照輸出算）；純計算、零 GUI 依賴、不 import config（全新檔案）。test_musicpreview.py 驗規則。
+        "subtitle/musicpreview.py",
     }
     # 未追蹤（還沒 git add）的新檔案 `git diff` 看不到，會整個繞過這份白
     # 名單——本檔案上面那段註解已經修過「未 commit 的刪除」，但**新增**
