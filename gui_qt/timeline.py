@@ -158,8 +158,8 @@ HEADER_TIPS.update(TRACK_NOTES, cuts=CUT_LANE_NOTE)
 TRACK_TOGGLES = {
     "overlays": ("eye", "eye_off", "隱藏疊加軌：預覽與輸出都不算這一軌（素材留著，再按一下顯示）",
                  "疊加軌隱藏中：預覽與輸出都不算。按一下顯示"),
-    "music": ("speaker", "speaker_off", "音樂軌靜音：輸出不放配樂（素材留著，再按一下打開）",
-              "音樂軌靜音中：輸出不放配樂。按一下打開"),
+    "music": ("speaker", "speaker_off", "音樂軌靜音：預覽聽不到，輸出不放配樂（素材留著，再按一下打開）",
+              "音樂軌靜音中：預覽聽不到，輸出不放配樂。按一下打開"),
 }
 TRACK_LOCK_TIPS = {  # E-12j：軌道標頭的鎖頭（開著時的提示, 鎖住時的提示）
     kind: (f"鎖住{name}軌：不能拖、修頭尾、刪除、分割、改屬性（還是點得到、看得到屬性）",
