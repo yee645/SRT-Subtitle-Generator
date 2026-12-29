@@ -95,6 +95,7 @@ from PySide6.QtWidgets import (
 from gui_qt import timeline as timeline_mod
 from gui_qt import picture_preview
 from gui_qt import theme as theme_mod
+from gui_qt.music_preview import MusicPreview
 from gui_qt.brand_preview import BrandMark
 from gui_qt.overlay_preview import OverlayPreview
 from gui_qt.picture_panel import PictureDialog
@@ -381,6 +382,7 @@ class PlayerPanel(QWidget):
         self.audio = QAudioOutput(self)
         self.player.setAudioOutput(self.audio)
         self.player.setVideoOutput(self.video_item)
+        self.music_preview = MusicPreview(self)  # E-33h2：預覽時跟著放音樂軌
 
         self.open_btn = QPushButton("開啟影片")
         self.subs_btn = QPushButton("載入字幕")
@@ -1431,6 +1433,7 @@ class PlayerPanel(QWidget):
             self.history.record_tracks(self._tracks_shadow, self.tracks, merge=self._merge_key)
             self._tracks_shadow = copy.deepcopy(self.tracks)
         self.timeline.set_tracks(self.tracks["overlays"], self.tracks["music"], self.tracks["texts"])
+        self.music_preview.sync()  # E-33h2：改了音樂段（移動、修剪、音量）預覽馬上跟著
         self.timeline.set_main_effects_note(vfx.describe(self.main_effects) if self.media_path else "")  # E-13e2b
         self.refresh_overlays()
         if not self.track_exporter.busy:  # 輸出中這一行寫進度，別蓋掉
@@ -2534,6 +2537,7 @@ class PlayerPanel(QWidget):
             return
         self.tracks_off = off
         self.timeline.set_tracks_off(off)
+        self.music_preview.sync()  # E-33h2：音樂軌靜音時預覽也不放
         # 不走 refresh_tracks：素材本身沒變，不記復原（開專案時也會走這裡）
         self.refresh_overlays()
         self.track_label.setText(self._track_summary())
