@@ -697,7 +697,7 @@ class ReviewPanel(QWidget):
         self.shorts_font_spin.setDecimals(1)
         self.shorts_font_spin.setSuffix(" 倍")
         self.shorts_font_spin.setValue(shorts_cfg["font_scale"])
-        self.shorts_font_spin.setToolTip(SHORTS_FONT_TIP)
+        self.shorts_font_spin.setToolTip(here(self, SHORTS_FONT_TIP))
         row.addWidget(self.shorts_font_spin)
         row.addStretch(1)
         page.addLayout(row)
