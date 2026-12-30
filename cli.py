@@ -146,7 +146,7 @@ from subtitle.multilang import (format_pack_report, parse_languages,
                                 resolve_multilang_settings,
                                 write_language_pack)
 from subtitle.translator import resolve_translate_settings
-from subtitle.shorts import cut_vertical_clip, resolve_shorts_settings
+from subtitle.shorts import apply_font_scale, cut_vertical_clip, resolve_shorts_settings
 from subtitle.segmenter import build_cues_from_words
 from subtitle.review import (analyze, build_chapters, collect_highlights,
                              compute_loudness, export_batch_csv,
@@ -1223,13 +1223,12 @@ def _export_shorts(media_path: str, items: list, words: list,
             media_path, clip["start"], clip["end"], output,
             mode=shorts_settings["mode"],
             focus_x=shorts_settings["focus_x"],
-            style=style, cues=cues,
+            style=apply_font_scale(style, shorts_settings["font_scale"]), cues=cues,
             loudnorm_target=loudnorm_target,
             safe_zone_enabled=shorts_settings["safe_zone_enabled"],
             safe_zone_top=shorts_settings["safe_zone_top"],
             safe_zone_bottom=shorts_settings["safe_zone_bottom"],
-            safe_zone_side=shorts_settings["safe_zone_side"],
-            font_scale=shorts_settings["font_scale"])
+            safe_zone_side=shorts_settings["safe_zone_side"])
         paths.append(output)
     return paths
 

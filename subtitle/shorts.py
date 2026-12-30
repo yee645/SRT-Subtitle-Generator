@@ -96,7 +96,8 @@ def resolve_shorts_settings(config: Optional[dict] = None) -> dict:
 
 def apply_font_scale(style: Optional[dict], scale: float) -> Optional[dict]:
     """
-    E-33i：直式字幕的字級（與外框粗細）照倍數放大，其餘樣式不變。
+    E-33i：直式字幕的字級（與外框粗細）照倍數放大，其餘樣式不變。呼叫端放大好再交給 `cut_vertical_clip`
+    （它的參數是既有的公開介面，不加新的；`tests/test_v1520.py` 比對簽名）。
 
     倍數是 1 或沒有樣式時原樣回傳（同一個 dict）；不改傳進來的 style。
     """
@@ -192,7 +193,6 @@ def cut_vertical_clip(
     safe_zone_top: float = 0.0,
     safe_zone_bottom: float = 0.0,
     safe_zone_side: float = 0.0,
-    font_scale: float = 1.0,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> str:
     """
@@ -210,7 +210,6 @@ def cut_vertical_clip(
         loudnorm_target: 設定時同步做響度正規化（單階段動態模式）。
         safe_zone_enabled/top/bottom/side: 字幕安全區設定（見模組文件），
             預設關閉以維持既有呼叫端行為不變。
-        font_scale: 直式字幕的字級倍數（E-33i；1＝跟字幕樣式一樣）。
         progress_cb: (ratio, message) 進度回呼。
     回傳：輸出檔路徑。
     """
@@ -232,7 +231,7 @@ def cut_vertical_clip(
             fd, temp_subtitle = tempfile.mkstemp(suffix=".ass", dir=out_dir)
             os.close(fd)
             effective_style = apply_safe_zone(
-                apply_font_scale(style, font_scale), safe_zone_enabled, safe_zone_top, safe_zone_bottom)
+                style, safe_zone_enabled, safe_zone_top, safe_zone_bottom)
             margin_lr = (round(out_w * safe_zone_side)
                         if safe_zone_enabled and safe_zone_side > 0 else None)
             with open(temp_subtitle, "w", encoding="utf-8") as fp:

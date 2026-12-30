@@ -268,12 +268,12 @@ class ShortsWorker(QObject):
 
                 shorts.cut_vertical_clip(
                     media_path, job["start"], job["end"], output, mode=settings["mode"],
-                    focus_x=settings["focus_x"], style=style or None,
+                    focus_x=settings["focus_x"], style=shorts.apply_font_scale(style or None, settings["font_scale"]),
                     cues=cues if settings["burn_subtitles"] else None,
                     loudnorm_target=DEFAULT_TARGET_LUFS if settings["loudnorm"] else None,
                     safe_zone_enabled=settings["safe_zone_enabled"], safe_zone_top=settings["safe_zone_top"],
                     safe_zone_bottom=settings["safe_zone_bottom"], safe_zone_side=settings["safe_zone_side"],
-                    font_scale=settings["font_scale"], progress_cb=report)
+                    progress_cb=report)
                 outputs.append(output)
         except Exception as exc:  # noqa: BLE001 —— 背景執行緒的例外一律送回畫面上講
             self.failed.emit(exc, outputs)
