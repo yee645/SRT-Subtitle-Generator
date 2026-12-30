@@ -529,12 +529,14 @@ def remap_cues(cues, keep, min_len=MIN_CUE, mapper=None):
     return out, dropped
 
 
-def export_plan(marks, duration, cues, order=(), splits=()):
+def export_plan(marks, duration, cues, order=(), splits=(), seam_splits=False):
     """
     照啟用中的剪點算輸出：{"keep": 保留片段, "cues": 對齊後的字幕, "dropped": 拿掉幾句,
     "cut_count": 剪幾處, "kept_seconds", "removed_seconds", "reordered": 有沒有重排}。
     order／splits（E-10e）：片段重排過時，keep 照重排的順序（保留片段再照切點切開），字幕照新順序對齊。
-    沒有啟用的剪點也沒重排、剪完沒東西、片段太多（裁切引擎的上限）時 ValueError。
+    seam_splits（E-33j1）：沒重排時 keep 也照切點切開（切點變成接縫，接片的交界就能放轉場）；
+    這時沒有剪點、只有切點也能輸出。呼叫端在接縫有轉場時才打開（全部硬切切開也沒差，只是多幾段）。
+    沒有啟用的剪點也沒重排（也沒有要當接縫的切點）、剪完沒東西、片段太多（裁切引擎的上限）時 ValueError。
     """
     duration = float(duration or 0.0)
     if duration <= 0:
@@ -542,9 +544,13 @@ def export_plan(marks, duration, cues, order=(), splits=()):
     on = [m for m in marks if m.get("enabled", True)]
     pieces = split_keep(kept_segments(marks, duration), splits)
     reordered = bool(order) and is_reordered(pieces, order)
-    if not on and not reordered:
+    split_seams = bool(seam_splits) and not reordered and len(pieces) > len(kept_segments(marks, duration))
+    if not on and not reordered and not split_seams:
         raise ValueError("沒有啟用中的剪點：沒有東西可剪")
-    keep = ordered_keep(pieces, order) if reordered else kept_segments(marks, duration)
+    if reordered:
+        keep = ordered_keep(pieces, order)
+    else:
+        keep = pieces if split_seams else kept_segments(marks, duration)
     if not keep:
         raise ValueError("剪完什麼都不剩：請停用幾段剪點")
     if len(keep) > jumpcut.MAX_SEGMENTS:
