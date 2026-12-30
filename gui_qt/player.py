@@ -4898,12 +4898,13 @@ class BasketExporter(QObject):
                             report = lambda r, m, _h=half: _h(0.5 + 0.5 * float(r), m)  # noqa: E731
                         shorts.cut_vertical_clip(
                             source, start, end, job["output"], mode=vertical["mode"],
-                            focus_x=vertical["focus_x"], style=burn_style if burn else None,
+                            focus_x=vertical["focus_x"],
+                            style=shorts.apply_font_scale(burn_style, vertical["font_scale"]) if burn else None,
                             cues=source_cues if burn else None,
                             loudnorm_target=DEFAULT_TARGET_LUFS if vertical["loudnorm"] else None,
                             safe_zone_enabled=vertical["safe_zone_enabled"], safe_zone_top=vertical["safe_zone_top"],
                             safe_zone_bottom=vertical["safe_zone_bottom"], safe_zone_side=vertical["safe_zone_side"],
-                            font_scale=vertical["font_scale"], progress_cb=report)
+                            progress_cb=report)
                     finally:
                         if temp_dir:
                             shutil.rmtree(temp_dir, ignore_errors=True)

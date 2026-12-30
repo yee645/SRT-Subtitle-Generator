@@ -5,8 +5,9 @@ E-33i：直式短片的字幕另外放大字（`subtitle/shorts.py`、`gui_qt/re
 橫式與直式共用一份字幕樣式；直式畫面窄，字要大一點。這裡加「直式字級」倍數，只影響直式輸出。
 1. 設定：預設 1 倍；夾在 0.5～3 倍；不是數字回預設。
 2. apply_font_scale：字級與外框照倍數放大、其餘不變、不改傳進來的樣式；1 倍原樣回傳。
-3. cut_vertical_clip：燒進直式短片的 ASS 用放大後的字級（真的跑 ffmpeg）。
-4. 剪輯器：智慧剪輯「直式短片」頁有〔直式字級〕；改了寫回設定；直式短片與切片籃的直式段落輸出都帶這個倍數。
+3. 放大好的樣式交給 cut_vertical_clip：燒進直式短片的 ASS 用放大後的字級（真的跑 ffmpeg）；
+   cut_vertical_clip 的參數不加新的（既有公開介面，`tests/test_v1520.py` 比對簽名）。
+4. 剪輯器：智慧剪輯「直式短片」頁有〔直式字級〕；改了寫回設定；直式短片與切片籃的直式段落交出去的樣式都照倍數放大。
 """
 import copy
 import os
@@ -63,14 +64,16 @@ def spy_ass(cues, style=None, **kw):
 shorts.cues_to_ass = spy_ass
 cues = [{"start": 0.2, "end": 1.5, "text": "直式字幕"}]
 try:
-    shorts.cut_vertical_clip(video, 0.0, 2.0, os.path.join(tmp, "a.mp4"), style=dict(style), cues=cues,
-                             resolution=(180, 320), font_scale=2.0)
+    shorts.cut_vertical_clip(video, 0.0, 2.0, os.path.join(tmp, "a.mp4"),
+                             style=shorts.apply_font_scale(dict(style), 2.0), cues=cues, resolution=(180, 320))
     shorts.cut_vertical_clip(video, 0.0, 2.0, os.path.join(tmp, "b.mp4"), style=dict(style), cues=cues,
                              resolution=(180, 320))
 finally:
     shorts.cues_to_ass = real_ass
 check("直式短片：燒進去的字級照倍數（2 倍 → 80）", len(seen) == 2 and seen[0].get("font_size") == 80, str(seen))
 check("沒給倍數：照字幕樣式", len(seen) == 2 and seen[1].get("font_size") == 40, str(seen))
+import inspect  # noqa: E402
+check("cut_vertical_clip 沒有加新參數", "font_scale" not in inspect.signature(shorts.cut_vertical_clip).parameters)
 check("輸出檔都有", all(os.path.getsize(os.path.join(tmp, n)) > 0 for n in ("a.mp4", "b.mp4")))
 
 # ----- 4 -----
@@ -134,7 +137,8 @@ else:
     shorts.cut_vertical_clip = spy
     try:
         rp.shorter._run(video, [{"start": 0.0, "end": 1.5}], tmp, "src", rp.shorts_settings(), dict(style), cues)
-        check("直式短片輸出帶倍數", calls and calls[-1].get("font_scale") == 1.5, str(calls[-1:]))
+        check("直式短片輸出：樣式照倍數放大（40 → 60）", calls and (calls[-1].get("style") or {}).get("font_size") == 60,
+              str(calls[-1:]))
         p.open_video(video)
         wait_until(lambda: p.timeline.duration > 2.5)
         wait(100)
@@ -147,8 +151,10 @@ else:
         check("切片籃開始輸出", p.export_basket(out_dir))
         wait_until(lambda: not p.basket_busy(), 120000)
         wait(50)
-        check("切片籃的直式段落帶倍數", len(calls) == before + 1 and calls[-1].get("font_scale") == 1.5,
-              str(calls[before:]) + p.basket_note)
+        base = int(p.burn_style().get("font_size", 26))
+        check("切片籃的直式段落：樣式照倍數放大", len(calls) == before + 1
+              and (calls[-1].get("style") or {}).get("font_size") == int(round(base * 1.5)),
+              f"{base} {calls[before:]} {p.basket_note}")
     finally:
         shorts.cut_vertical_clip = real_cut
     win.close()

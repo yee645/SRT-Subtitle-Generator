@@ -35,7 +35,7 @@ from subtitle.publisher import (build_publish_fields, build_publish_pack,
 from subtitle.segmenter import build_cues_from_words
 from subtitle.clipplan import (format_clip_plan_report, plan_clips,
                                resolve_clipplan_settings)
-from subtitle.shorts import cut_vertical_clip, resolve_shorts_settings
+from subtitle.shorts import apply_font_scale, cut_vertical_clip, resolve_shorts_settings
 from subtitle.thumbnails import (generate_thumbnails,
                                  resolve_thumbnail_settings)
 from subtitle.review import (CATEGORY_COLORS, CATEGORY_LABELS,
@@ -972,13 +972,12 @@ class ReviewWindow(tk.Toplevel):
                 cut_vertical_clip(
                     self.media_path, job["start"], job["end"], output,
                     mode=settings["mode"], focus_x=settings["focus_x"],
-                    style=style, cues=job["cues"],
+                    style=apply_font_scale(style, settings["font_scale"]), cues=job["cues"],
                     loudnorm_target=loudnorm_target,
                     safe_zone_enabled=settings["safe_zone_enabled"],
                     safe_zone_top=settings["safe_zone_top"],
                     safe_zone_bottom=settings["safe_zone_bottom"],
                     safe_zone_side=settings["safe_zone_side"],
-                    font_scale=settings["font_scale"],
                     progress_cb=report)
                 outputs.append(output)
             self.result_queue.put(("shorts_done", outputs))
