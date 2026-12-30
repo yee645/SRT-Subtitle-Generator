@@ -1271,15 +1271,29 @@ class PlayerPanel(QWidget):
         self._update_export_button()
         self._refresh_info()
 
+    def split_seams(self):
+        """
+        E-33j2：主片切點（接片的交界、Ctrl+B 切的地方）這次當接縫：有切點、接縫有轉場、沒重排（重排本來就照切點切開）。
+        全部硬切時不切開（輸出跟以前一樣，只照剪點）。
+        """
+        return bool(self.main_splits) and self.seam_transition() is not None and not self.is_reordered()
+
+    def _seam_keep(self):
+        """接縫照哪些片段算：保留片段再照主片切點切開（E-33j2；切點也是接縫，右鍵、屬性面板改得到它的轉場）。"""
+        marks = self.cut_plan["marks"] if self.cut_plan else []
+        return cutmarks.split_keep(cutmarks.kept_segments(marks, self.media_duration()), self.main_splits)
+
     def _update_export_button(self):
         reordered = self.is_reordered()
-        ready = self.media_duration() > 0 and (reordered or (self.cut_plan is not None and any(
+        ready = self.media_duration() > 0 and (reordered or self.split_seams() or (self.cut_plan is not None and any(
             m.get("enabled", True) for m in self.cut_plan["marks"])))
         self.export_btn.setEnabled(ready and not self.exporter.busy)
         self.timeline_edl_btn.setEnabled(ready)
         self.preview_cut_box.setEnabled(ready)
         if reordered:  # E-10e：重排過就照新順序播
             self._preview_keep = cutmarks.ordered_keep(self.order_pieces(), self.segment_order)
+        elif self.main_splits and self.media_duration() > 0:  # E-33j2：切點也是接縫（硬切時切開也一樣播）
+            self._preview_keep = self._seam_keep()
         else:
             self._preview_keep = cutmarks.kept_segments(self.cut_plan["marks"], self.media_duration()) if ready else []
         if reordered and not self._preview_reordered_before:
@@ -1299,12 +1313,12 @@ class PlayerPanel(QWidget):
         （結果由 _on_export_done／_on_export_failed 處理）。
         burn：None＝照〔字幕燒進畫面〕；True／False＝這次強制燒或不燒（E-16a2 一鍵完成輸出照④的勾選）。
         """
-        if self.exporter.busy or (self.cut_plan is None and not self.is_reordered()):
+        if self.exporter.busy or (self.cut_plan is None and not self.is_reordered() and not self.split_seams()):
             return False
         media = self.media_path  # 播的可能是代理檔，剪一律用原檔
         try:
             plan = cutmarks.export_plan(self.cut_plan["marks"] if self.cut_plan else [], self.media_duration(), self.cues,
-                                        self.segment_order, self.main_splits)
+                                        self.segment_order, self.main_splits, seam_splits=self.split_seams())
             transition = self.seam_transition()
             if transition or self.main_changed() or not outputspec.is_default(self.output_spec()):
                 # 接縫有轉場、調過畫面、或輸出規格不是照原片（E-11f）：改用多軌的輸出（xfade、畫面濾鏡、縮放），
@@ -2554,9 +2568,10 @@ class PlayerPanel(QWidget):
             return False
         timeline, cues, info = self.timeline_for_export(), self.cues, {"cut_count": 0, "dropped": 0}
         try:
-            if self._track_cut_count() or self.is_reordered():  # 重排過（E-10e2）：多軌也照新順序
+            if self._track_cut_count() or self.is_reordered() or self.split_seams():  # 重排過（E-10e2）：多軌也照新順序
                 plan = cutmarks.export_plan(self.cut_plan["marks"] if self.cut_plan else [], self.media_duration(),
-                                            self.cues, self.segment_order, self.main_splits)
+                                            self.cues, self.segment_order, self.main_splits,
+                                            seam_splits=self.split_seams())
                 keep = assemble_mod.usable_keep(plan["keep"])
                 transition = self.seam_transition()
                 seams = assemble_mod.seam_durations(timeline, keep, transition)
